@@ -8,6 +8,55 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-16
+
+### Added
+
+- NuGet publications compute SHA-512 and expose the Base64 archive checksum at
+  `.nupkg.sha512`, with the same read grants as the package. Existing versions can use
+  digest backfill followed by reindex. This does not change NuGet's lock-file or signature
+  verification behavior.
+
+- Composer archives include `dist.shasum` (SHA-1) so Composer verifies downloaded ZIPs,
+  while SHA-256 remains the upload integrity check. Existing versions can be enriched with
+  the admin-only `backfill-digests` endpoint and the resumable
+  `scripts/backfill-composer-shasum.mjs` tool, which verifies stored archives and reindexes
+  each package. Refresh existing consumer lock files to pick up the checksum.
+- Roles `yank` and `delete`: a credential can be allowed to yank or delete only the package
+  versions its own grants (`yank_grants`, `delete_grants`) cover, without being an `admin`
+  (who still yanks and deletes anywhere). They work with a `key`, a `gh` entry (`_:gh.<jwt>`)
+  or a browser login with the usual approval; the credentials API, the panel's credential
+  forms and `whoami` know the new roles. Deleting a whole package needs a `delete` grant with
+  all versions. Accounts with these roles also see the package listing, filtered by their grants.
+- Existing credentials need no migration: a record without `yank` and `delete` grants reads as
+  having none.
+
+### Changed
+
+- A yank or delete login (`purpose` `yank` / `delete`) is also approved by a credential that
+  holds the `yank` / `delete` role and whose grants cover every operation; its token carries
+  that role instead of `admin`.
+- Accounts with only the `yank` and/or `delete` role can use the panel: after signing in with a
+  `login` they see the packages their grants cover and get "Yank" and "Delete" on the versions
+  those grants cover ("Delete package" with a grant for all versions), without version pages,
+  downloads, configuration or the administration pages. A panel session carries every role of
+  the `login` except `publish`.
+
+## [0.3.6] - 2026-10-29
+
+### Changed
+
+- The breadcrumb of a version page shows the package's groups too, like the package page.
+
+### Added
+
+- The one-time pages of a new token or login show a ready message for the person it is for:
+  the server, login, token or password, expiry and one-time code (with the QR code), what the
+  secret may do (read, publish, administer) and client configuration for each ecosystem. It can
+  be copied formatted for a mail client (with the QR code as an image), copied as plain text or
+  downloaded as a PDF. The PDF library loads from cdnjs only when the PDF is asked for, and these
+  pages are the only ones whose Content-Security-Policy allows that script source.
+
 ## [0.3.5] - 2026-10-29
 
 ### Changed
@@ -619,7 +668,9 @@ out breaking changes and changes that require a data migration in their own sect
   centred pages hang their card from a fixed distance below the top, and on phones the
   segments of the switch keep their text off the edge.
 
-[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.6...v0.4.0
+[0.3.6]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.5...v0.3.6
 [0.3.5]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.3...v0.3.4
 [0.3.3]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.2...v0.3.3
