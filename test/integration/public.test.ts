@@ -539,4 +539,17 @@ describe("URLs of the anonymous entry point", () => {
     underPublic(found.data[0]?.registration);
     underPublic(found.data[0]?.versions[0]?.["@id"]);
   });
+
+  it("keeps Swift on /public: release URLs and Link headers", async () => {
+    const list = await anonymous("/public/swift/acme/open");
+    expect(list.status).toBe(200);
+    const body = await list.json<{ releases: Record<string, { url: string }> }>();
+    const release = underPublic(body.releases["1.0.0"]?.url);
+    const meta = await anonymous(release);
+    expect(meta.status).toBe(200);
+    for (const link of (meta.headers.get("link") ?? "").split(",").filter((l) => l.trim() !== "")) {
+      underPublic(/<([^>]+)>/.exec(link)?.[1]);
+    }
+    expect((await anonymous(`${release}.zip`)).status).toBe(302);
+  });
 });

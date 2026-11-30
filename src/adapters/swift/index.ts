@@ -26,6 +26,7 @@ import { compareVersionStrings, fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
+  rebaseUrl,
   type Adapter,
   type ArchiveRoute,
   type Dependency,
@@ -392,6 +393,23 @@ function parseStored(body: unknown): StoredReleases | null {
   return body as unknown as StoredReleases;
 }
 
+/**
+ * A stored release list with every release `url` moved under `base`, for requests under
+ * `/public` (docs/api.md 13); the `Link` headers of the metadata are built from those URLs.
+ */
+function rebaseIndex(body: unknown, base: string): unknown {
+  if (!isRecord(body) || !isRecord(body.releases)) return body;
+  const releases = Object.fromEntries(
+    Object.entries(body.releases).map(([version, release]) => [
+      version,
+      isRecord(release) && typeof release.url === "string"
+        ? { ...release, url: rebaseUrl(release.url, base) }
+        : release,
+    ]),
+  );
+  return { ...body, releases };
+}
+
 /** The releases of a stored index the caller may see, highest first. */
 function visibleReleases(
   index: StoredReleases,
@@ -732,6 +750,7 @@ export const swiftAdapter: Adapter = {
   storedName: (name) => name.toLowerCase(),
   displayName: idOf,
   buildIndex,
+  rebaseIndex,
   route,
   buildListing,
   filterIndex,

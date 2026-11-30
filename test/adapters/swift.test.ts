@@ -574,3 +574,36 @@ describe("URLs and snippets", () => {
     expect(snippets[2]?.body).toContain('.product(name: "networking", package: "acme.networking")');
   });
 });
+
+describe("public access", () => {
+  const PUBLIC = "https://registry.example/public";
+
+  it("moves release URLs under the base, and the Link headers built from them", () => {
+    const body = index(MANIFESTS);
+    const rebased = adapter.rebaseIndex?.(body, PUBLIC, "k");
+    const list = adapter.filterIndex(rebased, all, get("/swift/acme/Networking") as IndexRoute);
+    expect(JSON.stringify(list)).not.toContain(BASE);
+    expect(JSON.stringify(list)).toContain(`${PUBLIC}/swift/acme/Networking/1.2.0`);
+    const meta = adapter.filterIndex(
+      rebased,
+      all,
+      get("/swift/acme/Networking/1.0.0") as IndexRoute,
+    ) as RawIndexBody;
+    expect(meta.headers.link).toContain(
+      `<${PUBLIC}/swift/acme/Networking/1.2.0>; rel="successor-version"`,
+    );
+    expect(meta.headers.link).not.toContain(BASE);
+    expect(JSON.stringify(body)).toContain(`${BASE}/swift/`);
+  });
+
+  it("points the manifest alternates under the base given to selectFile", () => {
+    const m = stored("1.0.0", { variants: ["5.8"] });
+    const route = get("/swift/acme/Networking/1.0.0/Package.swift");
+    const selected = adapter.selectFile?.(m, route as ArchiveRoute, PUBLIC);
+    expect(selected?.headers?.link ?? "").toContain(`${PUBLIC}/swift/`);
+  });
+
+  it("leaves bodies it does not know alone", () => {
+    expect(adapter.rebaseIndex?.(1, PUBLIC, "k")).toBe(1);
+  });
+});
