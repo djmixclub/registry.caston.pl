@@ -579,7 +579,7 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
       body:
         `<repositories>\n` +
         `  <repository>\n` +
-        `    <id>sreg</id>\n` +
+        `    <id>sreg-public</id>\n` +
         `    <url>${xmlText(repository)}</url>\n` +
         `  </repository>\n` +
         `</repositories>\n\n` +

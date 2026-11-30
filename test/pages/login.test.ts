@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { firstRunPage } from "../../src/pages/firstRun";
-import { loginCodePage, loginPage } from "../../src/pages/login";
+import { PUBLIC_LIST_LIMIT, loginCodePage, loginPage } from "../../src/pages/login";
 import { messagePage } from "../../src/pages/message";
 import { publishPage } from "../../src/pages/publish";
 import { loginAuthorization, passwordProblem } from "../../src/panel";
@@ -201,5 +201,16 @@ describe("the public packages under the sign-in card", () => {
   it("is left out without public packages", () => {
     expect(loginPage(ctx)).not.toContain("public-packages");
     expect(loginPage(ctx, { publicPackages: [] })).not.toContain("public-packages");
+  });
+
+  it("lists at most PUBLIC_LIST_LIMIT packages and says how many more there are", () => {
+    const many = Array.from({ length: PUBLIC_LIST_LIMIT + 3 }, (_, i) => ({
+      eco: "npm" as const,
+      name: `@acme/p${i}`,
+      versions: [{ version: "1.0.0" }],
+    }));
+    const page = loginPage(ctx, { publicPackages: many });
+    expect(page.match(/<li>/g)?.length).toBe(PUBLIC_LIST_LIMIT);
+    expect(page).toContain("And 3 more packages.");
   });
 });

@@ -1,16 +1,29 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { clearBucketCache, INSTALLATION_ID_KEY } from "../../src/core/bucket";
+import { createSession } from "../../src/core/auth";
 import { PUBLIC_ACCESS_KEY, resetPublicCache } from "../../src/core/public";
-import { ORIGIN, credential, publishComposer, setPublicGrants } from "./helpers";
+import type { Env } from "../../src/env";
+import { handlePanel, resetPublicHomeCache } from "../../src/panel";
+import { ORIGIN, credential, publishComposer, publishFiles, setPublicGrants } from "./helpers";
 
 let admin: string;
 
-const GRANTS = [{ eco: "composer", package: "acme/open", versions: "^1" }];
+const GRANTS = [
+  { eco: "composer", package: "acme/open", versions: "^1" },
+  { eco: "composer", package: "acme/app", transitive: true },
+  { eco: "generic", package: "tools/cli" },
+];
 
-/** A browser request without a session. */
-function visit(path: string): Promise<Response> {
-  return exports.default.fetch(new Request(`${ORIGIN}${path}`, { redirect: "manual" }));
+/** A browser request, without a session unless a cookie is given. */
+function visit(path: string, cookie?: string, method = "GET"): Promise<Response> {
+  return exports.default.fetch(
+    new Request(`${ORIGIN}${path}`, {
+      method,
+      redirect: "manual",
+      headers: cookie === undefined ? {} : { cookie },
+    }),
+  );
 }
 
 async function expectSignIn(path: string): Promise<void> {
@@ -23,7 +36,20 @@ beforeAll(async () => {
   admin = await credential("pages-admin", "admin");
   const ci = await credential("pages-ci", "publish", [
     { eco: "composer", package: "acme/*", versions: "*" },
+    { eco: "generic", package: "tools/*", versions: "*" },
   ]);
+  expect((await publishComposer(ci, "acme/core", "1.0.0")).status).toBe(201);
+  expect((await publishComposer(ci, "acme/lone", "1.0.0")).status).toBe(201);
+  const app = await publishComposer(ci, "acme/app", "1.0.0", "app", {
+    require: { "acme/core": "^1.0" },
+  });
+  expect(app.status).toBe(201);
+  const tool = await publishFiles(
+    ci,
+    { eco: "generic", name: "tools/cli", version: "1.0.0", manifest: {} },
+    [{ name: "cli.bin", bytes: new TextEncoder().encode("cli"), labels: { platform: "any" } }],
+  );
+  expect(tool.status).toBe(201);
   for (const [name, version] of [
     ["acme/open", "1.0.0"],
     ["acme/open", "2.0.0"],
@@ -49,7 +75,9 @@ describe("the public package pages", () => {
     const res = await visit("/packages/composer/acme%2Fopen");
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain(`composer config repositories.sreg composer ${ORIGIN}/public/composer`);
+    expect(html).toContain(
+      `composer config repositories.sreg-public composer ${ORIGIN}/public/composer`,
+    );
     expect(html).not.toContain("&lt;token&gt;");
     expect(html).not.toContain("2.0.0");
     expect(html).toContain('<a class="signed-in" href="/">Sign in</a>');
@@ -97,5 +125,73 @@ describe("the public package pages", () => {
       else await env.AUTH.put(INSTALLATION_ID_KEY, previous);
       clearBucketCache();
     }
+  });
+
+  it("opens the dependency of a transitive public grant, and says why", async () => {
+    const res = await visit("/packages/composer/acme%2Fcore");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain("Public as a dependency of a public package.");
+    await expectSignIn("/packages/composer/acme%2Flone");
+  });
+
+  it("answers HEAD like GET", async () => {
+    expect((await visit("/packages/composer/acme%2Fopen", undefined, "HEAD")).status).toBe(200);
+    const file = await visit(
+      "/packages/composer/acme%2Fopen/1.0.0/files/acme-open-1.0.0.zip",
+      undefined,
+      "HEAD",
+    );
+    expect(file.status).toBe(302);
+  });
+
+  it("treats a stale or garbage cookie like no session", async () => {
+    const cookie = "sreg_session=garbage.value";
+    expect((await visit("/packages/composer/acme%2Fopen", cookie)).status).toBe(200);
+    const res = await visit("/packages/composer/acme%2Fsecret", cookie);
+    expect(res.status).toBe(303);
+  });
+
+  it("shows a public package to a signed-in account whose own grants do not", async () => {
+    await credential("pages-publisher", "publish", [
+      { eco: "composer", package: "acme/*", versions: "*" },
+    ]);
+    await credential("pages-reader", "read", [
+      { eco: "composer", package: "acme/secret", versions: "*" },
+    ]);
+    for (const project of ["pages-publisher", "pages-reader"]) {
+      const cookie = `sreg_session=${await createSession(env, project)}`;
+      const res = await visit("/packages/composer/acme%2Fopen", cookie);
+      expect(res.status, project).toBe(200);
+      const html = await res.text();
+      expect(html, project).toContain(`Signed in as <strong>${project}</strong>`);
+      expect(html, project).toContain("/public/composer");
+    }
+    const publisher = `sreg_session=${await createSession(env, "pages-publisher")}`;
+    expect((await visit("/packages/composer/acme%2Fsecret", publisher)).status).toBe(403);
+  });
+
+  it("gives a generic public version page that needs no token", async () => {
+    const res = await visit("/packages/generic/tools%2Fcli/1.0.0");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain(`${ORIGIN}/public/generic/tools%2Fcli/1.0.0/&lt;file&gt;`);
+    expect(html).not.toContain("REGISTRY_TOKEN");
+  });
+
+  it("keeps the sign-in card when the package list cannot be read", async () => {
+    resetPublicHomeCache();
+    const failing = {
+      ...env,
+      R2_BUCKET: {
+        ...env.R2_BUCKET,
+        get: () => Promise.reject(new Error("R2 down")),
+        head: () => Promise.reject(new Error("R2 down")),
+      },
+    } as unknown as Env;
+    const res = await handlePanel(new Request(`${ORIGIN}/`), failing, new URL(`${ORIGIN}/`));
+    expect(res?.status).toBe(200);
+    const html = (await res?.text()) ?? "";
+    expect(html).toContain('action="/login"');
+    expect(html).not.toContain("public-packages");
   });
 });

@@ -27,13 +27,18 @@ export interface LoginOptions {
   publicPackages?: readonly PackageSummary[];
 }
 
+/** How many public packages the sign-in page lists at most. */
+export const PUBLIC_LIST_LIMIT = 50;
+
 /**
  * The public packages under the sign-in card (docs/spec.md, Public access): each with its
  * ecosystem, its latest public version and a link to its page, which anyone may open.
  */
 export function publicPackagesList(packages: readonly PackageSummary[]): SafeHtml {
   if (packages.length === 0) return markup``;
-  const rows = packages.map((p) => {
+  const shown = packages.slice(0, PUBLIC_LIST_LIMIT);
+  const more = packages.length - shown.length;
+  const rows = shown.map((p) => {
     // Highest first, as the package lists have them.
     const latest = p.versions[0];
     const version =
@@ -46,6 +51,7 @@ export function publicPackagesList(packages: readonly PackageSummary[]): SafeHtm
 <h2 id="public-packages">Public packages</h2>
 <p class="sub">${plural(packages.length, "package")} anyone may install without a token.</p>
 <ul class="public-list">${rows}</ul>
+${more > 0 ? markup`<p class="sub">And ${plural(more, "more package")}.</p>` : ""}
 </section>`;
 }
 

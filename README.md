@@ -23,6 +23,8 @@ archives go straight to and from R2 through presigned URLs, never through the Wo
   that the granted versions depend on, computed from the declared constraints.
 - **Public packages (optional)**: an admin can open selected packages to anyone, without a
   token, under a `/public/<eco>/…` twin of every protocol; the private URLs stay as they are.
+  The sign-in page then lists them, and their pages, with configuration that needs no token,
+  are open to everyone.
 - **GitHub Actions OIDC**: pipelines publish (and install) with the job's OIDC token instead
   of a stored secret, matched on the repository, its IDs, the ref, the workflow and the
   environment.

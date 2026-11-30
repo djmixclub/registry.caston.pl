@@ -392,7 +392,7 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
       variant: "Command",
       filename: "terminal",
       language: "shell",
-      body: `composer config repositories.sreg composer ${url}\n`,
+      body: `composer config repositories.sreg-public composer ${url}\n`,
     },
     {
       title: "composer.json",

@@ -98,6 +98,7 @@ import {
   readPublicGrants,
 } from "./core/public";
 import type { AccessIdentity } from "./core/closure";
+import { IsolateCache } from "./core/isolatecache";
 import { checkLatestRelease, releaseForHeader, updateStatus, updatesEnabled } from "./core/updates";
 import type { Env } from "./env";
 import { adminPackagesPage, credentialHref } from "./pages/admin";
@@ -364,10 +365,6 @@ function notFoundPage(ctx: PageContext): Response {
 }
 
 /**
- * Runs a package route for a signed-in `read` or `admin` identity: without a session the
- * browser goes to the login page, a `publish` credential gets its notice with `403`.
- */
-/**
  * The anonymous identity of the public package pages (docs/spec.md, Public access), or `null`
  * while public access is off, the bucket is not the installation's own or the public grants
  * cannot be read: the visitor is then sent to the sign-in as before.
@@ -382,31 +379,74 @@ async function publicVisitor(r: PanelRequest): Promise<AccessIdentity | null> {
   }
 }
 
-/** The public packages for the sign-in page; `undefined` while there are none to show. */
+/**
+ * The public packages of the sign-in page, by the public grants they were listed for: every
+ * visit to `/` would otherwise read `_meta/packages.json` (and some manifests) again. Kept for
+ * the isolate cache's 60 seconds, like the public grants themselves.
+ */
+const publicHomeCache = new IsolateCache<PackageSummary[]>();
+
+/** Forgets the isolate's list of public packages (tests). */
+export function resetPublicHomeCache(): void {
+  publicHomeCache.clear();
+}
+
+/**
+ * The public packages for the sign-in page; `undefined` while there are none to show or they
+ * cannot be read, so that the sign-in card is always shown.
+ */
 async function publicPackagesFor(r: PanelRequest): Promise<PackageSummary[] | undefined> {
   const visitor = await publicVisitor(r);
   if (visitor === null) return undefined;
-  const packages = await listPackageSummaries(r.env, visitor);
+  const key = JSON.stringify(visitor.grants.read);
+  let packages = publicHomeCache.get(key);
+  if (packages === undefined) {
+    try {
+      packages = await listPackageSummaries(r.env, visitor);
+    } catch (err) {
+      console.error(
+        "Public packages unreadable:",
+        err instanceof Error ? err.message : String(err),
+      );
+      return undefined;
+    }
+    publicHomeCache.set(key, packages);
+  }
   return packages.length === 0 ? undefined : packages;
 }
 
+/** A page of a public package for anyone: `null` when it is not public. */
+type PublicPage = (
+  r: PanelRequest,
+  visitor: AccessIdentity,
+  ctx: PageContext,
+) => Promise<Response | null>;
+
+/**
+ * Runs a package route for a signed-in identity with one of the `allowed` roles. With an
+ * `anonymous` variant, a public package is shown to anyone: to a visitor without a session, and
+ * to a signed-in one whose own roles or grants do not show it (a publish credential, say), with
+ * the signed-in header. Without a session and without a public page the browser goes to the
+ * sign-in, so nothing tells whether a private package exists; a signed-in identity without the
+ * role gets its notice with `403`.
+ */
 function packageRoute(
   handler: (r: PanelRequest, identity: Identity, ctx: PageContext) => Promise<Response>,
   allowed: readonly Kind[] = ["read", "admin"],
-  anonymous?: (r: PanelRequest, visitor: AccessIdentity) => Promise<Response | null>,
+  anonymous?: PublicPage,
 ): PanelHandler {
+  const asPublic = async (r: PanelRequest, ctx: PageContext): Promise<Response | null> => {
+    if (anonymous === undefined) return null;
+    const visitor = await publicVisitor(r);
+    return visitor === null ? null : anonymous(r, visitor, ctx);
+  };
   return async (r) => {
     const identity = await sessionOf(r);
-    if (identity === null) {
-      // Without a session a public package is shown to anyone; anything else asks to sign in,
-      // so nothing tells whether a private package exists.
-      const visitor = anonymous === undefined ? null : await publicVisitor(r);
-      const shown =
-        visitor === null || anonymous === undefined ? null : await anonymous(r, visitor);
-      return shown ?? redirect("/");
-    }
+    if (identity === null) return (await asPublic(r, r.ctx)) ?? redirect("/");
     const ctx = await signedInContext(r, identity);
     if (!hasRole(identity, ...allowed)) {
+      const shown = await asPublic(r, ctx);
+      if (shown !== null) return shown;
       // A credential that only yanks or deletes sees its packages but cannot read their files.
       if (hasRole(identity, "yank", "delete")) {
         const text = "This page is only for credentials that can read packages.";
@@ -414,7 +454,8 @@ function packageRoute(
       }
       return htmlResponse(publishPage(ctx), 403);
     }
-    return handler(r, identity, ctx);
+    const response = await handler(r, identity, ctx);
+    return response.status === 404 ? ((await asPublic(r, ctx)) ?? response) : response;
   };
 }
 
@@ -439,10 +480,11 @@ function packageActions(env: Env, identity: Identity, view: PackageView): Packag
   };
 }
 
-/** A public package page for a visitor without a session, or `null` when it is not public. */
+/** A public package page for anyone, or `null` when it is not public. */
 async function publicPackageView(
   r: PanelRequest,
   visitor: AccessIdentity,
+  ctx: PageContext,
 ): Promise<Response | null> {
   const { eco = "", name = "" } = r.params;
   const visible = await visiblePackage(r.env, visitor, eco, name);
@@ -451,10 +493,11 @@ async function publicPackageView(
     visible.view.name,
   ]);
   return htmlResponse(
-    packagePage(r.ctx, {
+    packagePage(ctx, {
       view: visible.view,
       snippets,
       transitive: visible.transitive,
+      anonymous: true,
       ...visible.details,
       admin: false,
       canRead: true,
@@ -516,11 +559,11 @@ const versionView = packageRoute(
     );
   },
   undefined,
-  async (r, visitor) => {
+  async (r, visitor, ctx) => {
     const { eco = "", name = "", version = "" } = r.params;
     const base = publicUrl(r.env, r.request);
     const data = await visibleVersion(r.env, visitor, eco, name, version, base, true);
-    return data === null ? null : htmlResponse(versionPage(r.ctx, data));
+    return data === null ? null : htmlResponse(versionPage(ctx, data));
   },
 );
 

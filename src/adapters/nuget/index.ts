@@ -666,12 +666,12 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
     {
       title: "Add the package source",
       description:
-        "Add the registry's public entry point as the package source sreg to your user-wide NuGet configuration; no credentials are needed.",
+        "Add the registry's public entry point as the package source sreg-public to your user-wide NuGet configuration; no credentials are needed.",
       group: "Set up the registry",
       variant: "Command",
       filename: "terminal",
       language: "shell",
-      body: `dotnet nuget add source ${source} -n sreg\n`,
+      body: `dotnet nuget add source ${source} -n sreg-public\n`,
     },
     {
       title: "nuget.config",
@@ -685,7 +685,7 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
         `<?xml version="1.0" encoding="utf-8"?>\n` +
         `<configuration>\n` +
         `  <packageSources>\n` +
-        `    <add key="sreg" value="${source}" />\n` +
+        `    <add key="sreg-public" value="${source}" />\n` +
         `  </packageSources>\n` +
         `</configuration>\n`,
     },

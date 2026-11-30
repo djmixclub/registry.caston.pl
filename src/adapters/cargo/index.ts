@@ -48,6 +48,15 @@ export const REGISTRY_NAME = "sreg";
 /** {@link REGISTRY_NAME} as Cargo spells it in environment variables. */
 const ENV_NAME = REGISTRY_NAME.toUpperCase().replaceAll("-", "_");
 
+/**
+ * The name of the registry in the anonymous snippets: Cargo treats each index URL as its own
+ * registry, so the public entry point gets a name of its own instead of replacing the private
+ * one in a configuration that has both.
+ */
+export const PUBLIC_REGISTRY_NAME = `${REGISTRY_NAME}-public`;
+
+const PUBLIC_ENV_NAME = PUBLIC_REGISTRY_NAME.toUpperCase().replaceAll("-", "_");
+
 const TEXT_TYPE = "text/plain; charset=utf-8";
 
 function isRecord(value: unknown): value is Json {
@@ -350,10 +359,10 @@ function dependencies(m: Manifest): Dependency[] {
   return out;
 }
 
-/** `Cargo.toml` and `cargo add` for the crates, from the registry named in the config. */
-function dependencySnippets(crates: string[]): Snippet[] {
+/** `Cargo.toml` and `cargo add` for the crates, from the registry `registry`. */
+function dependencySnippets(crates: string[], registry: string): Snippet[] {
   const dependencyLines = (crates.length > 0 ? crates : ["my-crate"])
-    .map((name) => `${name} = { version = "*", registry = "${REGISTRY_NAME}" }\n`)
+    .map((name) => `${name} = { version = "*", registry = "${registry}" }\n`)
     .join("");
   const snippets: Snippet[] = [
     {
@@ -370,7 +379,7 @@ function dependencySnippets(crates: string[]): Snippet[] {
       description: "Or add the dependency with cargo add.",
       filename: "terminal",
       language: "shell",
-      body: `cargo add --registry ${REGISTRY_NAME} ${crates.join(" ")}\n`,
+      body: `cargo add --registry ${registry} ${crates.join(" ")}\n`,
     });
   }
   return snippets;
@@ -391,7 +400,7 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
       variant: "Files",
       filename: "config.toml",
       language: "toml",
-      body: `[registries.${REGISTRY_NAME}]\nindex = "${index}"\n`,
+      body: `[registries.${PUBLIC_REGISTRY_NAME}]\nindex = "${index}"\n`,
     },
     {
       title: "Environment variables",
@@ -400,9 +409,9 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
       variant: "Environment variables",
       filename: "terminal",
       language: "shell",
-      body: `export CARGO_REGISTRIES_${ENV_NAME}_INDEX=${index}\n`,
+      body: `export CARGO_REGISTRIES_${PUBLIC_ENV_NAME}_INDEX=${index}\n`,
     },
-    ...dependencySnippets([...packages].sort()),
+    ...dependencySnippets([...packages].sort(), PUBLIC_REGISTRY_NAME),
   ];
 }
 
@@ -466,7 +475,13 @@ function clientConfig(baseUrl: string, token: string | null, packages: string[])
 }
 
 /** The command that adds exactly one version, for the panel's version page. */
-function versionSnippets(_baseUrl: string, name: string, version: string): Snippet[] {
+function versionSnippets(
+  _baseUrl: string,
+  name: string,
+  version: string,
+  anonymous = false,
+): Snippet[] {
+  const registry = anonymous ? PUBLIC_REGISTRY_NAME : REGISTRY_NAME;
   return [
     {
       title: "Add this version",
@@ -474,7 +489,7 @@ function versionSnippets(_baseUrl: string, name: string, version: string): Snipp
         "Depend on exactly this version (= pins it; without it Cargo may pick a newer compatible one).",
       filename: "terminal",
       language: "shell",
-      body: `cargo add ${name}@=${version} --registry ${REGISTRY_NAME}\n`,
+      body: `cargo add ${name}@=${version} --registry ${registry}\n`,
     },
   ];
 }

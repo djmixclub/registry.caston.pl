@@ -32,8 +32,10 @@ out breaking changes and changes that require a data migration in their own sect
   cannot reach yet.
 - Public package pages: with public access on, the sign-in page lists the public packages,
   and their package and version pages and file downloads are open to anyone, with client
-  configuration for `/public` that needs no token (`clientConfig` with `null`). Every other
-  package page still sends a visitor to the sign-in, so nothing reveals a private package.
+  configuration for `/public` that needs no token (under names of their own, such as the
+  cargo registry `sreg-public`, so that they do not replace a private setup). Signed-in
+  accounts whose own grants do not show a public package see it too. Every other package page
+  still sends a visitor to the sign-in, so nothing reveals a private package.
 
 ## [0.4.0] - 2026-11-16
 
