@@ -14,6 +14,9 @@ out breaking changes and changes that require a data migration in their own sect
   anyone (`GET`/`PUT /api/v1/public-access`). Unlike credential grants, `transitive` is off
   unless it is set; the `GET` answer also lists what the public versions depend on and which of
   those versions are not public yet. Nothing is public until an admin adds a grant.
+- Optional `SHOW_VERSION` variable (default `true`). Set to `false` to hide the Worker version
+  in the footer of pages shown without a signed-in user, such as the login page. Signed-in
+  users still see it, and `GET /api/v1/version` is unchanged.
 
 ## [0.4.0] - 2026-11-16
 

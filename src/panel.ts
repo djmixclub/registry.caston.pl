@@ -50,12 +50,14 @@ import {
   DEFAULT_LOGIN_TOKEN_EXTENDED_TTL_HOURS,
   DEFAULT_MAX_PUBLISH_SCOPES,
   DEFAULT_MAX_UPLOAD_BYTES,
+  DEFAULT_SHOW_VERSION,
   DEFAULT_TOKEN_PREFIX,
   enabledEcosystems,
   loginTokenExtendedTtlHours,
   missingRequired,
   publicUrl,
   setupStatus,
+  showVersion,
   tokenPrefix,
 } from "./core/config";
 import { ValidationError } from "./core/errors";
@@ -242,6 +244,7 @@ function settingsVars(r: PanelRequest): Setting[] {
     LOGIN_TOKEN_EXTENDED_TTL_HOURS: String(DEFAULT_LOGIN_TOKEN_EXTENDED_TTL_HOURS),
     MAX_PUBLISH_SCOPES: String(DEFAULT_MAX_PUBLISH_SCOPES),
     CHECK_UPDATES: String(DEFAULT_CHECK_UPDATES),
+    SHOW_VERSION: String(DEFAULT_SHOW_VERSION),
     APPEND_WINDOW_HOURS: String(DEFAULT_APPEND_WINDOW_HOURS),
     R2_BUCKET_NAME: DEFAULT_BUCKET_NAME,
     PUBLIC_URL: new URL(r.request.url).origin,
@@ -273,12 +276,14 @@ async function adminSettings(r: PanelRequest): Promise<AdminSettings> {
   return settings;
 }
 
+/** The page context with the signed-in user, so the footer shows the version. */
+function withUser(ctx: PageContext, identity: Identity): PageContext {
+  return { ...ctx, user: { project: identity.project, roles: identity.roles } };
+}
+
 /** The page context of a signed-in identity; an admin also learns whether a newer release exists. */
 async function signedInContext(r: PanelRequest, identity: Identity): Promise<PageContext> {
-  const ctx: PageContext = {
-    ...r.ctx,
-    user: { project: identity.project, roles: identity.roles },
-  };
+  const ctx = withUser(r.ctx, identity);
   if (hasRole(identity, "admin")) {
     const release = await releaseForHeader(r.env, r.fetch, r.now, r.waitUntil);
     if (release !== null && updateStatus(release.tag) === "available") {
@@ -1206,7 +1211,7 @@ async function authorizeView(
   const needsCode = needsFreshTotp(session, web.entry, web.totpAt, r.now.getTime());
   const extended = session.purpose === "pull" && session.eco !== "generic";
   return htmlResponse(
-    authorizeApprovePage(r.ctx, {
+    authorizeApprovePage(withUser(r.ctx, web.identity), {
       id,
       session,
       checks,
@@ -1363,7 +1368,7 @@ function authorizeDecision(approve: boolean): PanelHandler {
       const problem = approvalProblem(r.env, state.session, web.identity.record, web.entry);
       return authorizeView(r, state, problem ?? "This request was already handled.", 403);
     }
-    return htmlResponse(authorizeDonePage(r.ctx, approve));
+    return htmlResponse(authorizeDonePage(withUser(r.ctx, web.identity), approve));
   };
 }
 
@@ -1438,7 +1443,11 @@ export async function handlePanel(
   const head = request.method === "HEAD";
   const match = routes.match(head ? "GET" : request.method, url.pathname);
   if (match === null) return null;
-  const ctx: PageContext = { host: new URL(publicUrl(env, request)).host, version: VERSION };
+  const ctx: PageContext = {
+    host: new URL(publicUrl(env, request)).host,
+    version: VERSION,
+    showVersion: showVersion(env),
+  };
   try {
     const problem = await bucketProblem(env);
     if (problem !== null) ctx.bucketProblem = problem;
