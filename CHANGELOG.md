@@ -42,6 +42,9 @@ out breaking changes and changes that require a data migration in their own sect
 - The package lists of the panel (a consumer's and the admin's) mark the packages anyone may
   install with a "public" badge, and a consumer's list shows the packages it sees only through
   `include_public` apart, under "Public packages".
+- Optional `SHOW_VERSION` variable (default `true`). Set to `false` to hide the Worker version
+  in the footer of pages shown without a signed-in user, such as the login page. Signed-in
+  users still see it, and `GET /api/v1/version` is unchanged.
 
 ## [0.4.0] - 2026-11-16
 
