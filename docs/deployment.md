@@ -386,6 +386,69 @@ For the consumer's own CI, add a `gh` secret for its repository and use
 
 <!-- screenshot: the consumer view with packages and configuration snippets -->
 
+### Public packages
+
+The registry is private until you open something. To let anyone install selected packages
+without a token (an open-source library, a public SDK, an installer feed), open **Public** in
+the panel header, then the **Default** registry, and add a grant per package, as for a
+credential (`npm` / `@acme/sdk` / `*`).
+Anonymous clients then use the `/public` entry point of each protocol, for example
+`https://packages.example.com/public/composer` or
+`sparse+https://packages.example.com/public/cargo/index/`; the package pages show the exact configuration to everyone. Your existing URLs and tokens do
+not change.
+
+- A public grant does not open the package's dependencies (its `transitive` box is off). If a
+  public package depends on other packages of this registry, the **Dependencies** section of
+  the page lists them with **Add to public**; until they are public too, anonymous installs of
+  that package fail. Tick `transitive` only if you are sure everything the package depends on
+  may be public.
+- A consumer who installs both private and public packages keeps using its token on the
+  private URLs: switch on **Include public packages** for its credential (on by default for
+  credentials created in the panel, off for those created through the API) and the public
+  packages appear there too.
+- Removing a grant closes the package within about a minute (two for packages opened through
+  `transitive`), plus the time KV takes to propagate (about a minute); download links already
+  handed out stay valid for up to 15 minutes.
+- To turn the default registry off, use **Remove all grants** on the **Danger zone** tab of its
+  page; every `/public/…` path then answers `404`.
+
+Anonymous traffic counts against the same daily request limit as everything else (section 8).
+Before you announce public packages, add a rate limiting rule in the Cloudflare dashboard of
+your zone (**Security** → **WAF** → **Rate limiting rules**), for example: when the URI path
+starts with `/public/`, at most 300 requests per 10 seconds per IP, then block for 10 seconds.
+Adjust the numbers to your traffic; a single `composer install` or `cargo build` can make
+dozens of requests in a few seconds. Your plan may allow only one rate limiting rule; if it
+already protects `/authorize/` (see Logins for people), either combine both paths in one rule
+(`starts_with(http.request.uri.path, "/public/") or starts_with(http.request.uri.path, "/authorize/")`,
+with a limit loose enough for installs) or keep the stricter `/authorize/` rule and rely on the
+daily limit for `/public/`. Rules of the zone do not apply to the `workers.dev` address: once
+the custom domain works, disable the `workers.dev` route (**Settings** → **Domains & Routes**)
+so that `/public/` cannot be reached around the rule.
+
+### Public registries on other domains
+
+To serve public packages on a domain of their own, for example `public.example.com`, or one
+per project, open **Public** in the panel and create one with **New public registry**: an id,
+a name and its hosts. It serves its own grants only, never those of the default registry.
+Then, for each host, add it as a custom domain of the Worker (**Workers & Pages** → your
+Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain**); Cloudflare
+creates the DNS record and the certificate. On the registry's page, add its grants as for
+the default registry (dependencies stay closed unless `transitive` is ticked) and copy its
+entry points from the **Entry points** tab.
+
+On such a host everything is public and nothing else exists: the protocols at its root
+(`https://public.example.com/composer`, `sparse+https://public.example.com/cargo/index/`, …),
+a page that lists its packages, and their package pages with configuration for that host.
+There is no sign-in, no panel and no API, and a token sent to it is ignored.
+
+- Add the custom domain after creating the repository: a host the Worker does not know yet is
+  served as the registry itself (with its sign-in page), and the list is cached for up to a
+  minute per isolate. When you delete a repository, remove its custom domains too.
+- A rate limiting rule belongs to a zone: a host in another zone than the registry needs a rule
+  of its own, like the one for `/public/` (above).
+- Keep `PUBLIC_URL` set. Without it the Worker looks every host up, so an admin could make one
+  of the registry's own domains a repository's and lose the panel there.
+
 ### Logins for people
 
 A `read` or `publish` credential can also hold a **login** secret: a password and, optionally,
@@ -677,8 +740,11 @@ Practical advice:
   Databases** → **KV** (operations). When the daily request limit is used up, Cloudflare
   answers further requests with an error page until the counter resets at 00:00 UTC; installs
   and publishes fail in that time.
-- KV writes come only from credential changes, the hourly cleanup of expired secrets and data
-  migrations. The update check and the 60-second cache of the transitive dependencies of
+- **Public packages** (section 6) are served to anyone, so their installs count here too, and
+  you do not control how often they happen. Protect `/public/*` with a rate-limiting rule and
+  consider Workers Paid if they are popular.
+- KV writes come only from credential and public grant changes, the hourly cleanup of
+  expired secrets and data migrations. The update check and the 60-second cache of the transitive dependencies of
   `read` credentials use the Cache API, and the dependency graph behind that cache is stored in
   R2, so installing and publishing write nothing to KV.
 

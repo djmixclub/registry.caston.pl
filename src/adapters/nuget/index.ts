@@ -15,6 +15,8 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
+  PUBLIC_PREFIX,
+  rebaseFields,
   type Adapter,
   type Dependency,
   type IndexContext,
@@ -361,6 +363,31 @@ function buildIndex(name: string, manifests: Manifest[], ctx: IndexContext): Ind
   ];
 }
 
+/** The URL fields of registration pages, leaves and catalog entries. */
+const REGISTRATION_URLS = ["@id", "packageContent"] as const;
+
+/**
+ * A stored registration index with every URL moved under `base`, for requests under `/public`
+ * (docs/api.md 13): the pages' `@id`, the leaves' `@id` and `packageContent` and those of their
+ * catalog entries. The flat container and `.nuspec` files hold no URLs.
+ */
+function rebaseIndex(body: unknown, base: string, key: string): unknown {
+  if (!key.endsWith("/registration.json") || !isRecord(body) || !Array.isArray(body.items)) {
+    return body;
+  }
+  const rebase = (value: unknown): unknown => rebaseFields(value, REGISTRATION_URLS, base);
+  const rebaseLeaf = (leaf: unknown): unknown =>
+    isRecord(leaf) && isRecord(leaf.catalogEntry)
+      ? { ...(rebase(leaf) as Json), catalogEntry: rebase(leaf.catalogEntry) }
+      : rebase(leaf);
+  const items = body.items.map((page: unknown) =>
+    isRecord(page) && Array.isArray(page.items)
+      ? { ...(rebase(page) as Json), items: page.items.map(rebaseLeaf) }
+      : rebase(page),
+  );
+  return { ...body, items };
+}
+
 /** A registration leaf whose catalog entry has an id and a version. */
 interface Leaf extends Json {
   "@id": string;
@@ -629,7 +656,62 @@ function nugetConfig(source: string, login: string, password: string): string {
   );
 }
 
-function clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[] {
+/**
+ * The anonymous configuration (docs/api.md 13.2): the `/public/nuget/index.json` source
+ * without credentials.
+ */
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
+  const source = `${baseUrl.replace(/\/+$/, "")}${prefix}/nuget/index.json`;
+  const snippets: Snippet[] = [
+    {
+      title: "Add the package source",
+      description:
+        "Add the registry's public entry point as the package source sreg-public to your user-wide NuGet configuration; no credentials are needed.",
+      group: "Set up the registry",
+      variant: "Command",
+      filename: "terminal",
+      language: "shell",
+      body: `dotnet nuget add source ${source} -n sreg-public\n`,
+    },
+    {
+      title: "nuget.config",
+      description:
+        "Or declare the source in a nuget.config next to the solution; it holds no secret and can be committed.",
+      group: "Set up the registry",
+      variant: "nuget.config",
+      filename: "nuget.config",
+      language: "xml",
+      body:
+        `<?xml version="1.0" encoding="utf-8"?>\n` +
+        `<configuration>\n` +
+        `  <packageSources>\n` +
+        `    <add key="sreg-public" value="${source}" />\n` +
+        `  </packageSources>\n` +
+        `</configuration>\n`,
+    },
+  ];
+  if (packages.length > 0) {
+    snippets.push({
+      title: "Install",
+      description: "Add the package to the project.",
+      filename: "terminal",
+      language: "shell",
+      body: [...packages]
+        .sort()
+        .map((id) => `dotnet add package ${id}\n`)
+        .join(""),
+    });
+  }
+  return snippets;
+}
+
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const base = baseUrl.replace(/\/+$/, "");
   const source = `${base}/nuget/index.json`;
   const colon = token.indexOf(":");
@@ -718,6 +800,7 @@ export const nugetAdapter: Adapter = {
   storedVersion: normalizeNuGetVersion,
   displayName,
   buildIndex,
+  rebaseIndex,
   route,
   buildListing,
   filterIndex,

@@ -198,3 +198,24 @@ describe("other pages", () => {
     expect(messagePage(ctx, "<t>", "<m>")).toContain("<p>&lt;m&gt;</p>");
   });
 });
+
+describe("the public packages under the sign-in card", () => {
+  it("are a small button to their list with how many there are, below the card", () => {
+    const page = loginPage(ctx, {
+      publicPackages: [
+        { eco: "npm", name: "@acme/sdk", versions: [{ version: "2.0.0" }] },
+        { eco: "cargo", name: "acme-core", versions: [{ version: "1.0.0" }] },
+        { eco: "cargo", name: "acme-dep", versions: [{ version: "1.0.0" }], dependency: true },
+      ],
+    });
+    expect(page).toContain(
+      '<a class="button secondary small" href="/packages">2 public packages</a>',
+    );
+    expect(page.indexOf("public-packages")).toBeGreaterThan(page.indexOf("</section>"));
+  });
+
+  it("are left out without public packages", () => {
+    expect(loginPage(ctx)).not.toContain("public-packages");
+    expect(loginPage(ctx, { publicPackages: [] })).not.toContain("public-packages");
+  });
+});

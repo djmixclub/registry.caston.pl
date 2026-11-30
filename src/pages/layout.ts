@@ -63,15 +63,21 @@ export interface PageContext {
   update?: { tag: string };
   /** Set when the R2 bucket is not the installation's own (`src/core/bucket.ts`): a banner. */
   bucketProblem?: "empty" | "other";
+  /**
+   * On a public repository's host (docs/spec.md, "Public repositories"): its name. The header
+   * then offers no sign-in, which the host does not have.
+   */
+  site?: string;
 }
 
 /** The sections of the admin navigation. */
-export type AdminSection = "packages" | "credentials" | "settings";
+export type AdminSection = "packages" | "credentials" | "public" | "settings";
 
 /** The admin navigation, in display order. */
 export const ADMIN_SECTIONS: readonly { id: AdminSection; title: string; href: string }[] = [
   { id: "packages", title: "Packages", href: "/admin/packages" },
   { id: "credentials", title: "Credentials", href: "/admin/credentials" },
+  { id: "public", title: "Public", href: "/admin/public" },
   { id: "settings", title: "Settings", href: "/admin/settings" },
 ];
 
@@ -85,6 +91,8 @@ export interface LayoutOptions {
   wide?: boolean;
   /** Further scripts of `public/` for this page only, loaded after `app.js`. */
   scripts?: readonly string[];
+  /** Below the centred card ({@link centredLayout}): the public packages of the login page. */
+  after?: SafeHtml;
 }
 
 /** Whether the signed-in session may administer: it gets the admin navigation. */
@@ -118,15 +126,18 @@ function updateFlag(ctx: PageContext): SafeHtml | "" {
 function header(ctx: PageContext, options: LayoutOptions): SafeHtml {
   const user = ctx.user;
   const nav = isAdmin(ctx) ? adminNav(options.section) : "";
+  // A visitor without a session (a public package page) can sign in from the header.
   const account =
-    user === undefined
+    ctx.site !== undefined
       ? ""
-      : markup`<form class="signed-in" method="post" action="/logout">
+      : user === undefined
+        ? markup`<a class="button small sign-in" href="/">Sign in</a>`
+        : markup`<form class="signed-in" method="post" action="/logout">
 ${updateFlag(ctx)}<span>Signed in as <strong>${user.project}</strong> ${user.roles.map((role) => markup`<span class="badge">${role}</span> `)}</span>
 <button type="submit" class="link">Log out</button>
 </form>`;
   return markup`<header class="site-header">
-<a class="brand" href="${homeHref(ctx)}">${CUBE_ICON}<span>${ctx.host}</span></a>
+<a class="brand" href="${homeHref(ctx)}">${CUBE_ICON}<span>${ctx.site ?? ctx.host}</span></a>
 ${nav}
 ${account}
 </header>`;
@@ -227,6 +238,7 @@ export function centredLayout(
 <section class="centred-card">
 ${content}
 </section>
+${options.after ?? ""}
 </div>
 </main>`,
     "centred-page",
