@@ -8,6 +8,13 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+### Added
+
+- Public grants: an admin can store an installation-wide list of grants that open packages to
+  anyone (`GET`/`PUT /api/v1/public-access`). Unlike credential grants, `transitive` is off
+  unless it is set; the `GET` answer also lists what the public versions depend on and which of
+  those versions are not public yet. Nothing is public until an admin adds a grant.
+
 ## [0.4.0] - 2026-11-16
 
 ### Added

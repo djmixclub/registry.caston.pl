@@ -31,14 +31,22 @@ import {
   type Kind,
   type KindHint,
 } from "./core/auth";
-import { acceptBucket } from "./core/bucket";
+import { acceptBucket, bucketProblem } from "./core/bucket";
 import { identityMayModify } from "./core/modify";
 import { publicUrl } from "./core/config";
 import { createLoginSession, opsAllow, pollLoginSession } from "./core/login";
 import { ValidationError } from "./core/errors";
+import type { Grant } from "./core/grants";
 import { lookupRepository } from "./core/github";
 import { errorResponse, jsonResponse } from "./core/http";
 import { getPackage, listPackages } from "./core/packages";
+import {
+  parsePublicAccessBody,
+  publicDependencies,
+  readPublicGrants,
+  writePublicGrants,
+  type PublicAccessView,
+} from "./core/public";
 import { commit, init } from "./core/publish";
 import { compareVersions, parseVersion } from "./core/semver";
 import type { Env } from "./env";
@@ -59,7 +67,7 @@ export const MAX_BODY_BYTES = 4 * 1024 * 1024;
 /** A semver version as the CLI sends it: no leading `v`. */
 const CLIENT_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
-const MUTATING = new Set(["POST", "PATCH", "DELETE"]);
+const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** Everything an endpoint handler gets. */
 export interface ApiContext {
@@ -103,6 +111,17 @@ const DELETERS: readonly Kind[] = ["admin", "delete"];
 const PUBLISHERS: readonly Kind[] = ["publish"];
 
 const p = (c: ApiContext, name: string): string => c.params[name] ?? "";
+
+/**
+ * The public grants with what their versions depend on (docs/api.md 6.24); no dependencies
+ * while the bucket is not the installation's own, so the page still works to turn access off.
+ */
+async function publicAccessView(env: Env, written?: Grant[]): Promise<PublicAccessView> {
+  const grants = written ?? (await readPublicGrants(env, { fresh: true }));
+  const dependencies =
+    (await bucketProblem(env)) === null ? await publicDependencies(env, grants) : [];
+  return { grants, dependencies };
+}
 
 /**
  * The kind a `_:gh.<jwt>` login must resolve to for a route (docs/api.md 2.5): `publish` for the
@@ -174,6 +193,18 @@ const routes = new Router<ApiRoute>()
     handler: async (c) => {
       await acceptBucket(c.env);
       return ok({ accepted: true });
+    },
+  })
+  .add("GET", "/api/v1/public-access", {
+    auth: ADMIN,
+    handler: async (c) => ok(await publicAccessView(c.env)),
+  })
+  .add("PUT", "/api/v1/public-access", {
+    auth: ADMIN,
+    handler: async (c) => {
+      const grants = parsePublicAccessBody(c.body);
+      await writePublicGrants(c.env, grants);
+      return ok(await publicAccessView(c.env, grants));
     },
   })
   .add("POST", "/api/v1/auth/sessions", {

@@ -1,0 +1,223 @@
+/**
+ * Public access (docs/spec.md, "Public access"; docs/api.md 6.24–6.25 and 13): installation-wide
+ * public grants in KV (`public-access`), in the shape of `read` grants but with `transitive`
+ * off unless it is set, read through the isolate cache like the package groups. They are the
+ * `read` grants of the anonymous identity that serves `/public/<eco>/…`, and the grants that
+ * `include_public` adds to a credential's own. An empty list means public access is off.
+ */
+
+import { enabledAdapters, validateRange } from "../adapters/index";
+import type { Adapter, Eco } from "../adapters/types";
+import type { Env } from "../env";
+import { emptyGrants } from "./auth";
+import {
+  closureOf,
+  DependencyGraph,
+  walkDependencies,
+  type AccessIdentity,
+  type VersionRef,
+} from "./closure";
+import { ValidationError } from "./errors";
+import { isAllowed, validateGrant, type Grant } from "./grants";
+import { IsolateCache } from "./isolatecache";
+
+/** KV key of the public grants. */
+export const PUBLIC_ACCESS_KEY = "public-access";
+
+/**
+ * The project of the anonymous identity: outside the slug syntax (`[a-z0-9][a-z0-9-]{1,62}`), so
+ * its cached closure can never be shared with a credential's.
+ */
+export const PUBLIC_PROJECT = "~public";
+
+/** What a public version depends on (docs/api.md 6.24). */
+export interface PublicDependency {
+  eco: Eco;
+  /** A package of this registry that a public version depends on, directly or not. */
+  name: string;
+  /** The distinct declared constraints that lead to it, as written. */
+  constraints: string[];
+  /** The versions those constraints admit, highest first; never empty. */
+  versions: string[];
+  /** The subset anonymous clients cannot reach, highest first; `[]` = all public. */
+  missing: string[];
+}
+
+/** `GET /api/v1/public-access`. */
+export interface PublicAccessView {
+  grants: Grant[];
+  dependencies: PublicDependency[];
+}
+
+export type PublicEnv = Pick<Env, "AUTH">;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validates one public grant: as a credential grant (docs/api.md 5.1), except that an absent
+ * `transitive` means `false`. Throws `400 invalid_request`.
+ */
+export function validatePublicGrant(value: unknown): Grant {
+  if (isRecord(value) && value.transitive === undefined) {
+    return validateGrant({ ...value, transitive: false }, validateRange);
+  }
+  return validateGrant(value, validateRange);
+}
+
+/** Validates a list of public grants; throws `400 invalid_request`. */
+export function validatePublicGrants(value: unknown): Grant[] {
+  if (!Array.isArray(value)) {
+    throw new ValidationError("invalid_request", "`grants` must be an array.");
+  }
+  return value.map(validatePublicGrant);
+}
+
+/**
+ * The public grants of a stored value: the valid entries, each with `transitive` explicit (an
+ * absent one reads as `false`); anything unreadable is dropped rather than opened.
+ */
+export function normalizePublicGrants(value: unknown): Grant[] {
+  if (!isRecord(value) || !Array.isArray(value.grants)) return [];
+  const grants: Grant[] = [];
+  for (const entry of value.grants) {
+    try {
+      grants.push(validatePublicGrant(entry));
+    } catch {
+      // A grant that no longer validates (an unknown ecosystem, say) opens nothing.
+    }
+  }
+  return grants;
+}
+
+const publicCache = new IsolateCache<Grant[]>();
+
+/** Forgets the isolate's copy of the public grants (tests). */
+export function resetPublicCache(): void {
+  publicCache.clear();
+}
+
+export interface ReadPublicOptions {
+  /** Current time in ms since the epoch, for the cache's TTL. */
+  now?: number;
+  /** Skip the isolate cache (the admin's view); the result is cached again. */
+  fresh?: boolean;
+}
+
+/**
+ * The public grants; `[]` (public access off) when the value is missing or unreadable. Served
+ * from the isolate cache for up to 60 seconds unless `fresh`; {@link writePublicGrants} updates
+ * it.
+ */
+export async function readPublicGrants(
+  env: PublicEnv,
+  options: ReadPublicOptions = {},
+): Promise<Grant[]> {
+  const now = options.now ?? Date.now();
+  const cached = options.fresh ? undefined : publicCache.get(PUBLIC_ACCESS_KEY, now);
+  if (cached !== undefined) return cached;
+  const text = await env.AUTH.get(PUBLIC_ACCESS_KEY, "text");
+  let grants: Grant[] = [];
+  if (text !== null) {
+    try {
+      grants = normalizePublicGrants(JSON.parse(text));
+    } catch {
+      grants = [];
+    }
+  }
+  publicCache.set(PUBLIC_ACCESS_KEY, grants, now);
+  return grants;
+}
+
+/** Writes the public grants (no TTL) and caches them in this isolate. */
+export async function writePublicGrants(env: PublicEnv, grants: readonly Grant[]): Promise<void> {
+  const stored = grants.map((g) => ({ ...g, transitive: g.transitive === true }));
+  await env.AUTH.put(PUBLIC_ACCESS_KEY, JSON.stringify({ grants: stored }));
+  publicCache.set(PUBLIC_ACCESS_KEY, stored);
+}
+
+/** The anonymous identity whose `read` grants are the public grants. */
+export function publicIdentity(grants: readonly Grant[]): AccessIdentity {
+  return {
+    project: PUBLIC_PROJECT,
+    roles: ["read"],
+    grants: { ...emptyGrants(), read: [...grants] },
+  };
+}
+
+function byteOrder(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** {@link PublicDependency} entries of one ecosystem, sorted by name. */
+function ecosystemDependencies(
+  graph: DependencyGraph,
+  grants: readonly Grant[],
+): PublicDependency[] {
+  const { adapter } = graph;
+  const eco = adapter.eco;
+  const own = grants.filter((g) => g.eco === eco);
+  if (own.length === 0) return [];
+  const covered = (name: string, version: string) =>
+    isAllowed(own, eco, name, version, adapter.satisfies);
+  const sources: VersionRef[] = Object.keys(graph.graph).flatMap((name) =>
+    graph
+      .versions(name)
+      .filter((version) => covered(name, version))
+      .map((version) => ({ name, version })),
+  );
+  if (sources.length === 0) return [];
+  const closure = closureOf(graph, publicIdentity(own));
+  const reachable = (name: string, version: string) =>
+    covered(name, version) || (closure.get(name)?.has(version) ?? false);
+  const highestFirst = (a: string, b: string) => adapter.compareVersions(b, a);
+  return [...walkDependencies(graph, sources).entries()]
+    .filter(([, entry]) => entry.versions.size > 0)
+    .sort(([a], [b]) => byteOrder(a, b))
+    .map(([name, entry]) => {
+      const versions = [...entry.versions].sort(highestFirst);
+      return {
+        eco,
+        name,
+        constraints: entry.constraints,
+        versions,
+        missing: versions.filter((version) => !reachable(name, version)),
+      };
+    });
+}
+
+/**
+ * What the versions the public grants cover explicitly depend on, in every enabled ecosystem,
+ * whatever the grants' `transitive` says (docs/api.md 6.24): sorted by ecosystem and name.
+ */
+export async function publicDependencies(
+  env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS">,
+  grants: readonly Grant[],
+): Promise<PublicDependency[]> {
+  const adapters: Adapter[] = enabledAdapters(env)
+    .filter((adapter) => grants.some((g) => g.eco === adapter.eco))
+    .sort((a, b) => byteOrder(a.eco, b.eco));
+  const lists = await Promise.all(
+    adapters.map(async (adapter) =>
+      ecosystemDependencies(await DependencyGraph.load(env, adapter), grants),
+    ),
+  );
+  return lists.flat();
+}
+
+/** Fields `PUT /api/v1/public-access` accepts; `dependencies` is ignored (docs/api.md 6.25). */
+const PUT_FIELDS = new Set(["grants", "dependencies"]);
+
+/** Validates the body of `PUT /api/v1/public-access` and returns the new grants. */
+export function parsePublicAccessBody(body: Record<string, unknown>): Grant[] {
+  for (const key of Object.keys(body)) {
+    if (!PUT_FIELDS.has(key)) {
+      throw new ValidationError("invalid_request", `Unknown field \`${key}\`.`);
+    }
+  }
+  if (body.grants === undefined) {
+    throw new ValidationError("invalid_request", "`grants` is required.");
+  }
+  return validatePublicGrants(body.grants);
+}
