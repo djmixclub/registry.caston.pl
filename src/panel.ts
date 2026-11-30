@@ -276,12 +276,14 @@ async function adminSettings(r: PanelRequest): Promise<AdminSettings> {
   return settings;
 }
 
+/** The page context with the signed-in user, so the footer shows the version. */
+function withUser(ctx: PageContext, identity: Identity): PageContext {
+  return { ...ctx, user: { project: identity.project, roles: identity.roles } };
+}
+
 /** The page context of a signed-in identity; an admin also learns whether a newer release exists. */
 async function signedInContext(r: PanelRequest, identity: Identity): Promise<PageContext> {
-  const ctx: PageContext = {
-    ...r.ctx,
-    user: { project: identity.project, roles: identity.roles },
-  };
+  const ctx = withUser(r.ctx, identity);
   if (hasRole(identity, "admin")) {
     const release = await releaseForHeader(r.env, r.fetch, r.now, r.waitUntil);
     if (release !== null && updateStatus(release.tag) === "available") {
@@ -1209,7 +1211,7 @@ async function authorizeView(
   const needsCode = needsFreshTotp(session, web.entry, web.totpAt, r.now.getTime());
   const extended = session.purpose === "pull" && session.eco !== "generic";
   return htmlResponse(
-    authorizeApprovePage(r.ctx, {
+    authorizeApprovePage(withUser(r.ctx, web.identity), {
       id,
       session,
       checks,
@@ -1366,7 +1368,7 @@ function authorizeDecision(approve: boolean): PanelHandler {
       const problem = approvalProblem(r.env, state.session, web.identity.record, web.entry);
       return authorizeView(r, state, problem ?? "This request was already handled.", 403);
     }
-    return htmlResponse(authorizeDonePage(r.ctx, approve));
+    return htmlResponse(authorizeDonePage(withUser(r.ctx, web.identity), approve));
   };
 }
 
