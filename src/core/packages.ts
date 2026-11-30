@@ -53,6 +53,8 @@ export interface PackageSummary {
   eco: Eco;
   name: string;
   versions: { version: string; yanked?: boolean }[];
+  /** Whether a public grant covers one of the listed versions: the "public" badge of the lists. */
+  public?: boolean;
 }
 
 function byteOrder(a: string, b: string): number {

@@ -93,6 +93,7 @@ import { listPackageSummaries, type PackageSummary, type PackageView } from "./c
 import {
   addableConstraints,
   addPublicGrant,
+  markPublic,
   publicDependencies,
   publicIdentity,
   readPublicGrants,
@@ -308,7 +309,7 @@ async function renderHome(r: PanelRequest, identity: Identity): Promise<Response
   }
   if (hasRole(identity, "read")) {
     const [packages, groups] = await Promise.all([
-      listPackageSummaries(r.env, identity),
+      listPackageSummaries(r.env, identity).then((list) => markPublic(r.env, list)),
       readGroups(r.env),
     ]);
     return htmlResponse(consumerPage(ctx, packages, groups));
@@ -626,7 +627,7 @@ function movedNotice(params: URLSearchParams, groups: PackageGroups): string | u
 /** `GET /admin/packages`; `?organize` adds a checkbox to every row. */
 const adminPackages = adminRoute(async (r, identity, ctx) => {
   const [packages, groups] = await Promise.all([
-    listPackageSummaries(r.env, identity),
+    listPackageSummaries(r.env, identity).then((list) => markPublic(r.env, list)),
     readGroups(r.env),
   ]);
   const notice = movedNotice(r.url.searchParams, groups);
