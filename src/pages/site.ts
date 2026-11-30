@@ -6,19 +6,14 @@
 
 import type { PackageSummary } from "../core/packages";
 import { ecoBadge, packageHref, plural } from "./catalog";
-import { dependencyToggle } from "./consumer";
 import { markup } from "./html";
 import { layout, type PageContext } from "./layout";
 
 /** `GET /` of a public repository's host. */
-export function publicSitePage(
-  ctx: PageContext,
-  all: readonly PackageSummary[],
-  showDependencies = false,
-): string {
+export function publicSitePage(ctx: PageContext, all: readonly PackageSummary[]): string {
   const name = ctx.site ?? ctx.host;
-  const packages = showDependencies ? all : all.filter((p) => p.dependency !== true);
-  const dependencies = all.filter((p) => p.dependency === true).length;
+  // Packages made public as dependencies of others are listed under those packages only.
+  const packages = all.filter((p) => p.dependency !== true);
   const rows = packages.map((p) => {
     const latest = p.versions[0];
     const version =
@@ -38,7 +33,6 @@ export function publicSitePage(
 <h1>${name}</h1>
 <p class="consumer-lead">${lead}</p>
 ${packages.length === 0 ? "" : markup`<ul class="public-list">${rows}</ul>`}
-${dependencyToggle(dependencies, showDependencies, "/")}
 </div>`,
     { page: "site" },
   );

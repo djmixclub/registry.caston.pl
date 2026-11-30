@@ -345,11 +345,7 @@ async function renderHome(r: PanelRequest, identity: Identity): Promise<Response
         .then((list) => markPublicOnly(identity, list)),
       readGroups(r.env),
     ]);
-    return htmlResponse(
-      consumerPage(ctx, packages, groups, {
-        showDependencies: r.url.searchParams.has("dependencies"),
-      }),
-    );
+    return htmlResponse(consumerPage(ctx, packages, groups));
   }
   if (hasRole(identity, "yank", "delete")) {
     return htmlResponse(managePage(ctx, await listPackageSummaries(r.env, identity)));
@@ -383,12 +379,7 @@ const home: PanelHandler = async (r) => {
   if (!(await hasAnyCredential(r.env))) return htmlResponse(firstRunView(r), 200, headers);
   const publicPackages = await publicPackagesFor(r);
   return htmlResponse(
-    loginPage(
-      r.ctx,
-      publicPackages === undefined
-        ? {}
-        : { publicPackages, showDependencies: r.url.searchParams.has("dependencies") },
-    ),
+    loginPage(r.ctx, publicPackages === undefined ? {} : { publicPackages }),
     200,
     headers,
   );
@@ -1827,7 +1818,7 @@ const siteRoutes = new Router<
 >()
   .add("GET", "/", async (r, visitor) => {
     const packages = await listPackageSummaries(r.env, visitor);
-    return htmlResponse(publicSitePage(r.ctx, packages, r.url.searchParams.has("dependencies")));
+    return htmlResponse(publicSitePage(r.ctx, packages));
   })
   .add("GET", "/packages/:eco/:name", (r, visitor) => publicPackageView(r, visitor, r.ctx))
   .add("GET", "/packages/:eco/:name/:version", (r, visitor) => publicVersionView(r, visitor, r.ctx))

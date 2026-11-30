@@ -61,20 +61,19 @@ describe("a credential's dependency grants", () => {
     expect((await call("GET", "/composer/p2/acme/core.json", { token: reader })).status).toBe(200);
   });
 
-  it("are hidden from the panel's list until asked for", async () => {
+  it("are left out of the panel's list and shown under the packages that need them", async () => {
     const home = await (await call("GET", "/", { headers: { cookie: readerCookie } })).text();
     expect(home).toContain(">acme/app<");
     expect(home).not.toContain(">acme/core<");
-    expect(home).toContain('href="/?dependencies=1"');
-    const all = await (
-      await call("GET", "/?dependencies=1", { headers: { cookie: readerCookie } })
-    ).text();
-    expect(all).toContain(">acme/core<");
-    expect(all).toMatch(/acme\/core<\/span> <span class="badge"[^>]*>dependency/);
+    expect(home).not.toContain("dependencies=1");
     const page = await (
       await call("GET", "/packages/composer/acme%2Fapp", { headers: { cookie: readerCookie } })
     ).text();
-    expect(page).toContain("acme/core");
+    expect(page).toContain('href="/packages/composer/acme%2Fcore"');
+    expect(
+      (await call("GET", "/packages/composer/acme%2Fcore", { headers: { cookie: readerCookie } }))
+        .status,
+    ).toBe(200);
   });
 });
 
@@ -83,7 +82,6 @@ describe("public dependency grants", () => {
     const home = await (await call("GET", "/")).text();
     expect(home).toContain(">acme/app<");
     expect(home).not.toContain(">acme/core<");
-    expect(home).toContain("granted only as a dependency");
     const page = await (await call("GET", "/packages/composer/acme%2Fapp")).text();
     expect(page).toContain('href="/packages/composer/acme%2Fcore"');
     expect((await call("GET", "/packages/composer/acme%2Fcore")).status).toBe(200);

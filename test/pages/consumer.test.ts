@@ -407,9 +407,9 @@ describe("the public badge", () => {
     expect(page).toContain('<ul class="pkg-list" data-pkg-list>');
   });
 
-  it("hides dependency-only packages until asked, with a toggle that says how many", () => {
+  it("leaves dependency-only packages out of the list", () => {
     const ctx = { host: "packages.example.com", version: "1.0.0" };
-    const packages = [
+    const page = consumerPage(ctx, [
       { eco: "npm" as const, name: "@acme/app", versions: [{ version: "1.0.0" }] },
       {
         eco: "npm" as const,
@@ -417,14 +417,9 @@ describe("the public badge", () => {
         versions: [{ version: "1.0.0" }],
         dependency: true,
       },
-    ];
-    const hidden = consumerPage(ctx, packages);
-    expect(hidden).not.toContain(">@acme/core<");
-    expect(hidden).toContain("Show 1 more package granted only as a dependency");
-    const shown = consumerPage(ctx, packages, undefined, { showDependencies: true });
-    expect(shown).toContain(">@acme/core<");
-    expect(shown).toContain("Hide the 1 package granted only as a dependency");
-    const only = consumerPage(ctx, [packages[1] as (typeof packages)[number]]);
-    expect(only).toContain("Every package of yours is granted only as a dependency.");
+    ]);
+    expect(page).toContain(">@acme/app<");
+    expect(page).not.toContain(">@acme/core<");
+    expect(page).not.toContain("dependencies=1");
   });
 });
