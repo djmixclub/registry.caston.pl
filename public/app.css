@@ -2904,3 +2904,8 @@ table.secrets td.description {
   color: var(--muted, #6b7280);
   font-size: 0.9em;
 }
+
+/* A consumer's packages seen only because they are public. */
+.pkg-public-hint {
+  margin: 0.25rem 0 0.5rem;
+}

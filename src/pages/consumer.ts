@@ -148,6 +148,9 @@ ${ecosystemFilter}
 /** The id of the pseudo group "Ungrouped" in `data-groups` and in the group selector. */
 export const UNGROUPED = "_";
 
+/** The group filter's id of the "Public packages" section (not a group id: groups are random). */
+export const PUBLIC_SECTION = "~public";
+
 /** A group with the packages in it and its subgroups, for rendering. */
 interface GroupNode {
   group: Group;
@@ -278,6 +281,8 @@ export interface ListOptions {
   showHidden?: boolean;
   /** A checkbox on every row and a form around the list; the row `actions` are left out. */
   organize?: Organize;
+  /** Packages seen only through the public grants: a section of their own, after the rest. */
+  publicOnly?: readonly PackageSummary[];
 }
 
 /**
@@ -300,19 +305,44 @@ export function packageList(
   if (sorted.length === 0 && packages.length > 0) {
     return markup`<div class="pkg-empty"><p>There is nothing to show: the packages are in hidden groups.</p></div>`;
   }
-  const ecosystems = ecosystemsOf(sorted);
+  const everything = [...sorted, ...(options.publicOnly ?? [])];
+  const ecosystems = ecosystemsOf(everything);
   const ecos = ecosystems.length;
-  const lead = `${plural(sorted.length, "package")}${ecos > 1 ? ` in ${ecos} ecosystems` : ""}. ${hint}`;
+  const lead = `${plural(everything.length, "package")}${ecos > 1 ? ` in ${ecos} ecosystems` : ""}. ${hint}`;
   const { organize } = options;
   const rowActions = organize === undefined ? actions : undefined;
   const select = organize !== undefined;
   const split = grouped(state, sorted, options.keepEmptyGroups === true, showHidden);
   let list: SafeHtml;
   let choices: FilterChoice[] = [];
+  // Packages a consumer sees only because they are public: apart, after its own.
+  const publicOnly = sortPackages(options.publicOnly ?? []);
+  const publicSection =
+    publicOnly.length === 0
+      ? ""
+      : markup`<details class="pkg-group pkg-public" open data-group-section id="public-packages">
+<summary><span class="pkg-group-name">Public packages</span> <span class="pkg-group-count">${publicOnly.length}</span></summary>
+<p class="hint pkg-public-hint">Open to anyone; your credential includes the public packages, so its token installs them too.</p>
+<ul class="pkg-list">
+${publicOnly.map((view) => row(view, rowActions, [PUBLIC_SECTION], select))}
+</ul>
+</details>`;
   if (split === null || options.groups === undefined) {
-    list = markup`<ul class="pkg-list" data-pkg-list>
+    list =
+      publicSection === ""
+        ? markup`<ul class="pkg-list" data-pkg-list>
 ${sorted.map((view) => row(view, rowActions, [], select))}
-</ul>`;
+</ul>`
+        : markup`<div class="pkg-grouped" data-pkg-list>
+${
+  sorted.length === 0
+    ? ""
+    : markup`<ul class="pkg-list">
+${sorted.map((view) => row(view, rowActions, [], select))}
+</ul>`
+}
+${publicSection}
+</div>`;
   } else {
     choices = groupChoicesOf(split);
     const rowOf = (view: PackageSummary, chain: string[]) => row(view, rowActions, chain, select);
@@ -328,6 +358,7 @@ ${split.ungrouped.map((view) => row(view, rowActions, [UNGROUPED], select))}
     list = markup`<div class="pkg-grouped" data-pkg-list>
 ${ungrouped}
 ${split.roots.map((node) => groupSection(node, rowOf))}
+${publicSection}
 </div>`;
   }
   const body = markup`${list}
@@ -340,7 +371,7 @@ ${body}
 ${organize.toolbar}
 </form>`;
   return markup`<p class="consumer-lead" data-pkg-lead aria-live="polite">${lead}</p>
-${filterBar(sorted.length, ecosystems, choices)}
+${filterBar(everything.length, ecosystems, choices)}
 ${content}`;
 }
 
@@ -350,6 +381,9 @@ export function consumerPage(
   packages: readonly PackageSummary[],
   groups?: PackageGroups,
 ): string {
+  // A package seen only through the public grants is listed apart, under "Public packages".
+  const own = packages.filter((p) => p.publicOnly !== true);
+  const publicOnly = packages.filter((p) => p.publicOnly === true);
   const content =
     packages.length === 0
       ? markup`<div class="pkg-empty">
@@ -357,10 +391,10 @@ export function consumerPage(
 <p class="hint">Ask an administrator for access.</p>
 </div>`
       : packageList(
-          packages,
+          own,
           "Open a package for its versions and the configuration to install it.",
           undefined,
-          groups === undefined ? {} : { groups },
+          { ...(groups === undefined ? {} : { groups }), publicOnly },
         );
   return layout(
     ctx,

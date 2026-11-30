@@ -89,7 +89,12 @@ import {
   type PackageGroups,
 } from "./core/groups";
 import { mayModify } from "./core/modify";
-import { listPackageSummaries, type PackageSummary, type PackageView } from "./core/packages";
+import {
+  listPackageSummaries,
+  markPublicOnly,
+  type PackageSummary,
+  type PackageView,
+} from "./core/packages";
 import {
   addableConstraints,
   addPublicGrant,
@@ -309,7 +314,9 @@ async function renderHome(r: PanelRequest, identity: Identity): Promise<Response
   }
   if (hasRole(identity, "read")) {
     const [packages, groups] = await Promise.all([
-      listPackageSummaries(r.env, identity).then((list) => markPublic(r.env, list)),
+      listPackageSummaries(r.env, identity)
+        .then((list) => markPublic(r.env, list))
+        .then((list) => markPublicOnly(identity, list)),
       readGroups(r.env),
     ]);
     return htmlResponse(consumerPage(ctx, packages, groups));
