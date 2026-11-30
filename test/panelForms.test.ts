@@ -42,6 +42,15 @@ describe("credentialForm", () => {
   ];
   const grantRow = rowOf("read");
 
+  it("sends the dependency box of a grant row", () => {
+    const { body } = credentialForm(
+      form([["project", "shop"], ["roles", "read"], ...grantRow, ["read_grant_dependency", "0"]]),
+    );
+    expect(body.read_grants).toEqual([
+      { eco: "npm", package: "x", versions: "*", transitive: false, dependency: true },
+    ]);
+  });
+
   it("sends include_public for a credential with read, and only then", () => {
     const on = credentialForm(
       form([

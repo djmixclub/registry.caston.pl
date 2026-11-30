@@ -72,7 +72,13 @@ describe("/admin/public", () => {
     expect(again.headers.get("location")).toBe("/admin/public?notice=present");
     expect(await readPublicGrants(env, { fresh: true })).toEqual([
       { eco: "composer", package: "acme/app", versions: "*", transitive: false },
-      { eco: "composer", package: "acme/core", versions: "^1.0", transitive: false },
+      {
+        eco: "composer",
+        package: "acme/core",
+        versions: "^1.0",
+        transitive: false,
+        dependency: true,
+      },
     ]);
     const page = await call("GET", "/admin/public?notice=added", {
       headers: { cookie: adminCookie },

@@ -144,6 +144,7 @@
         package: pkg,
         versions: field("versions").value.trim() || "*",
         transitive: field("transitive").checked,
+        dependency: field("dependency") ? field("dependency").checked : false,
       });
     });
     return list;
@@ -276,6 +277,8 @@
     row.querySelector("[data-grant-key]").value = key;
     const transitive = row.querySelector('[data-field="transitive"]');
     transitive.value = key;
+    const dependency = row.querySelector('[data-field="dependency"]');
+    if (dependency) dependency.value = key;
     // The public grants open no dependencies unless told to.
     const fieldset = button.closest("[data-grants]");
     transitive.checked = fieldset.getAttribute("data-transitive-default") !== "false";

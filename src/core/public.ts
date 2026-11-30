@@ -360,7 +360,13 @@ export async function addRepositoryGrant(
   name: string,
   versions: string,
 ): Promise<boolean | null> {
-  const grant = validatePublicGrant({ eco, package: name, versions, transitive: false });
+  const grant = validatePublicGrant({
+    eco,
+    package: name,
+    versions,
+    transitive: false,
+    dependency: true,
+  });
   const repositories = await readPublicRepositories(env, { fresh: true });
   const repository = repositories.find((r) => r.id === id);
   if (repository === undefined) return null;
@@ -608,7 +614,14 @@ export async function addPublicGrant(
   name: string,
   versions: string,
 ): Promise<boolean> {
-  const grant = validatePublicGrant({ eco, package: name, versions, transitive: false });
+  // Added for a public package that needs it: listed under that package's dependencies.
+  const grant = validatePublicGrant({
+    eco,
+    package: name,
+    versions,
+    transitive: false,
+    dependency: true,
+  });
   const grants = await readPublicGrants(env, { fresh: true });
   if (hasGrant(grants, grant.eco, grant.package, grant.versions)) return false;
   await writePublicGrants(env, [...grants, grant]);

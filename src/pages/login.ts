@@ -10,6 +10,7 @@
 import type { PackageSummary } from "../core/packages";
 import { ecoBadge, packageHref, plural } from "./catalog";
 import { errorMessage, revealable, segmented } from "./components";
+import { dependencyToggle } from "./consumer";
 import { markup, type SafeHtml } from "./html";
 import { centredLayout, type PageContext } from "./layout";
 
@@ -25,6 +26,8 @@ export interface LoginOptions {
   login?: string;
   /** With public access on: the public packages, listed under the card for anyone. */
   publicPackages?: readonly PackageSummary[];
+  /** List the public packages that are public only as dependencies too. */
+  showDependencies?: boolean;
 }
 
 /** How many public packages the sign-in page lists at most. */
@@ -34,8 +37,14 @@ export const PUBLIC_LIST_LIMIT = 50;
  * The public packages under the sign-in card (docs/spec.md, Public access): each with its
  * ecosystem, its latest public version and a link to its page, which anyone may open.
  */
-export function publicPackagesList(packages: readonly PackageSummary[]): SafeHtml {
-  if (packages.length === 0) return markup``;
+export function publicPackagesList(
+  all: readonly PackageSummary[],
+  showDependencies = false,
+): SafeHtml {
+  // Packages made public as dependencies of others are listed on request only.
+  const packages = showDependencies ? all : all.filter((p) => p.dependency !== true);
+  const dependencies = all.length - all.filter((p) => p.dependency !== true).length;
+  if (all.length === 0) return markup``;
   const shown = packages.slice(0, PUBLIC_LIST_LIMIT);
   const more = packages.length - shown.length;
   const rows = shown.map((p) => {
@@ -52,6 +61,7 @@ export function publicPackagesList(packages: readonly PackageSummary[]): SafeHtm
 <p class="sub">${plural(packages.length, "package")} anyone may install without a token.</p>
 <ul class="public-list">${rows}</ul>
 ${more > 0 ? markup`<p class="sub">And ${plural(more, "more package")}.</p>` : ""}
+${dependencyToggle(dependencies, showDependencies, "/")}
 </section>`;
 }
 
@@ -86,7 +96,7 @@ ${revealable(markup`<input id="token" name="token" type="password" class="mono" 
       page: "login",
       ...(options.publicPackages === undefined
         ? {}
-        : { after: publicPackagesList(options.publicPackages) }),
+        : { after: publicPackagesList(options.publicPackages, options.showDependencies) }),
     },
   );
 }

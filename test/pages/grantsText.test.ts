@@ -6,6 +6,7 @@ interface Grant {
   package: string;
   versions: string;
   transitive: boolean;
+  dependency?: boolean;
 }
 
 interface GrantText {
@@ -119,5 +120,16 @@ describe("grants as text", async () => {
     expect(text.format(grants, true)).toBe("npm:a:*:false\nnpm:b:^1");
     expect(text.format(grants, true, undefined)).toBe("npm:a:*:false\nnpm:b:^1");
     expect(text.format(grants, false, false)).toBe("npm:a:*\nnpm:b:^1");
+  });
+
+  it("reads and writes the :dependency suffix of read grants", () => {
+    expect(parse("npm:a:*:dependency\nnpm:b:^1:false:dependency")).toEqual([
+      { ...grant("npm", "a"), dependency: true },
+      { ...grant("npm", "b", "^1", false), dependency: true },
+    ]);
+    expect(text.format([{ ...grant("npm", "a", "*", false), dependency: true }], true)).toBe(
+      "npm:a:*:false:dependency",
+    );
+    expect(text.format([{ ...grant("npm", "a"), dependency: true }], false)).toBe("npm:a:*");
   });
 });

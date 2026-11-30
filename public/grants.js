@@ -30,12 +30,25 @@ const GrantText = (function () {
     if (pkg === "") throw new Error("missing package");
     let versions = second === -1 ? "*" : line.slice(second + 1);
     let transitive = opens;
+    let dependency = false;
+    const marker = /:dependency$/.exec(versions);
+    if (marker !== null) {
+      dependency = true;
+      versions = versions.slice(0, marker.index);
+    }
     const suffix = /:(true|false)$/.exec(versions);
     if (suffix !== null) {
       transitive = suffix[1] === "true";
       versions = versions.slice(0, suffix.index);
     }
-    return { eco: eco, package: pkg, versions: versions.trim() || "*", transitive: transitive };
+    const grant = {
+      eco: eco,
+      package: pkg,
+      versions: versions.trim() || "*",
+      transitive: transitive,
+    };
+    if (dependency) grant.dependency = true;
+    return grant;
   }
 
   // Throws an Error naming the line (`line 3: …`); blank lines and `#` comments are skipped.
@@ -61,8 +74,13 @@ const GrantText = (function () {
     return grants
       .map(function (g) {
         const line = g.eco + ":" + g.package + ":" + (g.versions || "*");
-        if (!withTransitive || (g.transitive !== false) === byDefault) return line;
-        return line + (byDefault ? ":false" : ":true");
+        const flags =
+          withTransitive && (g.transitive !== false) !== byDefault
+            ? byDefault
+              ? ":false"
+              : ":true"
+            : "";
+        return line + flags + (withTransitive && g.dependency === true ? ":dependency" : "");
       })
       .join("\n");
   }
@@ -101,6 +119,7 @@ if (typeof document !== "undefined") {
             package: field("package").value.trim(),
             versions: field("versions").value.trim() || "*",
             transitive: field("transitive").checked,
+            dependency: field("dependency") ? field("dependency").checked : false,
           };
         })
         .filter(function (grant) {
@@ -128,6 +147,11 @@ if (typeof document !== "undefined") {
         const transitive = row.querySelector('[data-field="transitive"]');
         transitive.value = key;
         transitive.checked = grant.transitive;
+        const dependency = row.querySelector('[data-field="dependency"]');
+        if (dependency) {
+          dependency.value = key;
+          dependency.checked = grant.dependency === true;
+        }
         row.querySelector('[data-field="eco"]').value = grant.eco;
         row.querySelector('[data-field="package"]').value = grant.package;
         row.querySelector('[data-field="versions"]').value = grant.versions;

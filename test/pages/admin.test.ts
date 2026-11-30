@@ -517,7 +517,7 @@ describe("credential page", () => {
     expect(grantsTab).toContain(
       '<button type="button" class="secondary small" data-grants-toggle hidden>',
     );
-    expect(grantsTab).toContain("<code>eco:package[:versions[:transitive]]</code>");
+    expect(grantsTab).toContain("<code>eco:package[:versions[:transitive]][:dependency]</code>");
     // The script is only loaded where grants are edited.
     expect(page).not.toContain("/grants.js");
     expect(secretsTab).not.toContain("/grants.js");

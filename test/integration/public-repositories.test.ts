@@ -209,7 +209,13 @@ describe("a public repository on its own host", () => {
     const docs = (await readPublicRepositories(env, { fresh: true })).find((r) => r.id === "docs");
     expect(docs?.hosts).toEqual(["docs.example.com", "www.docs.example.com"]);
     expect(docs?.grants).toEqual([
-      { eco: "composer", package: "acme/sdk", versions: "^1.0", transitive: false },
+      {
+        eco: "composer",
+        package: "acme/sdk",
+        versions: "^1.0",
+        transitive: false,
+        dependency: true,
+      },
     ]);
   });
 

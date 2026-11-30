@@ -4,6 +4,7 @@ import { ValidationError } from "../../src/core/errors";
 import {
   allowedPackages,
   isAllowed,
+  isDependencyOnly,
   isPackageAllowed,
   isValidPackagePattern,
   matchesPackage,
@@ -309,5 +310,46 @@ describe("validateGrant / validateGrants", () => {
     );
     expect(() => validateGrants({}, ranges)).toThrow(ValidationError);
     expect(() => validateGrants([{ eco: "npm", package: "" }], ranges)).toThrow(ValidationError);
+  });
+});
+
+describe("dependency grants", () => {
+  const ok = () => true;
+
+  it("store dependency only when true and refuse anything but a boolean", () => {
+    expect(validateGrant({ eco: "npm", package: "x", dependency: true }, ok)).toEqual({
+      eco: "npm",
+      package: "x",
+      versions: "*",
+      transitive: true,
+      dependency: true,
+    });
+    expect(validateGrant({ eco: "npm", package: "x", dependency: false }, ok)).not.toHaveProperty(
+      "dependency",
+    );
+    expect(() => validateGrant({ eco: "npm", package: "x", dependency: "yes" }, ok)).toThrow(
+      ValidationError,
+    );
+  });
+
+  it("read the :dependency suffix of the shorthand, after transitive", () => {
+    expect(parseGrantShorthand("npm:@a/b:^1:false:dependency", ok)).toEqual({
+      eco: "npm",
+      package: "@a/b",
+      versions: "^1",
+      transitive: false,
+      dependency: true,
+    });
+    expect(parseGrantShorthand("npm:@a/b:*:dependency", ok).dependency).toBe(true);
+    expect(parseGrantShorthand("npm:@a/b", ok)).not.toHaveProperty("dependency");
+  });
+
+  it("call a package dependency-only when every grant covering it says so", () => {
+    const sat = () => true;
+    const dep = { eco: "npm" as const, package: "@a/*", versions: "*", dependency: true };
+    const own = { eco: "npm" as const, package: "@a/b", versions: "*" };
+    expect(isDependencyOnly([dep], "npm", "@a/b", ["1.0.0"], sat)).toBe(true);
+    expect(isDependencyOnly([dep, own], "npm", "@a/b", ["1.0.0"], sat)).toBe(false);
+    expect(isDependencyOnly([own], "npm", "@a/c", ["1.0.0"], sat)).toBe(false);
   });
 });

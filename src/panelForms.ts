@@ -44,6 +44,7 @@ export function formGrants(form: URLSearchParams, prefix = ""): Grant[] {
   const packages = form.getAll(`${prefix}grant_package`);
   const versions = form.getAll(`${prefix}grant_versions`);
   const transitive = new Set(form.getAll(`${prefix}grant_transitive`));
+  const dependency = new Set(form.getAll(`${prefix}grant_dependency`));
   const grants: Grant[] = [];
   keys.forEach((key, i) => {
     const pkg = (packages[i] ?? "").trim();
@@ -54,6 +55,7 @@ export function formGrants(form: URLSearchParams, prefix = ""): Grant[] {
       package: pkg,
       versions: (versions[i] ?? "").trim() || "*",
       transitive: transitive.has(key),
+      ...(dependency.has(key) ? { dependency: true } : {}),
     });
   });
   return grants;

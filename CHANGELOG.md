@@ -42,6 +42,11 @@ out breaking changes and changes that require a data migration in their own sect
 - The package lists of the panel (a consumer's and the admin's) mark the packages anyone may
   install with a "public" badge, and a consumer's list shows the packages it sees only through
   `include_public` apart, under "Public packages".
+- Dependency grants: a `read` or public grant may say `dependency: true` (a "dependency" box
+  in the grant rows, `:dependency` in the text form). It opens what it says, but the package
+  lists show a package only dependency grants cover on request, and list it under the
+  dependencies of the packages that need it; `/api/v1/packages` marks it `dependency: true`.
+  "Add to public" on the Public page adds dependency grants.
 - Public repositories on domains of their own: an admin can create several (for example one
   per project), each with a name, hosts such as `public.example.com` (custom domains of the
   Worker) and public grants of its own (`/api/v1/public-repositories`, a page per repository

@@ -250,7 +250,7 @@ describe("Add to public", () => {
     expect(await addPublicGrant(env, "npm", "@acme/http", "^1.1")).toBe(true);
     expect(await addPublicGrant(env, "npm", "@acme/http", "^1.1")).toBe(false);
     expect(await readPublicGrants(env, { fresh: true })).toEqual([
-      { eco: "npm", package: "@acme/http", versions: "^1.1", transitive: false },
+      { eco: "npm", package: "@acme/http", versions: "^1.1", transitive: false, dependency: true },
     ]);
     await expect(addPublicGrant(env, "npm", "@acme/http", "not a range")).rejects.toThrow(
       ValidationError,

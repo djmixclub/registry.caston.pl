@@ -51,7 +51,7 @@ function row(
 ): SafeHtml {
   const link = markup`<a class="pkg-link" href="${packageHref(view.eco, view.name)}">
 ${ecoBadge(view.eco)}
-<span class="pkg-name">${view.name}</span>${view.public === true ? markup` <span class="badge public-badge" title="Anyone may install it without a token">public</span>` : ""}
+<span class="pkg-name">${view.name}</span>${view.dependency === true ? markup` <span class="badge" title="Granted as a dependency of other packages">dependency</span>` : ""}${view.public === true ? markup` <span class="badge public-badge" title="Anyone may install it without a token">public</span>` : ""}
 <span class="pkg-meta"><span>${plural(view.versions.length, "version")}</span>${latest(view)}</span>
 </a>`;
   const end =
@@ -378,9 +378,14 @@ ${content}`;
 /** The consumer view. */
 export function consumerPage(
   ctx: PageContext,
-  packages: readonly PackageSummary[],
+  all: readonly PackageSummary[],
   groups?: PackageGroups,
+  options: { showDependencies?: boolean } = {},
 ): string {
+  // A package granted only as a dependency is shown on request (and under its dependents).
+  const dependencies = all.filter((p) => p.dependency === true).length;
+  const show = options.showDependencies === true;
+  const packages = show ? all : all.filter((p) => p.dependency !== true);
   // A package seen only through the public grants is listed apart, under "Public packages".
   const own = packages.filter((p) => p.publicOnly !== true);
   const publicOnly = packages.filter((p) => p.publicOnly === true);
@@ -402,9 +407,21 @@ export function consumerPage(
     markup`<div class="catalog">
 <h1>Your packages</h1>
 ${content}
+${dependencyToggle(dependencies, show, "/")}
 </div>`,
     { page: "packages" },
   );
+}
+
+/**
+ * The link that shows or hides the packages granted only as dependencies (docs/api.md 5.1),
+ * under a list; nothing when there are none.
+ */
+export function dependencyToggle(count: number, shown: boolean, path: string): SafeHtml {
+  if (count === 0) return markup``;
+  return shown
+    ? markup`<p class="hint pkg-dependency-toggle"><a href="${path}">Hide the ${plural(count, "package")} granted only as dependencies</a></p>`
+    : markup`<p class="hint pkg-dependency-toggle"><a href="${path}?dependencies=1">Show ${plural(count, "more package")} granted only as dependencies</a>; they are also listed under the dependencies of the packages that need them.</p>`;
 }
 
 /**

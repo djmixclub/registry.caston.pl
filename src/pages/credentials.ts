@@ -144,6 +144,7 @@ export function grantRow(
 <input type="text" name="${prefix}grant_package" data-field="package" aria-label="Package" placeholder="acme/* or a package name" spellcheck="false" value="${grant?.package ?? ""}">
 <input type="text" name="${prefix}grant_versions" data-field="versions" aria-label="Versions" placeholder="*" spellcheck="false" value="${grant?.versions ?? "*"}">
 <label class="inline" data-transitive><input type="checkbox" name="${prefix}grant_transitive" value="${key}" data-field="transitive"${attr("checked", transitive)}> transitive</label>
+<label class="inline" data-transitive><input type="checkbox" name="${prefix}grant_dependency" value="${key}" data-field="dependency"${attr("checked", grant?.dependency === true)}> dependency</label>
 <button type="button" class="danger small" data-remove-grant>Remove</button>
 </div>`;
 }
@@ -171,7 +172,7 @@ export function grantsFieldset(
     ? markup`<span data-transitive> Add <code>:false</code> to leave the dependencies closed.</span>`
     : markup`<span data-transitive> Add <code>:true</code> to open the dependencies too.</span>`;
   return markup`<fieldset class="plain" data-grants data-grant-kind="${role}" data-grant-role="${role}"${opens ? "" : markup` data-transitive-default="false"`} aria-labelledby="${headingId}"${attr("hidden", hidden)}>
-<p class="hint">Package: an exact name or a pattern ending in <code>*</code>. Versions: a constraint in the ecosystem's syntax, <code>*</code> for all.<span data-transitive> Transitive: also open the package's dependencies in this registry${opens ? "" : " (off by default)"}.</span></p>
+<p class="hint">Package: an exact name or a pattern ending in <code>*</code>. Versions: a constraint in the ecosystem's syntax, <code>*</code> for all.<span data-transitive> Transitive: also open the package's dependencies in this registry${opens ? "" : " (off by default)"}. Dependency: the package is granted for the packages that need it; the lists show it on request and under their dependencies.</span></p>
 <div class="grants-tools"><button type="button" class="secondary small" data-grants-toggle hidden>Edit as text</button></div>
 <div data-grants-rows-pane>
 <div data-grant-rows>${rows}</div>
@@ -180,7 +181,7 @@ export function grantsFieldset(
 <div data-grants-text-pane hidden>
 <p class="error" role="alert" data-grants-text-error hidden></p>
 <textarea class="grants-text" data-grants-text rows="8" aria-label="Grants as text" spellcheck="false" placeholder="npm:@acme/sdk:^2.0"></textarea>
-<p class="hint">One grant per line: <code>eco:package[:versions[:transitive]]</code>, as in <code>sreg</code>. Versions default to <code>*</code>.${suffixHint} Empty lines and lines starting with <code>#</code> are ignored.</p>
+<p class="hint">One grant per line: <code>eco:package[:versions[:transitive]][:dependency]</code>, as in <code>sreg</code>. Versions default to <code>*</code>.${suffixHint} Empty lines and lines starting with <code>#</code> are ignored.</p>
 </div>
 </fieldset>`;
 }
