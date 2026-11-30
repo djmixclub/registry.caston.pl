@@ -15,6 +15,7 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
+  rebaseUrl,
   type Adapter,
   type Dependency,
   type IndexContext,
@@ -359,6 +360,38 @@ function buildIndex(name: string, manifests: Manifest[], ctx: IndexContext): Ind
       contentType: JSON_TYPE,
     },
   ];
+}
+
+/** A JSON object with its `@id` and `packageContent` moved under `base`, when they are strings. */
+function rebaseUrls(value: Json, base: string): Json {
+  const out: Json = { ...value };
+  for (const field of ["@id", "packageContent"] as const) {
+    const url = value[field];
+    if (typeof url === "string") out[field] = rebaseUrl(url, base);
+  }
+  return out;
+}
+
+/**
+ * A stored registration index with every URL moved under `base`, for requests under `/public`
+ * (docs/api.md 13): the pages' `@id`, the leaves' `@id` and `packageContent` and those of their
+ * catalog entries. The flat container and `.nuspec` files hold no URLs.
+ */
+function rebaseIndex(body: unknown, base: string): unknown {
+  if (!isRecord(body) || !Array.isArray(body.items)) return body;
+  const rebaseLeaf = (leaf: unknown): unknown => {
+    if (!isRecord(leaf)) return leaf;
+    const out = rebaseUrls(leaf, base);
+    if (isRecord(leaf.catalogEntry)) out.catalogEntry = rebaseUrls(leaf.catalogEntry, base);
+    return out;
+  };
+  const items = body.items.map((page: unknown) => {
+    if (!isRecord(page)) return page;
+    const out = rebaseUrls(page, base);
+    if (Array.isArray(page.items)) out.items = page.items.map(rebaseLeaf);
+    return out;
+  });
+  return { ...body, items };
 }
 
 /** A registration leaf whose catalog entry has an id and a version. */
@@ -718,6 +751,7 @@ export const nugetAdapter: Adapter = {
   storedVersion: normalizeNuGetVersion,
   displayName,
   buildIndex,
+  rebaseIndex,
   route,
   buildListing,
   filterIndex,

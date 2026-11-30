@@ -7,6 +7,7 @@ import { PUBLIC_ACCESS_KEY, resetPublicCache } from "../../src/core/public";
 import { handlePublic, publicEcoOf, publicError } from "../../src/native";
 import { ValidationError } from "../../src/core/errors";
 import { pomFor } from "../fixtures/maven/pom";
+import { metadataFromNuspec, nuspecFor } from "../fixtures/nuget/nuspec";
 import { ORIGIN, call, credential, publishFiles, setPublicGrants, type ErrorBody } from "./helpers";
 
 let admin: string;
@@ -20,6 +21,7 @@ const GRANTS = [
   { eco: "composer", package: "acme/*", versions: "^1" },
   { eco: "npm", package: "@acme/open" },
   { eco: "swift", package: "acme.open" },
+  { eco: "nuget", package: "Acme.Open" },
 ];
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -89,8 +91,22 @@ beforeAll(async () => {
     { eco: "composer", package: "acme/*", versions: "*" },
     { eco: "npm", package: "@acme/*", versions: "*" },
     { eco: "swift", package: "acme.*", versions: "*" },
+    { eco: "nuget", package: "Acme.*", versions: "*" },
   ]);
   publisher = ci;
+  for (const id of ["Acme.Open", "Acme.Secret"]) {
+    const res = await publishFiles(
+      ci,
+      {
+        eco: "nuget",
+        name: id,
+        version: "1.0.0",
+        manifest: metadataFromNuspec(nuspecFor(id, "1.0.0", [])),
+      },
+      [{ name: `${id.toLowerCase()}.1.0.0.nupkg`, role: "archive", bytes: bytes(`${id}@1.0.0`) }],
+    );
+    expect(res.status, id).toBe(201);
+  }
   await publishCargo(ci, "acme-open", "1.0.0");
   await publishCargo(ci, "acme-open", "2.0.0");
   await publishCargo(ci, "acme-secret", "1.0.0");
@@ -496,5 +512,31 @@ describe("URLs of the anonymous entry point", () => {
     expect((await anonymous(url)).status).toBe(302);
     const latest = await anonymous("/public/generic/acme%2Ftool/latest");
     underPublic((await latest.json<{ files: { url: string }[] }>()).files[0]?.url);
+  });
+
+  it("keeps NuGet on /public: registrations and search results", async () => {
+    const reg = await anonymous("/public/nuget/registration/acme.open/index.json");
+    expect(reg.status).toBe(200);
+    const text = await reg.text();
+    expect(text).not.toContain(`${ORIGIN}/nuget/`);
+    const body = JSON.parse(text) as {
+      items: { "@id": string; items: { "@id": string; packageContent: string }[] }[];
+    };
+    underPublic(body.items[0]?.["@id"]);
+    const leaf = body.items[0]?.items[0];
+    underPublic(leaf?.["@id"]);
+    expect((await anonymous(underPublic(leaf?.packageContent))).status).toBe(302);
+    await expectNotFound(
+      await anonymous("/public/nuget/registration/acme.secret/index.json"),
+      "secret registration",
+    );
+    const search = await anonymous("/public/nuget/search?q=acme");
+    const found = await search.json<{
+      data: { id: string; "@id": string; registration: string; versions: { "@id": string }[] }[];
+    }>();
+    expect(found.data.map((d) => d.id)).toEqual(["Acme.Open"]);
+    underPublic(found.data[0]?.["@id"]);
+    underPublic(found.data[0]?.registration);
+    underPublic(found.data[0]?.versions[0]?.["@id"]);
   });
 });

@@ -604,3 +604,28 @@ describe("archive SHA-512", () => {
     }
   });
 });
+
+describe("public access", () => {
+  const PUBLIC = "https://registry.example/public";
+
+  it("moves every URL of a stored registration under the base, also once filtered", () => {
+    const registration = indexes([stored("1.0.0"), stored("1.1.0")])[
+      nugetIndexKey("acme.sdk", "registration.json")
+    ];
+    const rebased = adapter.rebaseIndex?.(registration, PUBLIC, "k");
+    const text = JSON.stringify(rebased);
+    expect(text).not.toContain(BASE);
+    expect(text).toContain(`${PUBLIC}/nuget/registration/acme.sdk/index.json#page/1.0.0/1.1.0`);
+    expect(text).toContain(`${PUBLIC}/nuget/flat/acme.sdk/1.1.0/acme.sdk.1.1.0.nupkg`);
+    const filtered = JSON.stringify(adapter.filterIndex(rebased, (_n, v) => v === "1.0.0"));
+    expect(filtered).not.toContain(BASE);
+    expect(filtered).toContain(`${PUBLIC}/nuget/registration/acme.sdk/index.json#page/1.0.0/1.0.0`);
+    expect(JSON.stringify(registration)).toContain(`${BASE}/nuget/`);
+  });
+
+  it("leaves the flat container and other bodies alone", () => {
+    const flat = indexes([stored("1.0.0")])[nugetIndexKey("acme.sdk", "flat.json")];
+    expect(adapter.rebaseIndex?.(flat, PUBLIC, "k")).toEqual(flat);
+    expect(adapter.rebaseIndex?.("x", PUBLIC, "k")).toBe("x");
+  });
+});
