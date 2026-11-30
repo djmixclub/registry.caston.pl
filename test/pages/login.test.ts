@@ -52,6 +52,23 @@ describe("loginPage", () => {
     );
   });
 
+  it("hides the version without a user when showVersion is false, keeping the docs link", () => {
+    const page = loginPage({ ...ctx, showVersion: false });
+    expect(page).toContain(
+      'Serverless Registry · <a href="https://github.com/kduma-OSS/serverless-registry-worker/tree/main/docs" rel="noreferrer">Documentation</a>',
+    );
+    expect(page).not.toContain("1.0.0");
+  });
+
+  it("shows the version to a signed-in user even when showVersion is false", () => {
+    const page = loginPage({
+      ...ctx,
+      showVersion: false,
+      user: { project: "acme", roles: ["admin"] },
+    });
+    expect(page).toContain("Serverless Registry 1.0.0 · ");
+  });
+
   it("shows an error above the switch and keeps the login, escaped, in password mode", () => {
     const page = loginPage(ctx, { error: "Wrong <credentials>", mode: "password", login: '"x' });
     expect(page).toContain('<p class="error" role="alert">Wrong &lt;credentials&gt;</p>');
