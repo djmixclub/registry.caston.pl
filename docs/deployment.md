@@ -245,10 +245,10 @@ A value set in the dashboard stays in place across deploys and updates. Do not a
 block to `wrangler.jsonc` for this: Wrangler re-applies every value in `vars` on each deploy,
 which would overwrite the dashboard and make updates conflict with your copy of the file.
 
-`SHOW_VERSION=false` is cosmetic. The login, first-run and error pages then name no version in
-their footer, but signed-in users still see it, and `GET /api/v1/version` answers it without a
-credential because `sreg` needs it. To keep the registry itself away from strangers, put it
-behind an access layer such as Cloudflare Access.
+`SHOW_VERSION=false` is cosmetic. The login, first-run, error and public repository pages then
+name no version in their footer, but signed-in users still see it, and `GET /api/v1/version`
+answers it without a credential because `sreg` needs it. To keep the registry itself away from
+strangers, put it behind an access layer such as Cloudflare Access.
 
 ## 5. Custom domain
 

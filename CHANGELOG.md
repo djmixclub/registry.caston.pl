@@ -8,6 +8,11 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+### Fixed
+
+- `SHOW_VERSION=false` now also hides the version in the footer of the pages of public
+  repositories on their own hosts.
+
 ## [0.5.0-beta.1] - 2026-11-30
 
 ### Added
