@@ -28,6 +28,9 @@ out breaking changes and changes that require a data migration in their own sect
   "Include public packages" switch is on for new credentials and sits under the read grants;
   the API defaults to `false` and existing credentials keep reading only their own grants.
   `whoami` reports the flag.
+- Optional `SHOW_VERSION` variable (default `true`). Set to `false` to hide the Worker version
+  in the footer of pages shown without a signed-in user, such as the login page. Signed-in
+  users still see it, and `GET /api/v1/version` is unchanged.
 
 ## [0.4.0] - 2026-11-16
 
