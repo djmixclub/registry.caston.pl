@@ -113,4 +113,11 @@ describe("grants as text", async () => {
       text.format([grant("npm", "a", "*", false), grant("npm", "b", "^1", true)], true, false),
     ).toBe("npm:a:*\nnpm:b:^1:true");
   });
+
+  it("writes credential grants as before when no default is given", () => {
+    const grants = [grant("npm", "a", "*", false), grant("npm", "b", "^1", true)];
+    expect(text.format(grants, true)).toBe("npm:a:*:false\nnpm:b:^1");
+    expect(text.format(grants, true, undefined)).toBe("npm:a:*:false\nnpm:b:^1");
+    expect(text.format(grants, false, false)).toBe("npm:a:*\nnpm:b:^1");
+  });
 });

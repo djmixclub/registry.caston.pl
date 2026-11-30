@@ -6,7 +6,7 @@
  * anonymous clients cannot reach yet.
  */
 
-import type { Eco } from "../adapters/types";
+import { ECOS, type Eco } from "../adapters/types";
 import type { Grant } from "../core/grants";
 import type { PublicDependency } from "../core/public";
 import { ECO_NAMES, ecoBadge, packageHref, plural } from "./catalog";
@@ -59,11 +59,23 @@ export function publicEntryPoint(eco: Eco, base: string): string {
 
 const EMPTY_GRANT = (eco: Eco): Grant => ({ eco, package: "", versions: "*", transitive: false });
 
+/**
+ * The ecosystems a row may name: the enabled ones and those of the stored grants, so that a
+ * grant of an ecosystem disabled since keeps its ecosystem when the list is saved instead of
+ * silently opening a package of another one.
+ */
+export function rowEcosystems(data: Pick<PublicPageData, "ecosystems" | "grants">): Eco[] {
+  return ECOS.filter(
+    (eco) => data.ecosystems.includes(eco) || data.grants.some((g) => g.eco === eco),
+  );
+}
+
 function grantsForm(data: PublicPageData): SafeHtml {
   const first = data.ecosystems[0] ?? "composer";
   const rows = data.grants.length > 0 ? data.grants : [EMPTY_GRANT(first)];
-  return markup`<form class="box" data-api-form="grants" data-api-method="PUT" data-api-url="/api/v1/public-access" data-grants-field="grants">
-${grantsFieldset(data.ecosystems, rows, "read", "public-grants", false, { transitiveDefault: false, prefix: "" })}
+  // Back to the page itself after a save: never the URL of a refused form post or its notice.
+  return markup`<form class="box" data-api-form="grants" data-api-method="PUT" data-api-url="/api/v1/public-access" data-api-next="/admin/public" data-grants-field="grants">
+${grantsFieldset(rowEcosystems(data), rows, "read", "public-grants", false, { transitiveDefault: false, prefix: "" })}
 <p class="error" role="alert" data-form-error hidden></p>
 <div class="form-actions"><button type="submit">Save public grants</button></div>
 </form>`;
@@ -84,7 +96,7 @@ function addButtons(dep: PublicDependencyRow): SafeHtml {
 <input type="hidden" name="eco" value="${dep.eco}">
 <input type="hidden" name="package" value="${dep.name}">
 <input type="hidden" name="versions" value="${constraint}">
-<button type="submit" class="secondary small">Add to public: <code>${constraint}</code></button>
+<button type="submit" class="secondary small" aria-label="Add ${dep.name} ${constraint} to public">Add to public: <code>${constraint}</code></button>
 </form>`,
   )}`;
 }
@@ -140,7 +152,7 @@ ${notice}${errorMessage(data.error)}
 <h2 id="public-grants">Public grants</h2>
 <p class="hint">Like a credential's read grants, but for everyone. A public grant opens no dependencies unless its transitive box is ticked: add the dependencies below one by one instead, so that nothing private is opened without being named. Remove every grant to turn public access off.</p>
 ${grantsForm(data)}
-${grantTemplate(data.ecosystems)}
+${grantTemplate(rowEcosystems(data), false)}
 </section>
 <section class="section" aria-labelledby="public-entry">
 <h2 id="public-entry">Entry points</h2>

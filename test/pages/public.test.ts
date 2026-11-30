@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { publicAccessPage, publicEntryPoint, type PublicPageData } from "../../src/pages/public";
+import {
+  publicAccessPage,
+  publicEntryPoint,
+  rowEcosystems,
+  type PublicPageData,
+} from "../../src/pages/public";
 
 const ctx = {
   host: "packages.example.com",
@@ -70,6 +75,51 @@ describe("the public access page", () => {
     expect(html).toContain('<input type="hidden" name="versions" value="^1.1">');
     expect(html).toContain("not public: 1.4.0");
     expect(html).toContain('<span class="badge">public</span>');
+  });
+
+  it("goes back to itself after a save and names its fields without a role prefix", () => {
+    const html = page();
+    expect(html).toContain('data-api-next="/admin/public"');
+    expect(html).toContain('name="grant_eco"');
+    expect(html).not.toContain('name="read_grant_eco"');
+    // The template of new rows has transitive off too.
+    expect(html).toMatch(/<template id="grant-row">[\s\S]*data-field="transitive"> transitive/);
+  });
+
+  it("keeps the ecosystem of a grant for an ecosystem disabled since", () => {
+    const grants = [
+      { eco: "maven" as const, package: "com.acme:sdk", versions: "*", transitive: false },
+    ];
+    expect(rowEcosystems({ ecosystems: ["npm"], grants })).toEqual(["npm", "maven"]);
+    const html = page({ ecosystems: ["npm"], grants });
+    expect(html).toContain('<option value="maven" selected>');
+  });
+
+  it("escapes constraints and offers no button when nothing can be added", () => {
+    const html = page({
+      dependencies: [
+        {
+          eco: "npm",
+          name: "@acme/http",
+          constraints: ['>=1 <2 "x"'],
+          versions: ["1.4.0"],
+          missing: ["1.4.0"],
+          addable: ['>=1 <2 "x"'],
+        },
+        {
+          eco: "npm",
+          name: "@acme/odd",
+          constraints: ["workspace:*"],
+          versions: ["1.0.0"],
+          missing: ["1.0.0"],
+          addable: [],
+        },
+      ],
+    });
+    expect(html).toContain('value="&gt;=1 &lt;2 &quot;x&quot;"');
+    expect(html).toContain("<code>&gt;=1 &lt;2 &quot;x&quot;</code>");
+    expect(html).toContain('aria-label="Add @acme/http &gt;=1 &lt;2 &quot;x&quot; to public"');
+    expect(html).not.toContain('value="@acme/odd"');
   });
 
   it("explains missing dependencies while the bucket check fails", () => {

@@ -189,6 +189,48 @@ describe("Add to public", () => {
     expect(addableConstraints({ ...dep, missing: [] }, [])).toEqual([]);
   });
 
+  it("folds case, keeps exact and range forms, and offers all versions once", () => {
+    const nuget = {
+      eco: "nuget" as const,
+      name: "acme.core",
+      constraints: ["[1.0,2.0)"],
+      versions: ["1.5.0"],
+      missing: ["1.5.0"],
+    };
+    expect(addableConstraints(nuget, [])).toEqual(["[1.0,2.0)"]);
+    const granted = validatePublicGrants([
+      { eco: "nuget", package: "Acme.Core", versions: "[1.0,2.0)" },
+    ]);
+    expect(addableConstraints(nuget, granted)).toEqual([]);
+    const maven = {
+      ...nuget,
+      eco: "maven" as const,
+      name: "com.acme:core",
+      constraints: ["[1.5.0]"],
+    };
+    expect(addableConstraints(maven, [])).toEqual(["[1.5.0]"]);
+    const cargo = {
+      eco: "cargo" as const,
+      name: "acme-core",
+      constraints: ["=1.0.229", "", "*"],
+      versions: ["1.0.229"],
+      missing: ["1.0.229"],
+    };
+    expect(addableConstraints(cargo, [])).toEqual(["=1.0.229", "*"]);
+    expect(
+      addableConstraints(
+        {
+          eco: "npm",
+          name: "@a/b",
+          constraints: ["workspace:*"],
+          versions: ["1.0.0"],
+          missing: ["1.0.0"],
+        },
+        [],
+      ),
+    ).toEqual([]);
+  });
+
   it("adds a grant once, with transitive off", async () => {
     await writePublicGrants(env, []);
     expect(await addPublicGrant(env, "npm", "@acme/http", "^1.1")).toBe(true);

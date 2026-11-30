@@ -254,10 +254,12 @@ function hasGrant(grants: readonly Grant[], eco: Eco, name: string, versions: st
  */
 export function addableConstraints(dep: PublicDependency, grants: readonly Grant[]): string[] {
   const adapter = ADAPTERS[dep.eco];
-  return dep.constraints.filter((constraint) => {
-    const every = allVersions(constraint);
-    if (!every && !adapter.validateRange(constraint.trim())) return false;
-    if (!dep.missing.some((v) => every || adapter.satisfies(v, constraint.trim()))) return false;
+  // A constraint for every version becomes the grant `*`, offered once.
+  const candidates = [...new Set(dep.constraints.map((c) => (allVersions(c) ? "*" : c.trim())))];
+  return candidates.filter((constraint) => {
+    const every = constraint === "*";
+    if (!every && !adapter.validateRange(constraint)) return false;
+    if (!dep.missing.some((v) => every || adapter.satisfies(v, constraint))) return false;
     return !hasGrant(grants, dep.eco, dep.name, constraint);
   });
 }

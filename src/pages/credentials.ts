@@ -130,12 +130,14 @@ export function grantRow(
   grant?: Grant,
   key = "",
   prefix = "",
+  opens = true,
 ): SafeHtml {
   const options = ecosystems.map(
     (eco) =>
       markup`<option value="${eco}"${attr("selected", grant?.eco === eco)}>${ECO_NAMES[eco]}</option>`,
   );
-  const transitive = grant === undefined || grant.transitive !== false;
+  // A new row opens dependencies like the list's default (off for the public grants).
+  const transitive = grant === undefined ? opens : grant.transitive !== false;
   return markup`<div class="grant-row" data-grant-row>
 <input type="hidden" name="${prefix}grant" value="${key}" data-grant-key>
 <select name="${prefix}grant_eco" data-field="eco" aria-label="Ecosystem">${options}</select>
@@ -164,12 +166,12 @@ export function grantsFieldset(
   // The public grants open no dependencies unless told to (docs/api.md 6.25).
   const opens = options.transitiveDefault ?? true;
   const prefix = options.prefix ?? `${role}_`;
-  const rows = grants.map((g, i) => grantRow(ecosystems, g, String(i), prefix));
+  const rows = grants.map((g, i) => grantRow(ecosystems, g, String(i), prefix, opens));
   const suffixHint = opens
     ? markup`<span data-transitive> Add <code>:false</code> to leave the dependencies closed.</span>`
     : markup`<span data-transitive> Add <code>:true</code> to open the dependencies too.</span>`;
   return markup`<fieldset class="plain" data-grants data-grant-kind="${role}" data-grant-role="${role}"${opens ? "" : markup` data-transitive-default="false"`} aria-labelledby="${headingId}"${attr("hidden", hidden)}>
-<p class="hint">Package: an exact name or a pattern ending in <code>*</code>. Versions: a constraint in the ecosystem's syntax, <code>*</code> for all.<span data-transitive> Transitive: also open the package's dependencies in this registry.</span></p>
+<p class="hint">Package: an exact name or a pattern ending in <code>*</code>. Versions: a constraint in the ecosystem's syntax, <code>*</code> for all.<span data-transitive> Transitive: also open the package's dependencies in this registry${opens ? "" : " (off by default)"}.</span></p>
 <div class="grants-tools"><button type="button" class="secondary small" data-grants-toggle hidden>Edit as text</button></div>
 <div data-grants-rows-pane>
 <div data-grant-rows>${rows}</div>
@@ -217,8 +219,8 @@ function roleToggles(label: string, selected: readonly Kind[], idPrefix: string)
   return toggles("roles", label, ROLE_TOGGLES, selected, { idPrefix });
 }
 
-export function grantTemplate(ecosystems: readonly Eco[]): SafeHtml {
-  return markup`<template id="grant-row">${grantRow(ecosystems)}</template>`;
+export function grantTemplate(ecosystems: readonly Eco[], opens = true): SafeHtml {
+  return markup`<template id="grant-row">${grantRow(ecosystems, undefined, "", "", opens)}</template>`;
 }
 
 // ---------------------------------------------------------------------------------------------

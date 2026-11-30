@@ -960,7 +960,7 @@ const addPublicPost = adminRoute(async (r, _identity, ctx) => {
       (form.get("package") ?? "").trim(),
       (form.get("versions") ?? "").trim(),
     );
-    return redirect(`/admin/public?notice=${added ? "added" : "present"}#public-dependencies`);
+    return redirect(`/admin/public?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
     return publicView(r, ctx, { error: err.message }, err.status);

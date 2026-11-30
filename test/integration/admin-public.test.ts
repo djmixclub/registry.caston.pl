@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../../src/core/auth";
+import { clearBucketCache, INSTALLATION_ID_KEY } from "../../src/core/bucket";
 import { readPublicGrants, writePublicGrants } from "../../src/core/public";
 import { ORIGIN, call, credential, publishComposer } from "./helpers";
 
@@ -66,9 +67,9 @@ describe("/admin/public", () => {
     const fields = { eco: "composer", package: "acme/core", versions: "^1.0" };
     const first = await fetchForm(adminCookie, fields, ORIGIN);
     expect(first.status).toBe(303);
-    expect(first.headers.get("location")).toBe("/admin/public?notice=added#public-dependencies");
+    expect(first.headers.get("location")).toBe("/admin/public?notice=added");
     const again = await fetchForm(adminCookie, fields, ORIGIN);
-    expect(again.headers.get("location")).toBe("/admin/public?notice=present#public-dependencies");
+    expect(again.headers.get("location")).toBe("/admin/public?notice=present");
     expect(await readPublicGrants(env, { fresh: true })).toEqual([
       { eco: "composer", package: "acme/app", versions: "*", transitive: false },
       { eco: "composer", package: "acme/core", versions: "^1.0", transitive: false },
@@ -95,5 +96,36 @@ describe("/admin/public", () => {
       "https://evil.example",
     );
     expect(cross.status).toBe(403);
+  });
+
+  it("shows what a PUT saved, and ignores an unknown notice", async () => {
+    const put = await call("PUT", "/api/v1/public-access", {
+      headers: { cookie: adminCookie, "x-requested-with": "fetch" },
+      body: { grants: [{ eco: "composer", package: "acme/saved" }] },
+    });
+    expect(put.status).toBe(200);
+    const res = await call("GET", "/admin/public?notice=nope", {
+      headers: { cookie: adminCookie },
+    });
+    const html = await res.text();
+    expect(html).toContain('value="acme/saved"');
+    expect(html).not.toContain('class="notice"');
+  });
+
+  it("still edits the grants while the bucket is not the installation's own", async () => {
+    const previous = await env.AUTH.get(INSTALLATION_ID_KEY);
+    await env.AUTH.put(INSTALLATION_ID_KEY, "another-bucket");
+    clearBucketCache();
+    try {
+      const res = await call("GET", "/admin/public", { headers: { cookie: adminCookie } });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("cannot be read");
+      expect(html).toContain('data-api-url="/api/v1/public-access"');
+    } finally {
+      if (previous === null) await env.AUTH.delete(INSTALLATION_ID_KEY);
+      else await env.AUTH.put(INSTALLATION_ID_KEY, previous);
+      clearBucketCache();
+    }
   });
 });
