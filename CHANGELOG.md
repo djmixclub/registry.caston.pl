@@ -40,7 +40,8 @@ out breaking changes and changes that require a data migration in their own sect
   accounts whose own grants do not show a public package see it too. Every other package page
   still sends a visitor to the sign-in, so nothing reveals a private package.
 - The package lists of the panel (a consumer's and the admin's) mark the packages anyone may
-  install with a "public" badge.
+  install with a "public" badge, and a consumer's list shows the packages it sees only through
+  `include_public` apart, under "Public packages".
 
 ## [0.4.0] - 2026-11-16
 
