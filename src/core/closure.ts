@@ -11,7 +11,14 @@
 import type { Adapter, Dependency, Eco } from "../adapters/types";
 import type { Env } from "../env";
 import { hasRole, type Identity } from "./auth";
-import { isAllowed, isPackageAllowed, isTransitive, matchesPackage, type Grant } from "./grants";
+import {
+  foldCase,
+  isAllowed,
+  isPackageAllowed,
+  isTransitive,
+  matchesPackage,
+  type Grant,
+} from "./grants";
 import { constraintList, readDepsGraph, type DepsGraph } from "./storage";
 
 export type ClosureEnv = Pick<Env, "R2_BUCKET">;
@@ -53,11 +60,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Package names that compare case-insensitively (docs/api.md 5.1 and 5.3). */
-function foldName(eco: Eco, name: string): string {
-  return eco === "composer" || eco === "npm" || eco === "nuget" ? name.toLowerCase() : name;
-}
-
 /** The grants of an ecosystem that open dependencies. */
 function transitiveGrants(identity: AccessIdentity, eco: Eco): Grant[] {
   return identity.grants.read.filter((g) => g.eco === eco && isTransitive(g));
@@ -76,7 +78,7 @@ export class DependencyGraph {
     readonly adapter: Adapter,
     readonly graph: DepsGraph,
   ) {
-    this.byFolded = new Map(Object.keys(graph).map((name) => [foldName(adapter.eco, name), name]));
+    this.byFolded = new Map(Object.keys(graph).map((name) => [foldCase(adapter.eco, name), name]));
   }
 
   /** Reads `_meta/deps/<eco>.json` and returns the graph of one ecosystem. */
@@ -86,7 +88,7 @@ export class DependencyGraph {
 
   /** The registry's name of a dependency, or `null` when the package is not in the registry. */
   resolve(name: string): string | null {
-    return this.byFolded.get(foldName(this.adapter.eco, name)) ?? null;
+    return this.byFolded.get(foldCase(this.adapter.eco, name)) ?? null;
   }
 
   /** Every stored version of a package (yanked included); `[]` for an unknown package. */
