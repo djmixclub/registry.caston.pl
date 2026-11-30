@@ -181,3 +181,25 @@ describe("other pages", () => {
     expect(messagePage(ctx, "<t>", "<m>")).toContain("<p>&lt;m&gt;</p>");
   });
 });
+
+describe("the public packages under the sign-in card", () => {
+  it("lists them with their latest version and a link, below the card", () => {
+    const page = loginPage(ctx, {
+      publicPackages: [
+        { eco: "npm", name: "@acme/sdk", versions: [{ version: "2.0.0" }, { version: "1.0.0" }] },
+        { eco: "cargo", name: "acme-core", versions: [{ version: "1.0.0", yanked: true }] },
+      ],
+    });
+    expect(page).toContain('<h2 id="public-packages">Public packages</h2>');
+    expect(page).toContain("2 packages anyone may install without a token.");
+    expect(page).toContain('<a href="/packages/npm/%40acme%2Fsdk">@acme/sdk</a>');
+    expect(page).toContain('<span class="public-version">2.0.0</span>');
+    expect(page).toContain("1.0.0 (yanked)");
+    expect(page.indexOf("public-packages")).toBeGreaterThan(page.indexOf("</section>"));
+  });
+
+  it("is left out without public packages", () => {
+    expect(loginPage(ctx)).not.toContain("public-packages");
+    expect(loginPage(ctx, { publicPackages: [] })).not.toContain("public-packages");
+  });
+});

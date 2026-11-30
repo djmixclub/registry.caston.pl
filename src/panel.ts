@@ -94,8 +94,10 @@ import {
   addableConstraints,
   addPublicGrant,
   publicDependencies,
+  publicIdentity,
   readPublicGrants,
 } from "./core/public";
+import type { AccessIdentity } from "./core/closure";
 import { checkLatestRelease, releaseForHeader, updateStatus, updatesEnabled } from "./core/updates";
 import type { Env } from "./env";
 import { adminPackagesPage, credentialHref } from "./pages/admin";
@@ -340,7 +342,12 @@ const home: PanelHandler = async (r) => {
   const stale = sessionValueFrom(r.request) !== null;
   const headers: Record<string, string> = stale ? { "set-cookie": clearSessionCookie() } : {};
   if (!(await hasAnyCredential(r.env))) return htmlResponse(firstRunView(r), 200, headers);
-  return htmlResponse(loginPage(r.ctx), 200, headers);
+  const publicPackages = await publicPackagesFor(r);
+  return htmlResponse(
+    loginPage(r.ctx, publicPackages === undefined ? {} : { publicPackages }),
+    200,
+    headers,
+  );
 };
 
 /** The identity of the request's panel session, or `null` without a valid one. */
@@ -360,13 +367,44 @@ function notFoundPage(ctx: PageContext): Response {
  * Runs a package route for a signed-in `read` or `admin` identity: without a session the
  * browser goes to the login page, a `publish` credential gets its notice with `403`.
  */
+/**
+ * The anonymous identity of the public package pages (docs/spec.md, Public access), or `null`
+ * while public access is off, the bucket is not the installation's own or the public grants
+ * cannot be read: the visitor is then sent to the sign-in as before.
+ */
+async function publicVisitor(r: PanelRequest): Promise<AccessIdentity | null> {
+  if (r.ctx.bucketProblem !== undefined) return null;
+  try {
+    const grants = await readPublicGrants(r.env);
+    return grants.length === 0 ? null : publicIdentity(grants);
+  } catch {
+    return null;
+  }
+}
+
+/** The public packages for the sign-in page; `undefined` while there are none to show. */
+async function publicPackagesFor(r: PanelRequest): Promise<PackageSummary[] | undefined> {
+  const visitor = await publicVisitor(r);
+  if (visitor === null) return undefined;
+  const packages = await listPackageSummaries(r.env, visitor);
+  return packages.length === 0 ? undefined : packages;
+}
+
 function packageRoute(
   handler: (r: PanelRequest, identity: Identity, ctx: PageContext) => Promise<Response>,
   allowed: readonly Kind[] = ["read", "admin"],
+  anonymous?: (r: PanelRequest, visitor: AccessIdentity) => Promise<Response | null>,
 ): PanelHandler {
   return async (r) => {
     const identity = await sessionOf(r);
-    if (identity === null) return redirect("/");
+    if (identity === null) {
+      // Without a session a public package is shown to anyone; anything else asks to sign in,
+      // so nothing tells whether a private package exists.
+      const visitor = anonymous === undefined ? null : await publicVisitor(r);
+      const shown =
+        visitor === null || anonymous === undefined ? null : await anonymous(r, visitor);
+      return shown ?? redirect("/");
+    }
     const ctx = await signedInContext(r, identity);
     if (!hasRole(identity, ...allowed)) {
       // A credential that only yanks or deletes sees its packages but cannot read their files.
@@ -399,6 +437,30 @@ function packageActions(env: Env, identity: Identity, view: PackageView): Packag
     delete: versions.filter((version) => allowed("delete", version)),
     deletePackage: allowed("delete"),
   };
+}
+
+/** A public package page for a visitor without a session, or `null` when it is not public. */
+async function publicPackageView(
+  r: PanelRequest,
+  visitor: AccessIdentity,
+): Promise<Response | null> {
+  const { eco = "", name = "" } = r.params;
+  const visible = await visiblePackage(r.env, visitor, eco, name);
+  if (visible === null) return null;
+  const snippets = visible.adapter.clientConfig(publicUrl(r.env, r.request), null, [
+    visible.view.name,
+  ]);
+  return htmlResponse(
+    packagePage(r.ctx, {
+      view: visible.view,
+      snippets,
+      transitive: visible.transitive,
+      ...visible.details,
+      admin: false,
+      canRead: true,
+      actions: { yank: [], delete: [], deletePackage: false },
+    }),
+  );
 }
 
 const packageView = packageRoute(
@@ -436,31 +498,51 @@ const packageView = packageRoute(
     );
   },
   ["read", "admin", "yank", "delete"],
+  publicPackageView,
 );
 
-const versionView = packageRoute(async (r, identity, ctx) => {
-  const { eco = "", name = "", version = "" } = r.params;
-  const base = publicUrl(r.env, r.request);
-  const data = await visibleVersion(r.env, identity, eco, name, version, base);
-  if (data === null) return notFoundPage(ctx);
-  const groups = await readGroups(r.env);
-  return htmlResponse(
-    versionPage(ctx, {
-      ...data,
-      groups: { state: groups, current: groupOf(groups, data.eco, data.name) },
-    }),
-  );
-});
+const versionView = packageRoute(
+  async (r, identity, ctx) => {
+    const { eco = "", name = "", version = "" } = r.params;
+    const base = publicUrl(r.env, r.request);
+    const data = await visibleVersion(r.env, identity, eco, name, version, base);
+    if (data === null) return notFoundPage(ctx);
+    const groups = await readGroups(r.env);
+    return htmlResponse(
+      versionPage(ctx, {
+        ...data,
+        groups: { state: groups, current: groupOf(groups, data.eco, data.name) },
+      }),
+    );
+  },
+  undefined,
+  async (r, visitor) => {
+    const { eco = "", name = "", version = "" } = r.params;
+    const base = publicUrl(r.env, r.request);
+    const data = await visibleVersion(r.env, visitor, eco, name, version, base, true);
+    return data === null ? null : htmlResponse(versionPage(r.ctx, data));
+  },
+);
 
-const download = packageRoute(async (r, identity, ctx) => {
+/** The `302` to a presigned download, or `null` when the file is not visible. */
+async function downloadResponse(
+  r: PanelRequest,
+  identity: AccessIdentity,
+): Promise<Response | null> {
   const { eco = "", name = "", version = "", file = "" } = r.params;
   const url = await downloadUrl(r.env, identity, eco, name, version, file, r.now);
-  if (url === null) return notFoundPage(ctx);
+  if (url === null) return null;
   return new Response(null, {
     status: 302,
     headers: { location: url, "cache-control": "private, no-store" },
   });
-});
+}
+
+const download = packageRoute(
+  async (r, identity, ctx) => (await downloadResponse(r, identity)) ?? notFoundPage(ctx),
+  undefined,
+  downloadResponse,
+);
 
 // ---------------------------------------------------------------------------------------------
 // Admin pages

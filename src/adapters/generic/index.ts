@@ -23,7 +23,7 @@ import type {
   PublishInit,
   Snippet,
 } from "../types";
-import { rebaseFields } from "../types";
+import { PUBLIC_PREFIX, rebaseFields } from "../types";
 
 type Json = Record<string, unknown>;
 
@@ -497,7 +497,53 @@ async function buildListing(packages: string[], ctx: ListingContext): Promise<un
 // Client configuration
 // ---------------------------------------------------------------------------------------------
 
-function clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[] {
+/**
+ * The anonymous configuration (docs/api.md 13.2): the `/public/generic` feed with any HTTP
+ * client, and `sreg` without a token, which reads the public feed by itself.
+ */
+function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
+  const root = baseUrl.replace(/\/+$/, "");
+  const name = [...packages].sort()[0] ?? "acme/plugin-foo";
+  const feed = packageUrl(`${root}${PUBLIC_PREFIX}`, name);
+  return [
+    {
+      title: "Package feed (curl)",
+      description: "Read the versions and their files from the public feed; no token is needed.",
+      filename: "terminal",
+      language: "shell",
+      body:
+        `# Every version with its files; add ?label=<key>:<value> to filter the files\n` +
+        `curl -fsS "${feed}"\n\n` +
+        `# The latest stable version (add ?channel=prerelease to include prereleases)\n` +
+        `curl -fsS "${feed}/latest"\n`,
+    },
+    {
+      title: "Download a file (curl)",
+      description: "The file URL answers 302 with a presigned storage URL; -L follows it.",
+      group: "Download",
+      variant: "curl",
+      filename: "terminal",
+      language: "shell",
+      body: `curl -fsSL -o <file> "${feed}/<version>/<file>"\n`,
+    },
+    {
+      title: "Download with sreg",
+      description: "Without a token, sreg reads the public feed and verifies the checksums.",
+      group: "Download",
+      variant: "sreg",
+      filename: "terminal",
+      language: "shell",
+      body:
+        `export REGISTRY_URL=${root}\n` +
+        `# Every file of the latest stable version, or of one version with a label\n` +
+        `sreg generic get ${name} latest --out ./downloads\n` +
+        `sreg generic get ${name} <version> --label <key>=<value> --out ./downloads\n`,
+    },
+  ];
+}
+
+function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages);
   const base = baseUrl.replace(/\/+$/, "");
   const name = [...packages].sort()[0] ?? "acme/plugin-foo";
   const feed = packageUrl(base, name);
@@ -558,8 +604,27 @@ function clientConfig(baseUrl: string, token: string, packages: string[]): Snipp
 }
 
 /** The commands that download exactly one version, for the panel's version page. */
-function versionSnippets(baseUrl: string, name: string, version: string): Snippet[] {
+function versionSnippets(
+  baseUrl: string,
+  name: string,
+  version: string,
+  anonymous = false,
+): Snippet[] {
   const base = baseUrl.replace(/\/+$/, "");
+  if (anonymous) {
+    return [
+      {
+        title: "Download this version",
+        description:
+          "Download every file of this version with sreg, or one file with curl, from the public feed; no token is needed.",
+        filename: "terminal",
+        language: "shell",
+        body:
+          `REGISTRY_URL=${base} sreg generic get ${name} ${version} --out .\n` +
+          `curl -fsSL -o <file> "${versionUrl(`${base}${PUBLIC_PREFIX}`, name, version)}/<file>"\n`,
+      },
+    ];
+  }
   return [
     {
       title: "Download this version",

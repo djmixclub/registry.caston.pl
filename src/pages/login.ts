@@ -7,8 +7,10 @@
  * `application/x-www-form-urlencoded`.
  */
 
+import type { PackageSummary } from "../core/packages";
+import { ecoBadge, packageHref, plural } from "./catalog";
 import { errorMessage, revealable, segmented } from "./components";
-import { markup } from "./html";
+import { markup, type SafeHtml } from "./html";
 import { centredLayout, type PageContext } from "./layout";
 
 /** How the user signs in: with the login and password of a `login` secret, or a token. */
@@ -21,6 +23,30 @@ export interface LoginOptions {
   mode?: LoginMode;
   /** The login to prefill in password mode (never the token or password). */
   login?: string;
+  /** With public access on: the public packages, listed under the card for anyone. */
+  publicPackages?: readonly PackageSummary[];
+}
+
+/**
+ * The public packages under the sign-in card (docs/spec.md, Public access): each with its
+ * ecosystem, its latest public version and a link to its page, which anyone may open.
+ */
+export function publicPackagesList(packages: readonly PackageSummary[]): SafeHtml {
+  if (packages.length === 0) return markup``;
+  const rows = packages.map((p) => {
+    // Highest first, as the package lists have them.
+    const latest = p.versions[0];
+    const version =
+      latest === undefined
+        ? ""
+        : markup` <span class="public-version">${latest.version}${latest.yanked === true ? " (yanked)" : ""}</span>`;
+    return markup`<li>${ecoBadge(p.eco)} <a href="${packageHref(p.eco, p.name)}">${p.name}</a>${version}</li>`;
+  });
+  return markup`<section class="public-packages" aria-labelledby="public-packages">
+<h2 id="public-packages">Public packages</h2>
+<p class="sub">${plural(packages.length, "package")} anyone may install without a token.</p>
+<ul class="public-list">${rows}</ul>
+</section>`;
 }
 
 /** The login page. */
@@ -50,7 +76,12 @@ ${revealable(markup`<input id="token" name="token" type="password" class="mono" 
 </div>
 <button type="submit" class="block">Sign in</button>
 </form>`,
-    { page: "login" },
+    {
+      page: "login",
+      ...(options.publicPackages === undefined
+        ? {}
+        : { after: publicPackagesList(options.publicPackages) }),
+    },
   );
 }
 

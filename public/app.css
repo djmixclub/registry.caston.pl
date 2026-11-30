@@ -2872,3 +2872,29 @@ table.secrets td.description {
 .public-dependencies td {
   vertical-align: top;
 }
+
+/* The public packages under the sign-in card. */
+.public-packages {
+  margin-top: 1.5rem;
+}
+
+.public-packages h2 {
+  font-size: 1.05rem;
+  margin: 0 0 0.25rem;
+}
+
+.public-list {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.public-list li {
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border, #e5e7eb);
+}
+
+.public-version {
+  color: var(--muted, #6b7280);
+  font-size: 0.9em;
+}

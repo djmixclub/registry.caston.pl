@@ -26,6 +26,7 @@ import { compareVersionStrings, fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
+  PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
   type ArchiveRoute,
@@ -672,7 +673,51 @@ async function finalizeResponse(response: Response): Promise<Response> {
 // Client configuration
 // ---------------------------------------------------------------------------------------------
 
-function clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[] {
+/** The `Package.swift` lines that depend on a package of the registry. */
+function packageSwiftSnippet(id: string, product: string): Snippet {
+  return {
+    title: "Package.swift",
+    description: "Depend on the package by its registry identity in Package.swift.",
+    filename: "Package.swift",
+    language: "swift",
+    body:
+      `dependencies: [\n` +
+      `    .package(id: "${id}", from: "1.0.0"),\n` +
+      `],\n` +
+      `targets: [\n` +
+      `    .target(\n` +
+      `        name: "App",\n` +
+      `        dependencies: [.product(name: "${product}", package: "${id}")]\n` +
+      `    ),\n` +
+      `],\n`,
+  };
+}
+
+/**
+ * The anonymous configuration (docs/api.md 13.2): the scope set to `/public/swift`, without a
+ * login.
+ */
+function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
+  const registry = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/swift`;
+  const id = [...packages].sort()[0] ?? "acme.networking";
+  const parts = splitIdentity(id);
+  return [
+    {
+      title: "Configure the registry",
+      description:
+        "Use the registry's public entry point for the package's scope; no login is needed.",
+      group: "Set up the registry",
+      variant: "Command",
+      filename: "terminal",
+      language: "shell",
+      body: `swift package-registry set ${registry} --scope ${parts?.scope ?? "acme"}\n`,
+    },
+    packageSwiftSnippet(id, parts?.name ?? "Networking"),
+  ];
+}
+
+function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages);
   const registry = `${baseUrl.replace(/\/+$/, "")}/swift`;
   const colon = token.indexOf(":");
   const login = colon === -1 ? token : token.slice(0, colon);

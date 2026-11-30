@@ -30,6 +30,10 @@ out breaking changes and changes that require a data migration in their own sect
   point of every enabled ecosystem, and the packages the public versions depend on, marked
   public or with "Add to public" for each constraint that opens a version anonymous clients
   cannot reach yet.
+- Public package pages: with public access on, the sign-in page lists the public packages,
+  and their package and version pages and file downloads are open to anyone, with client
+  configuration for `/public` that needs no token (`clientConfig` with `null`). Every other
+  package page still sends a visitor to the sign-in, so nothing reveals a private package.
 
 ## [0.4.0] - 2026-11-16
 

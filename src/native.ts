@@ -28,7 +28,7 @@ import type {
   ManifestFile,
   StaticRoute,
 } from "./adapters/types";
-import { archiveFileOf, RawIndexBody } from "./adapters/types";
+import { archiveFileOf, PUBLIC_PREFIX, RawIndexBody } from "./adapters/types";
 import { authenticate, hasRole, type Identity } from "./core/auth";
 import { accessFor, allowsVersion, type Access, type AccessIdentity } from "./core/closure";
 import { presignConfig, publicUrl } from "./core/config";
@@ -63,8 +63,7 @@ function notFound(): ValidationError {
   return new ValidationError("not_found");
 }
 
-/** Path prefix of the anonymous entry point (docs/api.md 13). */
-export const PUBLIC_PREFIX = "/public";
+export { PUBLIC_PREFIX };
 
 /**
  * How a native request is served: on the private routes, authenticated, with URLs under

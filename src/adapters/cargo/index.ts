@@ -10,6 +10,7 @@ import { compareVersions, isValidRange, parseVersion, satisfies } from "../../co
 import { fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
+  PUBLIC_PREFIX,
   type Adapter,
   type Dependency,
   type IndexContext,
@@ -349,7 +350,64 @@ function dependencies(m: Manifest): Dependency[] {
   return out;
 }
 
-function clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[] {
+/** `Cargo.toml` and `cargo add` for the crates, from the registry named in the config. */
+function dependencySnippets(crates: string[]): Snippet[] {
+  const dependencyLines = (crates.length > 0 ? crates : ["my-crate"])
+    .map((name) => `${name} = { version = "*", registry = "${REGISTRY_NAME}" }\n`)
+    .join("");
+  const snippets: Snippet[] = [
+    {
+      title: "Cargo.toml",
+      description: "Depend on the crate from this registry in the project's Cargo.toml.",
+      filename: "Cargo.toml",
+      language: "toml",
+      body: `[dependencies]\n${dependencyLines}`,
+    },
+  ];
+  if (crates.length > 0) {
+    snippets.push({
+      title: "Install",
+      description: "Or add the dependency with cargo add.",
+      filename: "terminal",
+      language: "shell",
+      body: `cargo add --registry ${REGISTRY_NAME} ${crates.join(" ")}\n`,
+    });
+  }
+  return snippets;
+}
+
+/**
+ * The anonymous configuration (docs/api.md 13.2): the `/public/cargo/index/` sparse index,
+ * whose `config.json` tells Cargo that no token is needed.
+ */
+function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
+  const index = `sparse+${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/cargo/index/`;
+  return [
+    {
+      title: ".cargo/config.toml",
+      description:
+        "Declare the registry's public entry point in the project's .cargo/config.toml (or in ~/.cargo/config.toml); no token is needed.",
+      group: "Set up the registry",
+      variant: "Files",
+      filename: "config.toml",
+      language: "toml",
+      body: `[registries.${REGISTRY_NAME}]\nindex = "${index}"\n`,
+    },
+    {
+      title: "Environment variables",
+      description: "Or, without any file (e.g. in CI), declare the registry in the environment.",
+      group: "Set up the registry",
+      variant: "Environment variables",
+      filename: "terminal",
+      language: "shell",
+      body: `export CARGO_REGISTRIES_${ENV_NAME}_INDEX=${index}\n`,
+    },
+    ...dependencySnippets([...packages].sort()),
+  ];
+}
+
+function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages);
   const base = baseUrl.replace(/\/+$/, "");
   const crates = [...packages].sort();
   const dependencyLines = (crates.length > 0 ? crates : ["my-crate"])

@@ -15,6 +15,7 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
+  PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
   type Dependency,
@@ -655,7 +656,57 @@ function nugetConfig(source: string, login: string, password: string): string {
   );
 }
 
-function clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[] {
+/**
+ * The anonymous configuration (docs/api.md 13.2): the `/public/nuget/index.json` source
+ * without credentials.
+ */
+function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
+  const source = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/nuget/index.json`;
+  const snippets: Snippet[] = [
+    {
+      title: "Add the package source",
+      description:
+        "Add the registry's public entry point as the package source sreg to your user-wide NuGet configuration; no credentials are needed.",
+      group: "Set up the registry",
+      variant: "Command",
+      filename: "terminal",
+      language: "shell",
+      body: `dotnet nuget add source ${source} -n sreg\n`,
+    },
+    {
+      title: "nuget.config",
+      description:
+        "Or declare the source in a nuget.config next to the solution; it holds no secret and can be committed.",
+      group: "Set up the registry",
+      variant: "nuget.config",
+      filename: "nuget.config",
+      language: "xml",
+      body:
+        `<?xml version="1.0" encoding="utf-8"?>\n` +
+        `<configuration>\n` +
+        `  <packageSources>\n` +
+        `    <add key="sreg" value="${source}" />\n` +
+        `  </packageSources>\n` +
+        `</configuration>\n`,
+    },
+  ];
+  if (packages.length > 0) {
+    snippets.push({
+      title: "Install",
+      description: "Add the package to the project.",
+      filename: "terminal",
+      language: "shell",
+      body: [...packages]
+        .sort()
+        .map((id) => `dotnet add package ${id}\n`)
+        .join(""),
+    });
+  }
+  return snippets;
+}
+
+function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages);
   const base = baseUrl.replace(/\/+$/, "");
   const source = `${base}/nuget/index.json`;
   const colon = token.indexOf(":");

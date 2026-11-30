@@ -11,8 +11,8 @@
 import { getAdapter } from "./adapters/index";
 import type { Adapter, Manifest } from "./adapters/types";
 import { toPackageVersion } from "./core/admin";
-import { hasRole, type Identity } from "./core/auth";
-import { accessFor, allowsVersion } from "./core/closure";
+import { hasRole } from "./core/auth";
+import { accessFor, allowsVersion, type AccessIdentity } from "./core/closure";
 import { presignConfig } from "./core/config";
 import { ValidationError } from "./core/errors";
 import { foldCase } from "./core/grants";
@@ -81,7 +81,7 @@ async function packageDetails(
  */
 export async function visiblePackage(
   env: Env,
-  identity: Identity,
+  identity: AccessIdentity,
   eco: string,
   name: string,
 ): Promise<VisiblePackage | null> {
@@ -134,11 +134,12 @@ function nativeUrl(
 /** One version the identity may see, with its files; `null` otherwise. */
 export async function visibleVersion(
   env: Env,
-  identity: Identity,
+  identity: AccessIdentity,
   eco: string,
   name: string,
   version: string,
   publicUrl: string,
+  anonymous = false,
 ): Promise<VersionPageData | null> {
   const adapter = getAdapter(env, eco);
   if (adapter === null || !hasRole(identity, "read", "admin") || version.includes("/")) return null;
@@ -160,7 +161,7 @@ export async function visibleVersion(
     yanked: manifest.yanked,
     files,
     ...(manifest.eco === "generic" ? { meta: manifest.native } : {}),
-    snippets: adapter.versionSnippets?.(publicUrl, shown, manifest.version) ?? [],
+    snippets: adapter.versionSnippets?.(publicUrl, shown, manifest.version, anonymous) ?? [],
   };
 }
 
@@ -176,7 +177,7 @@ function attachment(file: string): string {
  */
 export async function downloadUrl(
   env: Env,
-  identity: Identity,
+  identity: AccessIdentity,
   eco: string,
   name: string,
   version: string,

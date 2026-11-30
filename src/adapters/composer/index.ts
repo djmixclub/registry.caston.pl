@@ -10,6 +10,7 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
   basePath,
+  PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
   type Dependency,
@@ -375,7 +376,48 @@ function json(value: unknown): string {
   return `${JSON.stringify(value, null, 4)}\n`;
 }
 
-function clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[] {
+/**
+ * The anonymous configuration (docs/api.md 13.2): the `/public/composer` repository without
+ * `auth.json`.
+ */
+function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
+  const url = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/composer`;
+  const group = "Set up the registry";
+  const snippets: Snippet[] = [
+    {
+      title: "Configure with Composer",
+      description:
+        "Add the registry's public entry point to the project's composer.json; no token and no auth.json are needed.",
+      group,
+      variant: "Command",
+      filename: "terminal",
+      language: "shell",
+      body: `composer config repositories.sreg composer ${url}\n`,
+    },
+    {
+      title: "composer.json",
+      description: "Or add the public entry point to the project's composer.json by hand.",
+      group,
+      variant: "Files",
+      filename: "composer.json",
+      language: "json",
+      body: json({ repositories: [{ type: "composer", url }] }),
+    },
+  ];
+  if (packages.length > 0) {
+    snippets.push({
+      title: "Install",
+      description: "Add the package to the project and install it.",
+      filename: "terminal",
+      language: "shell",
+      body: `composer require ${[...packages].sort().join(" ")}\n`,
+    });
+  }
+  return snippets;
+}
+
+function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages);
   const base = baseUrl.replace(/\/+$/, "");
   const host = new URL(base).host;
   const colon = token.indexOf(":");

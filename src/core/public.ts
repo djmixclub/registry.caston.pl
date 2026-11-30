@@ -160,10 +160,11 @@ export function publicIdentity(grants: readonly Grant[]): AccessIdentity {
  * reading uses the result: `whoami` and the credentials API show the credential's own grants.
  */
 export async function withPublicGrants<
-  T extends AccessIdentity & { record: Pick<CredentialRecord, "roles" | "include_public"> },
+  T extends AccessIdentity & { record?: Pick<CredentialRecord, "roles" | "include_public"> },
 >(env: PublicEnv, identity: T): Promise<T> {
   if (!hasRole(identity, "read") || hasRole(identity, "admin")) return identity;
-  if (!includesPublicGrants(identity.record)) return identity;
+  // The anonymous identity has no credential: its grants are the public ones already.
+  if (identity.record === undefined || !includesPublicGrants(identity.record)) return identity;
   const grants = await readPublicGrants(env);
   if (grants.length === 0) return identity;
   return {

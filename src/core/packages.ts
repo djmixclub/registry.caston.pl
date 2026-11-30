@@ -10,9 +10,10 @@ import { enabledAdapters, getAdapter } from "../adapters/index";
 import type { Adapter, Eco, Manifest } from "../adapters/types";
 import type { Env } from "../env";
 import { toPackageVersion, type PackageVersion } from "./admin";
-import { hasRole, requireRole, type Identity } from "./auth";
+import { hasRole, requireRole } from "./auth";
 import {
   DependencyGraph,
+  type AccessIdentity,
   needsClosure,
   transitiveSources,
   walkDependencies,
@@ -63,20 +64,20 @@ function byteOrder(a: string, b: string): number {
  * `delete` roles their own grants, so that they see what they may clean up (no dependencies).
  * Only roles the caller may use count: a secret scoped to `yank` does not see by `read` grants.
  */
-function listingGrants(identity: Identity): Grant[] {
+function listingGrants(identity: AccessIdentity): Grant[] {
   return (["read", "yank", "delete"] as const).flatMap((role) =>
     hasRole(identity, role) ? identity.grants[role] : [],
   );
 }
 
 /** Whether the caller may see the package at all (any version). */
-function mayList(identity: Identity, eco: Eco, name: string): boolean {
+function mayList(identity: AccessIdentity, eco: Eco, name: string): boolean {
   return hasRole(identity, "admin") || isPackageAllowed(listingGrants(identity), eco, name);
 }
 
 /** The manifests of a package the caller may see, lowest version first; yanked ones included. */
 function visibleManifests(
-  identity: Identity,
+  identity: AccessIdentity,
   adapter: Adapter,
   manifests: readonly Manifest[],
 ): Manifest[] {
@@ -123,7 +124,7 @@ function reachedFrom(
 /** The packages and versions that the transitive grants covering a package open from it. */
 function dependenciesOf(
   graph: DependencyGraph,
-  identity: Identity,
+  identity: AccessIdentity,
   name: string,
 ): PackageDependency[] {
   return reachedFrom(graph, name, transitiveSources(graph, identity, name));
@@ -148,7 +149,7 @@ export async function allDependencies(
 /** The dependency graph when the identity has transitive grants in the ecosystem, else `null`. */
 async function graphFor(
   env: PackagesEnv,
-  identity: Identity,
+  identity: AccessIdentity,
   adapter: Adapter,
 ): Promise<DependencyGraph | null> {
   return needsClosure(identity, adapter.eco) ? DependencyGraph.load(env, adapter) : null;
@@ -158,7 +159,7 @@ async function packageView(
   env: PackagesEnv,
   adapter: Adapter,
   graph: DependencyGraph | null,
-  identity: Identity,
+  identity: AccessIdentity,
   name: string,
 ): Promise<PackageView> {
   const manifests = await listManifests(env, adapter.eco, name, adapter.compareVersions);
@@ -180,7 +181,7 @@ async function packageView(
  */
 export async function listPackages(
   env: PackagesEnv,
-  caller: Identity,
+  caller: AccessIdentity,
 ): Promise<{ packages: PackageView[] }> {
   requireRole(caller, "read", "admin", "yank", "delete");
   const identity = await withPublicGrants(env, caller);
@@ -208,7 +209,7 @@ export async function listPackages(
  */
 export async function getPackage(
   env: PackagesEnv,
-  caller: Identity,
+  caller: AccessIdentity,
   eco: string,
   name: string,
 ): Promise<PackageView> {
@@ -238,7 +239,7 @@ export async function getPackage(
  */
 export async function listPackageSummaries(
   env: PackagesEnv,
-  caller: Identity,
+  caller: AccessIdentity,
 ): Promise<PackageSummary[]> {
   requireRole(caller, "read", "admin", "yank", "delete");
   const identity = await withPublicGrants(env, caller);

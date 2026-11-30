@@ -413,13 +413,18 @@ export interface Adapter {
    * no URLs (cargo, maven) need not implement it.
    */
   rebaseIndex?(body: unknown, base: string, key: string): unknown;
-  /** Configuration snippets for the home page. */
-  clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[];
+  /**
+   * Configuration snippets for the panel. `baseUrl` is `PUBLIC_URL`; with a `token` they set up
+   * the private routes with it, with `null` they set up the anonymous entry point
+   * `<baseUrl>/public` (docs/api.md 13) without any credential, for the public package pages.
+   */
+  clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[];
   /**
    * Snippets that get exactly one version of a package (`name` as published), for the panel's
-   * version page: an install command or a pinned dependency. They need no token. Optional.
+   * version page: an install command or a pinned dependency. They need no token; `anonymous`
+   * asks for the variant of the public entry point. Optional.
    */
-  versionSnippets?(baseUrl: string, name: string, version: string): Snippet[];
+  versionSnippets?(baseUrl: string, name: string, version: string, anonymous?: boolean): Snippet[];
   /** Whether a version satisfies a constraint in the ecosystem's syntax. */
   satisfies(version: string, constraint: string): boolean;
   /**
@@ -441,6 +446,9 @@ export interface Adapter {
    */
   dependencies(m: Manifest): Dependency[];
 }
+
+/** Path prefix of the anonymous entry point of the read protocols (docs/api.md 13). */
+export const PUBLIC_PREFIX = "/public";
 
 /**
  * A URL of the registry moved under `base` (docs/api.md 13): `https://old.example/npm/x` with

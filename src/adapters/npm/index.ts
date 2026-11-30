@@ -16,6 +16,7 @@ import {
 import { encodePackageName, fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
+  PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
   type Dependency,
@@ -385,7 +386,61 @@ function dependencies(m: Manifest): Dependency[] {
   return out;
 }
 
-function clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[] {
+/** The scopes of the packages, or a stand-in when none is known. */
+function scopesOf(packages: string[]): string[] {
+  const scopes = [...new Set(packages.filter(isNpmName).map((p) => splitName(p)[0]))].sort();
+  return scopes.length > 0 ? scopes : ["your-scope"];
+}
+
+function installSnippet(packages: string[]): Snippet[] {
+  return packages.length === 0
+    ? []
+    : [
+        {
+          title: "Install",
+          description: "Add the package to the project and install it.",
+          filename: "terminal",
+          language: "shell",
+          body: `npm install ${[...packages].sort().join(" ")}\n`,
+        },
+      ];
+}
+
+/**
+ * The anonymous configuration (docs/api.md 13.2): the scope routed to `/public/npm/`, without
+ * a token.
+ */
+function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
+  const registry = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/npm/`;
+  const scopes = scopesOf(packages);
+  const group = "Set up the registry";
+  return [
+    {
+      title: "Configure with npm",
+      description:
+        "Route the scope to the registry's public entry point in your user ~/.npmrc (add --location=project for the project's .npmrc); no token is needed.",
+      group,
+      variant: "Command",
+      filename: "terminal",
+      language: "shell",
+      body: scopes.map((scope) => `npm config set @${scope}:registry ${registry}\n`).join(""),
+    },
+    {
+      title: ".npmrc",
+      description:
+        "Or route the scope in the project's .npmrc, which holds no secret and can be committed.",
+      group,
+      variant: "Files",
+      filename: ".npmrc",
+      language: "ini",
+      body: scopes.map((scope) => `@${scope}:registry=${registry}\n`).join(""),
+    },
+    ...installSnippet(packages),
+  ];
+}
+
+function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages);
   const base = baseUrl.replace(/\/+$/, "");
   const registry = `${base}/npm/`;
   // npm matches credentials by the registry URL without its protocol ("nerf dart").
