@@ -8,6 +8,13 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+### Changed
+
+- **Configure bindings** takes several custom domains: `domains` (comma- or space-separated) with
+  `domains_mode` `add` (the default, keeps the domains already in `routes`), `replace` or
+  `remove`, instead of the single `route`, so the hosts of public repositories can be added
+  without dropping the others (docs/deployment.md, "Configure bindings").
+
 ## [0.5.0-beta.2] - 2026-11-30
 
 ### Fixed
