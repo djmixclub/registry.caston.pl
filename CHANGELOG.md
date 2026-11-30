@@ -47,6 +47,9 @@ out breaking changes and changes that require a data migration in their own sect
   lists leave out a package only dependency grants cover and list it under the
   dependencies of the packages that need it; `/api/v1/packages` marks it `dependency: true`.
   "Add to public" on the Public page adds dependency grants.
+- The panel's Public page lists every public registry in one table, the default one (this
+  host, `/public`) first, each with its state; every registry has a page of the same shape,
+  and the default one can be turned off from its page (`DELETE /api/v1/public-access`).
 - Public repositories on domains of their own: an admin can create several (for example one
   per project), each with a name, hosts such as `public.example.com` (custom domains of the
   Worker) and public grants of its own (`/api/v1/public-repositories`, a page per repository

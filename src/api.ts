@@ -248,6 +248,13 @@ const routes = new Router<ApiRoute>()
       return ok(await writtenPublicAccessView(c.env, grants));
     },
   })
+  .add("DELETE", "/api/v1/public-access", {
+    auth: ADMIN,
+    handler: async (c) => {
+      await writePublicGrants(c.env, []);
+      return ok({ grants: [], dependencies: [] });
+    },
+  })
   .add("GET", "/api/v1/public-repositories", {
     auth: ADMIN,
     handler: async (c) =>

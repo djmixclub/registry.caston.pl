@@ -331,4 +331,25 @@ describe("a public repository on its own host", () => {
     const { token } = await res.json<{ token: string }>();
     expect((await call("GET", "/composer/p2/acme/sdk.json", { token })).status).toBe(200);
   });
+
+  it("never serves the packages of the default registry", async () => {
+    const put = await call("PUT", "/api/v1/public-access", {
+      token: admin,
+      body: { grants: [{ eco: "composer", package: "acme/secret" }] },
+    });
+    expect(put.status).toBe(200);
+    try {
+      // Public on this host's /public, but not on the repository's host.
+      expect((await call("GET", "/public/composer/p2/acme/secret.json")).status).toBe(200);
+      expect((await site("/composer/p2/acme/secret.json")).status).toBe(404);
+      const list = await site("/composer/packages.json");
+      expect((await list.json<{ "available-packages": string[] }>())["available-packages"]).toEqual(
+        ["acme/sdk"],
+      );
+      expect(await (await site("/")).text()).not.toContain("acme/secret");
+      expect((await site("/packages/composer/acme%2Fsecret")).status).toBe(404);
+    } finally {
+      await call("DELETE", "/api/v1/public-access", { token: admin });
+    }
+  });
 });

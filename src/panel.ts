@@ -145,10 +145,12 @@ import { packageHref } from "./pages/catalog";
 import { packagePage, type PackageActions } from "./pages/package";
 import { publishPage } from "./pages/publish";
 import {
-  publicAccessPage,
-  publicRepositoryPage,
+  DEFAULT_REGISTRY_HREF,
+  publicRegistriesPage,
+  publicRegistryPage,
   repositoryHref,
-  type PublicPageData,
+  type RegistriesPageData,
+  type RegistryPageData,
 } from "./pages/public";
 import { publicSitePage } from "./pages/site";
 import { settingsPage, type AdminSettings, type Setting } from "./pages/settings";
@@ -1094,44 +1096,87 @@ const updateSecretPost = adminRoute(async (r, _identity, ctx) => {
 });
 
 const PUBLIC_NOTICES: Readonly<Record<string, string>> = {
+  created: "Public registry created. Add its grants below.",
   added: "Public grant added.",
   present: "That public grant exists already.",
 };
 
-/**
- * The public access page (docs/spec.md, `/admin/public`): the grants read from KV (not the
- * isolate cache), and the dependencies unless the bucket is not the installation's own.
- */
-async function publicView(
+/** The notice named by a page's `notice` parameter, if any. */
+function publicNotice(r: PanelRequest): { notice?: string } {
+  const notice = PUBLIC_NOTICES[r.url.searchParams.get("notice") ?? ""];
+  return notice === undefined ? {} : { notice };
+}
+
+/** `GET /admin/public`: the public registries, the default one first (docs/spec.md). */
+async function registriesView(
   r: PanelRequest,
   ctx: PageContext,
-  extra: Pick<PublicPageData, "notice" | "error"> = {},
+  extra: Pick<RegistriesPageData, "notice" | "error" | "adding"> = {},
   status = 200,
 ): Promise<Response> {
   const [grants, repositories] = await Promise.all([
     readPublicGrants(r.env, { fresh: true }),
     readPublicRepositories(r.env, { fresh: true }),
   ]);
-  const known = ctx.bucketProblem === undefined;
-  const dependencies = known ? await publicDependencies(r.env, grants) : [];
-  const data: PublicPageData = {
-    repositories,
-    grants,
-    dependencies: dependencies.map((dep) => ({ ...dep, addable: addableConstraints(dep, grants) })),
-    ecosystems: enabledEcosystems(r.env),
-    base: `${publicUrl(r.env, r.request)}/public`,
-    dependenciesKnown: known,
-    ...extra,
-  };
-  return htmlResponse(publicAccessPage(ctx, data), status);
+  return htmlResponse(
+    publicRegistriesPage(ctx, {
+      defaultRegistry: { grants: grants.length, base: `${publicUrl(r.env, r.request)}/public` },
+      repositories,
+      ...extra,
+    }),
+    status,
+  );
 }
 
-const adminPublic = adminRoute(async (r, _identity, ctx) => {
-  const notice = PUBLIC_NOTICES[r.url.searchParams.get("notice") ?? ""];
-  return publicView(r, ctx, notice === undefined ? {} : { notice });
-});
+/**
+ * One public registry's page: the default one (`repository` undefined) or a repository. The
+ * grants come from KV (not the isolate cache); the dependencies unless the bucket is not the
+ * installation's own.
+ */
+async function registryView(
+  r: PanelRequest,
+  ctx: PageContext,
+  repository: PublicRepository | undefined,
+  extra: Pick<RegistryPageData, "notice" | "error"> = {},
+  status = 200,
+): Promise<Response> {
+  const grants = repository?.grants ?? (await readPublicGrants(r.env, { fresh: true }));
+  const known = ctx.bucketProblem === undefined;
+  const dependencies = known ? await publicDependencies(r.env, grants) : [];
+  return htmlResponse(
+    publicRegistryPage(ctx, {
+      ...(repository === undefined ? {} : { repository }),
+      grants,
+      dependencies: dependencies.map((dep) => ({
+        ...dep,
+        addable: addableConstraints(dep, grants),
+      })),
+      ecosystems: enabledEcosystems(r.env),
+      bases:
+        repository === undefined
+          ? [`${publicUrl(r.env, r.request)}/public`]
+          : repository.hosts.map((host) => `https://${host}`),
+      dependenciesKnown: known,
+      ...extra,
+    }),
+    status,
+  );
+}
 
-/** `POST /admin/public/add`: "Add to public" for one dependency and constraint. */
+/** The repository named by the route's `id`, read from KV. */
+async function routeRepository(r: PanelRequest): Promise<PublicRepository | undefined> {
+  return (await readPublicRepositories(r.env, { fresh: true })).find((x) => x.id === r.params.id);
+}
+
+const adminPublic = adminRoute(async (r, _identity, ctx) =>
+  registriesView(r, ctx, publicNotice(r)),
+);
+
+const adminDefaultRegistry = adminRoute(async (r, _identity, ctx) =>
+  registryView(r, ctx, undefined, publicNotice(r)),
+);
+
+/** `POST /admin/public/add`: "Add to public" for the default registry. */
 const addPublicPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
   try {
@@ -1141,79 +1186,46 @@ const addPublicPost = adminRoute(async (r, _identity, ctx) => {
       (form.get("package") ?? "").trim(),
       (form.get("versions") ?? "").trim(),
     );
-    return redirect(`/admin/public?notice=${added ? "added" : "present"}`);
+    return redirect(`${DEFAULT_REGISTRY_HREF}?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
-    return publicView(r, ctx, { error: err.message }, err.status);
+    return registryView(r, ctx, undefined, { error: err.message }, err.status);
   }
 });
 
-const REPOSITORY_NOTICES: Readonly<Record<string, string>> = {
-  created: "Public repository created. Add its grants below.",
-  added: "Public grant added.",
-  present: "That public grant exists already.",
-};
-
-/** The hosts of a form's textarea, one per line. */
+/** The hosts of a form field, separated by spaces, commas or lines. */
 function formHosts(form: URLSearchParams): string[] {
-  return (form.get("hosts") ?? "")
-    .split(/\r?\n/)
-    .map((h) => h.trim())
-    .filter((h) => h !== "");
+  return (form.get("hosts") ?? "").split(/[\s,]+/).filter((h) => h !== "");
 }
 
-/** `POST /admin/public/repositories`: a new public repository from the form of /admin/public. */
+/** `POST /admin/public/repositories`: a new public registry from the form of /admin/public. */
 const createRepositoryPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
+  const id = (form.get("id") ?? "").trim();
   const name = (form.get("name") ?? "").trim();
   try {
     const repository = await createPublicRepository(
       r.env,
-      {
-        id: (form.get("id") ?? "").trim(),
-        ...(name === "" ? {} : { name }),
-        hosts: formHosts(form),
-      },
+      { id, ...(name === "" ? {} : { name }), hosts: formHosts(form) },
       new URL(publicUrl(r.env, r.request)).host,
     );
     return redirect(`${repositoryHref(repository.id)}?notice=created`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
-    return publicView(r, ctx, { error: err.message }, err.status);
+    return registriesView(
+      r,
+      ctx,
+      { error: err.message, adding: { id, name, hosts: form.get("hosts") ?? "" } },
+      err.status,
+    );
   }
 });
 
-/** One public repository's page, or the not-found page. */
-async function repositoryView(
-  r: PanelRequest,
-  ctx: PageContext,
-  extra: { notice?: string; error?: string } = {},
-  status = 200,
-): Promise<Response> {
-  const repository = (await readPublicRepositories(r.env, { fresh: true })).find(
-    (x) => x.id === r.params.id,
-  );
-  if (repository === undefined) return notFoundPage(ctx);
-  const known = ctx.bucketProblem === undefined;
-  const dependencies = known ? await publicDependencies(r.env, repository.grants) : [];
-  return htmlResponse(
-    publicRepositoryPage(ctx, {
-      repository,
-      dependencies: dependencies.map((dep) => ({
-        ...dep,
-        addable: addableConstraints(dep, repository.grants),
-      })),
-      ecosystems: enabledEcosystems(r.env),
-      dependenciesKnown: known,
-      ...extra,
-    }),
-    status,
-  );
-}
-
 const adminRepository = adminRoute(async (r, _identity, ctx) => {
-  const notice = REPOSITORY_NOTICES[r.url.searchParams.get("notice") ?? ""];
-  return repositoryView(r, ctx, notice === undefined ? {} : { notice });
+  const repository = await routeRepository(r);
+  return repository === undefined
+    ? notFoundPage(ctx)
+    : registryView(r, ctx, repository, publicNotice(r));
 });
 
 /** `POST /admin/public/repositories/<id>/add`: "Add to public" for one public repository. */
@@ -1232,7 +1244,10 @@ const addRepositoryGrantPost = adminRoute(async (r, _identity, ctx) => {
     return redirect(`${repositoryHref(id)}?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
-    return repositoryView(r, ctx, { error: err.message }, err.status);
+    const repository = await routeRepository(r);
+    return repository === undefined
+      ? notFoundPage(ctx)
+      : registryView(r, ctx, repository, { error: err.message }, err.status);
   }
 });
 
@@ -1747,6 +1762,7 @@ const routes = new Router<PanelHandler>()
   .add("POST", "/admin/credentials/:project/secrets", addSecretPost)
   .add("POST", "/admin/credentials/:project/secrets/:id", updateSecretPost)
   .add("GET", "/admin/public", adminPublic)
+  .add("GET", "/admin/public/default", adminDefaultRegistry)
   .add("POST", "/admin/public/add", addPublicPost)
   .add("POST", "/admin/public/repositories", createRepositoryPost)
   .add("GET", "/admin/public/repositories/:id", adminRepository)

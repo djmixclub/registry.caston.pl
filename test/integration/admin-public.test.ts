@@ -51,10 +51,10 @@ describe("/admin/public", () => {
     await writePublicGrants(env, [
       { eco: "composer", package: "acme/app", versions: "*", transitive: false },
     ]);
-    const res = await call("GET", "/admin/public", { headers: { cookie: adminCookie } });
+    const res = await call("GET", "/admin/public/default", { headers: { cookie: adminCookie } });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("Public access is on: 1 grant");
+    expect(html).toContain("On: 1 grant open packages");
     expect(html).toContain(`<code>${ORIGIN}/public/composer</code>`);
     expect(html).toContain('<input type="hidden" name="package" value="acme/core">');
     expect(html).toContain('<input type="hidden" name="versions" value="^1.0">');
@@ -67,9 +67,9 @@ describe("/admin/public", () => {
     const fields = { eco: "composer", package: "acme/core", versions: "^1.0" };
     const first = await fetchForm(adminCookie, fields, ORIGIN);
     expect(first.status).toBe(303);
-    expect(first.headers.get("location")).toBe("/admin/public?notice=added");
+    expect(first.headers.get("location")).toBe("/admin/public/default?notice=added");
     const again = await fetchForm(adminCookie, fields, ORIGIN);
-    expect(again.headers.get("location")).toBe("/admin/public?notice=present");
+    expect(again.headers.get("location")).toBe("/admin/public/default?notice=present");
     expect(await readPublicGrants(env, { fresh: true })).toEqual([
       { eco: "composer", package: "acme/app", versions: "*", transitive: false },
       {
@@ -80,7 +80,7 @@ describe("/admin/public", () => {
         dependency: true,
       },
     ]);
-    const page = await call("GET", "/admin/public?notice=added", {
+    const page = await call("GET", "/admin/public/default?notice=added", {
       headers: { cookie: adminCookie },
     });
     const html = await page.text();
@@ -110,7 +110,7 @@ describe("/admin/public", () => {
       body: { grants: [{ eco: "composer", package: "acme/saved" }] },
     });
     expect(put.status).toBe(200);
-    const res = await call("GET", "/admin/public?notice=nope", {
+    const res = await call("GET", "/admin/public/default?notice=nope", {
       headers: { cookie: adminCookie },
     });
     const html = await res.text();
@@ -123,7 +123,7 @@ describe("/admin/public", () => {
     await env.AUTH.put(INSTALLATION_ID_KEY, "another-bucket");
     clearBucketCache();
     try {
-      const res = await call("GET", "/admin/public", { headers: { cookie: adminCookie } });
+      const res = await call("GET", "/admin/public/default", { headers: { cookie: adminCookie } });
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html).toContain("cannot be read");
@@ -133,5 +133,27 @@ describe("/admin/public", () => {
       else await env.AUTH.put(INSTALLATION_ID_KEY, previous);
       clearBucketCache();
     }
+  });
+});
+
+describe("the list of public registries", () => {
+  it("shows the default registry first and turns it off with DELETE", async () => {
+    await writePublicGrants(env, [
+      { eco: "composer", package: "acme/app", versions: "*", transitive: false },
+    ]);
+    const list = await (
+      await call("GET", "/admin/public", { headers: { cookie: adminCookie } })
+    ).text();
+    expect(list).toContain('<a href="/admin/public/default">Default</a>');
+    expect(list).toContain('<span class="badge public-badge">on</span>');
+    const off = await call("DELETE", "/api/v1/public-access", {
+      headers: { cookie: adminCookie, "x-requested-with": "fetch" },
+    });
+    expect(off.status).toBe(200);
+    expect(await readPublicGrants(env, { fresh: true })).toEqual([]);
+    const after = await (
+      await call("GET", "/admin/public", { headers: { cookie: adminCookie } })
+    ).text();
+    expect(after).toContain('<span class="badge">off</span>');
   });
 });

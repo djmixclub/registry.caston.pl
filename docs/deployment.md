@@ -384,7 +384,8 @@ For the consumer's own CI, add a `gh` secret for its repository and use
 
 The registry is private until you open something. To let anyone install selected packages
 without a token (an open-source library, a public SDK, an installer feed), open **Public** in
-the panel header and add a grant per package, as for a credential (`npm` / `@acme/sdk` / `*`).
+the panel header, then the **Default** registry, and add a grant per package, as for a
+credential (`npm` / `@acme/sdk` / `*`).
 Anonymous clients then use the `/public` entry point of each protocol, for example
 `https://packages.example.com/public/composer` or
 `sparse+https://packages.example.com/public/cargo/index/`; the package pages show the exact configuration to everyone. Your existing URLs and tokens do
@@ -402,8 +403,8 @@ not change.
 - Removing a grant closes the package within about a minute (two for packages opened through
   `transitive`), plus the time KV takes to propagate (about a minute); download links already
   handed out stay valid for up to 15 minutes.
-- Remove every public grant to turn public access off; every `/public/…` path then answers
-  `404`.
+- To turn the default registry off, use **Turn the default registry off** at the bottom of its
+  page (or remove every grant); every `/public/…` path then answers `404`.
 
 Anonymous traffic counts against the same daily request limit as everything else (section 8).
 Before you announce public packages, add a rate limiting rule in the Cloudflare dashboard of
@@ -421,8 +422,8 @@ so that `/public/` cannot be reached around the rule.
 ### Public repositories on other domains
 
 To serve public packages on a domain of their own, for example `public.example.com`, or one
-per project, open **Public** in the panel and create a public repository under **Public
-repositories on other domains**: an id, a name and its hosts. Then, for each host, add it as a
+per project, open **Public** in the panel and create one with **New public registry**: an id,
+a name and its hosts. It serves its own grants only, never those of the default registry. Then, for each host, add it as a
 custom domain of the Worker (**Workers & Pages** → your Worker → **Settings** → **Domains &
 Routes** → **Add** → **Custom domain**); Cloudflare creates the DNS record and the
 certificate. On the repository's page, add its grants as for the public grants (dependencies

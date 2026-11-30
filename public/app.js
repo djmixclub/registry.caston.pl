@@ -178,7 +178,7 @@
       return {
         name: value(form, "name"),
         hosts: value(form, "hosts")
-          .split(/\r?\n/)
+          .split(/[\s,]+/)
           .map(function (host) {
             return host.trim();
           })
