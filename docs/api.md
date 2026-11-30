@@ -1963,9 +1963,11 @@ interface PublicRepository {
 ### 6.27 `POST /api/v1/public-repositories`
 
 Role `admin`. Creates a public repository: `id` and `hosts` are required, `name` and `grants`
-optional (default the id and `[]`). A host is trimmed, lower-cased and must be a valid host
-name; it must not be the host of `PUBLIC_URL` (or of the request, without it) nor a host of
-another repository. An installation has at most 50 repositories. Response `201`:
+optional (default the id and `[]`); `dependencies` is accepted and ignored. A host is a bare
+host name with an optional port, stored the way it appears in request URLs: trimmed, lower
+case, an international name in punycode, without a trailing dot and without the default port
+(`:443`); a scheme, path or credentials is `400`. It must not be the host of `PUBLIC_URL` (or of
+the request, without it) nor a host of another repository. An installation has at most 50 repositories. Response `201`:
 `{ "repository": PublicRepository, "dependencies": PublicDependency[] }` (the dependencies
 as in 6.24, for the repository's grants). Errors: `400 invalid_request` (also for an `id` that
 exists).
@@ -2812,11 +2814,16 @@ whatever its path:
   `https://<host>/<eco>…` (and cargo's `dl` and `api` there). Clients configure, for example,
   `https://<host>/composer`, `sparse+https://<host>/cargo/index/` or `https://<host>/maven`; the
   form with `/public` works too.
-- `/api/v1/…` answers `404 not_found`; the panel's sign-in and administration do not exist there.
+- `/api/v1/…` answers `404 not_found` (also while the bucket check fails); the panel's sign-in
+  and administration do not exist there.
+- When the list of repositories cannot be read, a request whose host is not `PUBLIC_URL`'s
+  answers `503 provider_unavailable` rather than being served as the registry's.
 - `/` and `/packages/<eco>/<name>[/<version>[/files/<file>]]` are the repository's landing page
   and the pages of its packages, for anyone.
 
-A repository without grants answers `404` on every protocol path. `include_public` (2.4) adds
+A repository without grants answers `404` on every protocol path. Its pages show client
+configuration for the root of its host. Like every page of the panel they carry
+`<meta name="robots" content="noindex, nofollow">`, and `robots.txt` stays `Disallow: /`. `include_public` (2.4) adds
 the grants of every repository to a credential's own.
 
 A consumer that needs private and public packages uses its credential on the private routes,

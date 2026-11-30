@@ -215,13 +215,21 @@ export interface PublicRepository {
 const HOST_RE =
   /^(?=.{1,253}(?::|$))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::\d{1,5})?$/;
 
-/** A host as stored: trimmed, lower case, without a trailing dot; `null` when invalid. */
+/**
+ * A host as stored, the way it appears in a request's URL: trimmed, lower case, international
+ * names in punycode, without a trailing dot and without the default port (`:443`); `null` for
+ * anything that is not a bare host name with an optional port (a scheme, path or credentials).
+ */
 export function normalizeHost(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const host = value
-    .trim()
-    .toLowerCase()
-    .replace(/\.(?=:|$)/, "");
+  const raw = value.trim().replace(/\.(?=:\d+$|$)/, "");
+  if (raw === "" || /[/?#@\\\s]/.test(raw)) return null;
+  let host: string;
+  try {
+    host = new URL(`https://${raw}`).host;
+  } catch {
+    return null;
+  }
   return HOST_RE.test(host) ? host : null;
 }
 
@@ -311,6 +319,56 @@ export function repositoryForHost(
 ): PublicRepository | null {
   const wanted = host.toLowerCase();
   return repositories.find((r) => r.hosts.includes(wanted)) ?? null;
+}
+
+/**
+ * Adds a new public repository described by a `POST` body (docs/api.md 6.27) and returns it.
+ * Throws `400 invalid_request` for an invalid body, an id that exists or one too many.
+ */
+export async function createPublicRepository(
+  env: PublicEnv,
+  body: Record<string, unknown>,
+  mainHost: string,
+): Promise<PublicRepository> {
+  const repositories = await readPublicRepositories(env, { fresh: true });
+  const repository = parseRepositoryBody(body, repositories, mainHost);
+  if (repositories.some((r) => r.id === repository.id)) {
+    throw new ValidationError(
+      "invalid_request",
+      `The public repository ${repository.id} exists already.`,
+    );
+  }
+  if (repositories.length >= MAX_PUBLIC_REPOSITORIES) {
+    throw new ValidationError(
+      "invalid_request",
+      `An installation has at most ${MAX_PUBLIC_REPOSITORIES} public repositories.`,
+    );
+  }
+  await writePublicRepositories(env, [...repositories, repository]);
+  return repository;
+}
+
+/**
+ * "Add to public" for one public repository, like {@link addPublicGrant}: `null` when the
+ * repository does not exist, otherwise whether the grant was added.
+ */
+export async function addRepositoryGrant(
+  env: PublicEnv,
+  id: string,
+  eco: string,
+  name: string,
+  versions: string,
+): Promise<boolean | null> {
+  const grant = validatePublicGrant({ eco, package: name, versions, transitive: false });
+  const repositories = await readPublicRepositories(env, { fresh: true });
+  const repository = repositories.find((r) => r.id === id);
+  if (repository === undefined) return null;
+  if (hasGrant(repository.grants, grant.eco, grant.package, grant.versions)) return false;
+  await writePublicRepositories(
+    env,
+    repositories.map((r) => (r.id === id ? { ...r, grants: [...r.grants, grant] } : r)),
+  );
+  return true;
 }
 
 /** Fields of a repository in a request body (docs/api.md 6.26–6.29). */
@@ -462,7 +520,12 @@ function allVersions(constraint: string): boolean {
 }
 
 /** Whether the list holds a grant for exactly this package and constraint. */
-function hasGrant(grants: readonly Grant[], eco: Eco, name: string, versions: string): boolean {
+export function hasGrant(
+  grants: readonly Grant[],
+  eco: Eco,
+  name: string,
+  versions: string,
+): boolean {
   return grants.some(
     (g) =>
       g.eco === eco &&

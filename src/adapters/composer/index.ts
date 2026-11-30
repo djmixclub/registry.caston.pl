@@ -380,8 +380,8 @@ function json(value: unknown): string {
  * The anonymous configuration (docs/api.md 13.2): the `/public/composer` repository without
  * `auth.json`.
  */
-function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
-  const url = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/composer`;
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
+  const url = `${baseUrl.replace(/\/+$/, "")}${prefix}/composer`;
   const group = "Set up the registry";
   const snippets: Snippet[] = [
     {
@@ -416,8 +416,13 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
   return snippets;
 }
 
-function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
-  if (token === null) return publicConfig(baseUrl, packages);
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const base = baseUrl.replace(/\/+$/, "");
   const host = new URL(base).host;
   const colon = token.indexOf(":");

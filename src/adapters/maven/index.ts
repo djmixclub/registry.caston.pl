@@ -561,8 +561,8 @@ function settingsXml(username: string, password: string): string {
  * The anonymous configuration (docs/api.md 13.2): the `/public/maven` repository without
  * credentials, for Maven and Gradle.
  */
-function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
-  const repository = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/maven`;
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
+  const repository = `${baseUrl.replace(/\/+$/, "")}${prefix}/maven`;
   const coords = splitCoordinates([...packages].sort()[0] ?? "") ?? {
     groupId: "com.acme",
     artifactId: "sdk",
@@ -613,8 +613,13 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
   ];
 }
 
-function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
-  if (token === null) return publicConfig(baseUrl, packages);
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const repository = `${baseUrl.replace(/\/+$/, "")}/maven`;
   const colon = token.indexOf(":");
   const login = colon === -1 ? token : token.slice(0, colon);

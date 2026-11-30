@@ -38,6 +38,11 @@ describe("hosts", () => {
   it("are lower case, without a trailing dot, with a port only when given", () => {
     expect(normalizeHost(" Public.Example.COM. ")).toBe("public.example.com");
     expect(normalizeHost("localhost:8787")).toBe("localhost:8787");
+    expect(normalizeHost("public.example.com:443")).toBe("public.example.com");
+    expect(normalizeHost("bücher.example")).toBe("xn--bcher-kva.example");
+    expect(normalizeHost("public.example.com:70000")).toBeNull();
+    expect(normalizeHost("public.example.com/path")).toBeNull();
+    expect(normalizeHost("user@public.example.com")).toBeNull();
     for (const bad of ["", "https://x.example", "a_b.example", "-a.example", "a..b", 5, "x/y"]) {
       expect(normalizeHost(bad), String(bad)).toBeNull();
     }

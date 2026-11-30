@@ -389,8 +389,8 @@ function dependencySnippets(crates: string[], registry: string): Snippet[] {
  * The anonymous configuration (docs/api.md 13.2): the `/public/cargo/index/` sparse index,
  * whose `config.json` tells Cargo that no token is needed.
  */
-function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
-  const index = `sparse+${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/cargo/index/`;
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
+  const index = `sparse+${baseUrl.replace(/\/+$/, "")}${prefix}/cargo/index/`;
   return [
     {
       title: ".cargo/config.toml",
@@ -415,8 +415,13 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
   ];
 }
 
-function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
-  if (token === null) return publicConfig(baseUrl, packages);
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const base = baseUrl.replace(/\/+$/, "");
   const crates = [...packages].sort();
   const dependencyLines = (crates.length > 0 ? crates : ["my-crate"])

@@ -1,7 +1,10 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../../src/core/auth";
-import { readPublicRepositories } from "../../src/core/public";
+import { clearBucketCache, INSTALLATION_ID_KEY } from "../../src/core/bucket";
+import { readPublicRepositories, resetPublicRepositoriesCache } from "../../src/core/public";
+import type { Env } from "../../src/env";
+import worker from "../../src/index";
 import { ORIGIN, call, credential, publishComposer, publishFiles, type ErrorBody } from "./helpers";
 
 const SITE = "https://sdk.example.com";
@@ -153,9 +156,7 @@ describe("a public repository on its own host", () => {
     expect(html).not.toContain("acme/secret");
     expect(html).not.toContain("Sign in");
     const page = await (await site("/packages/composer/acme%2Fsdk")).text();
-    expect(page).toContain(
-      `composer config repositories.sreg-public composer ${SITE}/public/composer`,
-    );
+    expect(page).toContain(`composer config repositories.sreg-public composer ${SITE}/composer`);
     expect((await site("/packages/composer/acme%2Fsecret")).status).toBe(404);
     const file = await site("/packages/composer/acme%2Fsdk/1.0.0/files/acme-sdk-1.0.0.zip");
     expect(file.status).toBe(302);
@@ -210,5 +211,118 @@ describe("a public repository on its own host", () => {
     expect(docs?.grants).toEqual([
       { eco: "composer", package: "acme/sdk", versions: "^1.0", transitive: false },
     ]);
+  });
+
+  it("keeps the public pages and nothing else under the site, HEAD included", async () => {
+    expect((await site("/", { method: "HEAD" })).status).toBe(200);
+    for (const path of ["/login", "/first-run", "/authorize/x", "/logout"]) {
+      const res = await site(path, { method: "POST" });
+      expect(res.status, path).toBe(404);
+    }
+    expect((await site("/authorize/x")).status).toBe(404);
+    expect((await site("/app.js")).status).toBe(200);
+    expect(
+      (await site("/packages/composer/acme%2Fsecret/1.0.0/files/acme-secret-1.0.0.zip")).status,
+    ).toBe(404);
+    // The /public alias of the protocols keeps URLs on the host's root.
+    const npm = await site("/public/cargo/dl/acme-sdk/1.0.0");
+    expect(npm.status).toBe(302);
+  });
+
+  it("answers the API with 404 even while the bucket check fails", async () => {
+    const previous = await env.AUTH.get(INSTALLATION_ID_KEY);
+    await env.AUTH.put(INSTALLATION_ID_KEY, "another-bucket");
+    clearBucketCache();
+    try {
+      expect((await site("/api/v1/packages")).status).toBe(404);
+      expect((await site("/composer/packages.json")).status).toBe(503);
+      const home = await site("/");
+      expect(home.status).toBe(200);
+      expect(await home.text()).toContain("No package is public here yet.");
+    } finally {
+      if (previous === null) await env.AUTH.delete(INSTALLATION_ID_KEY);
+      else await env.AUTH.put(INSTALLATION_ID_KEY, previous);
+      clearBucketCache();
+    }
+  });
+
+  it("refuses a host when the list cannot be read and PUBLIC_URL names another", async () => {
+    resetPublicRepositoriesCache();
+    const failing = {
+      ...env,
+      PUBLIC_URL: ORIGIN,
+      AUTH: { ...env.AUTH, get: () => Promise.reject(new Error("KV down")) },
+    } as unknown as Env;
+    const res = await worker.fetch(new Request(`${SITE}/login`), failing, {
+      waitUntil: () => undefined,
+      passThroughOnException: () => undefined,
+    } as unknown as ExecutionContext);
+    expect(res.status).toBe(503);
+  });
+
+  it("answers 404 for a repository without grants", async () => {
+    const res = await call("POST", "/api/v1/public-repositories", {
+      token: admin,
+      body: { id: "empty", hosts: ["empty.example.com"] },
+    });
+    expect(res.status).toBe(201);
+    const empty = (path: string) =>
+      exports.default.fetch(new Request(`https://empty.example.com${path}`));
+    expect((await empty("/composer/packages.json")).status).toBe(404);
+    expect(await (await empty("/")).text()).toContain("No package is public here yet.");
+  });
+
+  it("refuses a host of another repository on PATCH and cross-site form posts", async () => {
+    const res = await call("PATCH", "/api/v1/public-repositories/docs", {
+      token: admin,
+      body: { hosts: ["sdk.example.com"] },
+    });
+    expect(res.status).toBe(400);
+    for (const path of ["/admin/public/repositories", "/admin/public/repositories/docs/add"]) {
+      const cross = await exports.default.fetch(
+        new Request(`${ORIGIN}${path}`, {
+          method: "POST",
+          headers: {
+            cookie: adminCookie,
+            origin: "https://evil.example",
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: "id=x&hosts=x.example",
+          redirect: "manual",
+        }),
+      );
+      expect(cross.status, path).toBe(403);
+    }
+  });
+
+  it("treats a NuGet id's case like Add to public does", async () => {
+    await call("POST", "/api/v1/public-repositories", {
+      token: admin,
+      body: {
+        id: "nuget",
+        hosts: ["nuget.example.com"],
+        grants: [{ eco: "nuget", package: "Acme.Sdk" }],
+      },
+    });
+    const again = await form("/admin/public/repositories/nuget/add", {
+      eco: "nuget",
+      package: "acme.sdk",
+      versions: "*",
+    });
+    expect(again.headers.get("location")).toBe("/admin/public/repositories/nuget?notice=present");
+  });
+
+  it("opens its packages to a credential with include_public on the private routes", async () => {
+    const res = await call("POST", "/api/v1/credentials", {
+      token: admin,
+      body: {
+        project: "repos-reader",
+        roles: ["read"],
+        include_public: true,
+        secret: { type: "key" },
+      },
+    });
+    const { token } = await res.json<{ token: string }>();
+    expect((await call("GET", "/composer/p2/acme/sdk.json", { token })).status).toBe(200);
   });
 });

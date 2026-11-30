@@ -94,14 +94,12 @@ import {
   addableConstraints,
   addPublicGrant,
   publicDependencies,
-  MAX_PUBLIC_REPOSITORIES,
-  parseRepositoryBody,
+  addRepositoryGrant,
+  createPublicRepository,
   publicIdentity,
   readPublicGrants,
   readPublicRepositories,
   repositoryIdentity,
-  validatePublicGrant,
-  writePublicRepositories,
   type PublicRepository,
 } from "./core/public";
 import type { AccessIdentity } from "./core/closure";
@@ -190,6 +188,11 @@ interface PanelRequest {
 /** The base URL of the snippets of the public pages: the repository's host, or `PUBLIC_URL`. */
 function snippetBase(r: PanelRequest): string {
   return r.siteBase ?? publicUrl(r.env, r.request);
+}
+
+/** The path of the anonymous entry point in those snippets: none on a repository's host. */
+function snippetPrefix(r: PanelRequest): string | undefined {
+  return r.siteBase === undefined ? undefined : "";
 }
 
 type PanelHandler = (r: PanelRequest) => Promise<Response>;
@@ -512,7 +515,12 @@ async function publicPackageView(
   const { eco = "", name = "" } = r.params;
   const visible = await visiblePackage(r.env, visitor, eco, name);
   if (visible === null) return null;
-  const snippets = visible.adapter.clientConfig(snippetBase(r), null, [visible.view.name]);
+  const snippets = visible.adapter.clientConfig(
+    snippetBase(r),
+    null,
+    [visible.view.name],
+    snippetPrefix(r),
+  );
   return htmlResponse(
     packagePage(ctx, {
       view: visible.view,
@@ -590,7 +598,16 @@ async function publicVersionView(
   ctx: PageContext,
 ): Promise<Response | null> {
   const { eco = "", name = "", version = "" } = r.params;
-  const data = await visibleVersion(r.env, visitor, eco, name, version, snippetBase(r), true);
+  const data = await visibleVersion(
+    r.env,
+    visitor,
+    eco,
+    name,
+    version,
+    snippetBase(r),
+    true,
+    snippetPrefix(r),
+  );
   return data === null ? null : htmlResponse(versionPage(ctx, data));
 }
 
@@ -1140,31 +1157,17 @@ function formHosts(form: URLSearchParams): string[] {
 /** `POST /admin/public/repositories`: a new public repository from the form of /admin/public. */
 const createRepositoryPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
-  const repositories = await readPublicRepositories(r.env, { fresh: true });
   const name = (form.get("name") ?? "").trim();
   try {
-    const repository = parseRepositoryBody(
+    const repository = await createPublicRepository(
+      r.env,
       {
         id: (form.get("id") ?? "").trim(),
         ...(name === "" ? {} : { name }),
         hosts: formHosts(form),
       },
-      repositories,
       new URL(publicUrl(r.env, r.request)).host,
     );
-    if (repositories.some((x) => x.id === repository.id)) {
-      throw new ValidationError(
-        "invalid_request",
-        `The public repository ${repository.id} exists already.`,
-      );
-    }
-    if (repositories.length >= MAX_PUBLIC_REPOSITORIES) {
-      throw new ValidationError(
-        "invalid_request",
-        `An installation has at most ${MAX_PUBLIC_REPOSITORIES} public repositories.`,
-      );
-    }
-    await writePublicRepositories(r.env, [...repositories, repository]);
     return redirect(`${repositoryHref(repository.id)}?notice=created`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
@@ -1208,31 +1211,17 @@ const adminRepository = adminRoute(async (r, _identity, ctx) => {
 /** `POST /admin/public/repositories/<id>/add`: "Add to public" for one public repository. */
 const addRepositoryGrantPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
-  const repositories = await readPublicRepositories(r.env, { fresh: true });
-  const repository = repositories.find((x) => x.id === r.params.id);
-  if (repository === undefined) return notFoundPage(ctx);
+  const id = r.params.id ?? "";
   try {
-    const grant = validatePublicGrant({
-      eco: (form.get("eco") ?? "").trim(),
-      package: (form.get("package") ?? "").trim(),
-      versions: (form.get("versions") ?? "").trim(),
-      transitive: false,
-    });
-    const present = repository.grants.some(
-      (g) =>
-        g.eco === grant.eco &&
-        g.package.toLowerCase() === grant.package.toLowerCase() &&
-        g.versions === grant.versions,
+    const added = await addRepositoryGrant(
+      r.env,
+      id,
+      (form.get("eco") ?? "").trim(),
+      (form.get("package") ?? "").trim(),
+      (form.get("versions") ?? "").trim(),
     );
-    if (!present) {
-      await writePublicRepositories(
-        r.env,
-        repositories.map((x) =>
-          x.id === repository.id ? { ...x, grants: [...x.grants, grant] } : x,
-        ),
-      );
-    }
-    return redirect(`${repositoryHref(repository.id)}?notice=${present ? "present" : "added"}`);
+    if (added === null) return notFoundPage(ctx);
+    return redirect(`${repositoryHref(id)}?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
     return repositoryView(r, ctx, { error: err.message }, err.status);

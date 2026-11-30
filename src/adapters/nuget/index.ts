@@ -660,8 +660,8 @@ function nugetConfig(source: string, login: string, password: string): string {
  * The anonymous configuration (docs/api.md 13.2): the `/public/nuget/index.json` source
  * without credentials.
  */
-function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
-  const source = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/nuget/index.json`;
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
+  const source = `${baseUrl.replace(/\/+$/, "")}${prefix}/nuget/index.json`;
   const snippets: Snippet[] = [
     {
       title: "Add the package source",
@@ -705,8 +705,13 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
   return snippets;
 }
 
-function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
-  if (token === null) return publicConfig(baseUrl, packages);
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const base = baseUrl.replace(/\/+$/, "");
   const source = `${base}/nuget/index.json`;
   const colon = token.indexOf(":");

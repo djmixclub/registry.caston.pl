@@ -501,10 +501,10 @@ async function buildListing(packages: string[], ctx: ListingContext): Promise<un
  * The anonymous configuration (docs/api.md 13.2): the `/public/generic` feed with any HTTP
  * client, and `sreg` without a token, which reads the public feed by itself.
  */
-function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
   const root = baseUrl.replace(/\/+$/, "");
   const name = [...packages].sort()[0] ?? "acme/plugin-foo";
-  const feed = packageUrl(`${root}${PUBLIC_PREFIX}`, name);
+  const feed = packageUrl(`${root}${prefix}`, name);
   return [
     {
       title: "Package feed (curl)",
@@ -542,8 +542,13 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
   ];
 }
 
-function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
-  if (token === null) return publicConfig(baseUrl, packages);
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const base = baseUrl.replace(/\/+$/, "");
   const name = [...packages].sort()[0] ?? "acme/plugin-foo";
   const feed = packageUrl(base, name);
@@ -609,6 +614,7 @@ function versionSnippets(
   name: string,
   version: string,
   anonymous = false,
+  publicPrefix: string = PUBLIC_PREFIX,
 ): Snippet[] {
   const base = baseUrl.replace(/\/+$/, "");
   if (anonymous) {
@@ -621,7 +627,7 @@ function versionSnippets(
         language: "shell",
         body:
           `REGISTRY_URL=${base} sreg generic get ${name} ${version} --out .\n` +
-          `curl -fsSL -o <file> "${versionUrl(`${base}${PUBLIC_PREFIX}`, name, version)}/<file>"\n`,
+          `curl -fsSL -o <file> "${versionUrl(`${base}${publicPrefix}`, name, version)}/<file>"\n`,
       },
     ];
   }

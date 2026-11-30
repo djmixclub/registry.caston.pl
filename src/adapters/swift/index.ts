@@ -697,8 +697,8 @@ function packageSwiftSnippet(id: string, product: string): Snippet {
  * The anonymous configuration (docs/api.md 13.2): the scope set to `/public/swift`, without a
  * login.
  */
-function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
-  const registry = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/swift`;
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
+  const registry = `${baseUrl.replace(/\/+$/, "")}${prefix}/swift`;
   const id = [...packages].sort()[0] ?? "acme.networking";
   const parts = splitIdentity(id);
   return [
@@ -716,8 +716,13 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
   ];
 }
 
-function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
-  if (token === null) return publicConfig(baseUrl, packages);
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const registry = `${baseUrl.replace(/\/+$/, "")}/swift`;
   const colon = token.indexOf(":");
   const login = colon === -1 ? token : token.slice(0, colon);

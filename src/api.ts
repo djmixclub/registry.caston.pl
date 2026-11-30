@@ -42,7 +42,7 @@ import { lookupRepository } from "./core/github";
 import { errorResponse, jsonResponse } from "./core/http";
 import { getPackage, listPackages } from "./core/packages";
 import {
-  MAX_PUBLIC_REPOSITORIES,
+  createPublicRepository,
   parsePublicAccessBody,
   parseRepositoryBody,
   publicDependencies,
@@ -256,21 +256,7 @@ const routes = new Router<ApiRoute>()
   .add("POST", "/api/v1/public-repositories", {
     auth: ADMIN,
     handler: async (c) => {
-      const repositories = await readPublicRepositories(c.env, { fresh: true });
-      const repository = parseRepositoryBody(c.body, repositories, new URL(c.publicUrl).host);
-      if (repositories.some((r) => r.id === repository.id)) {
-        throw new ValidationError(
-          "invalid_request",
-          `The public repository ${repository.id} exists already.`,
-        );
-      }
-      if (repositories.length >= MAX_PUBLIC_REPOSITORIES) {
-        throw new ValidationError(
-          "invalid_request",
-          `An installation has at most ${MAX_PUBLIC_REPOSITORIES} public repositories.`,
-        );
-      }
-      await writePublicRepositories(c.env, [...repositories, repository]);
+      const repository = await createPublicRepository(c.env, c.body, new URL(c.publicUrl).host);
       return created({ repository, dependencies: await repositoryDependencies(c.env, repository) });
     },
   })

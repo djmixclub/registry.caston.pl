@@ -140,6 +140,7 @@ export async function visibleVersion(
   version: string,
   publicUrl: string,
   anonymous = false,
+  publicPrefix?: string,
 ): Promise<VersionPageData | null> {
   const adapter = getAdapter(env, eco);
   if (adapter === null || !hasRole(identity, "read", "admin") || version.includes("/")) return null;
@@ -161,7 +162,8 @@ export async function visibleVersion(
     yanked: manifest.yanked,
     files,
     ...(manifest.eco === "generic" ? { meta: manifest.native } : {}),
-    snippets: adapter.versionSnippets?.(publicUrl, shown, manifest.version, anonymous) ?? [],
+    snippets:
+      adapter.versionSnippets?.(publicUrl, shown, manifest.version, anonymous, publicPrefix) ?? [],
   };
 }
 

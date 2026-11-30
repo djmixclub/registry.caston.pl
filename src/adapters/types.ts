@@ -416,15 +416,28 @@ export interface Adapter {
   /**
    * Configuration snippets for the panel. `baseUrl` is `PUBLIC_URL`; with a `token` they set up
    * the private routes with it, with `null` they set up the anonymous entry point
-   * `<baseUrl>/public` (docs/api.md 13) without any credential, for the public package pages.
+   * `<baseUrl><publicPrefix>` (default `/public`, docs/api.md 13) without any credential, for
+   * the public package pages; on a public repository's host `baseUrl` is the host and
+   * `publicPrefix` is `""` (docs/api.md 13.3).
    */
-  clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[];
+  clientConfig(
+    baseUrl: string,
+    token: string | null,
+    packages: string[],
+    publicPrefix?: string,
+  ): Snippet[];
   /**
    * Snippets that get exactly one version of a package (`name` as published), for the panel's
    * version page: an install command or a pinned dependency. They need no token; `anonymous`
    * asks for the variant of the public entry point. Optional.
    */
-  versionSnippets?(baseUrl: string, name: string, version: string, anonymous?: boolean): Snippet[];
+  versionSnippets?(
+    baseUrl: string,
+    name: string,
+    version: string,
+    anonymous?: boolean,
+    publicPrefix?: string,
+  ): Snippet[];
   /** Whether a version satisfies a constraint in the ecosystem's syntax. */
   satisfies(version: string, constraint: string): boolean;
   /**

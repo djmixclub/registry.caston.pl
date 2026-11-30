@@ -410,8 +410,8 @@ function installSnippet(packages: string[]): Snippet[] {
  * The anonymous configuration (docs/api.md 13.2): the scope routed to `/public/npm/`, without
  * a token.
  */
-function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
-  const registry = `${baseUrl.replace(/\/+$/, "")}${PUBLIC_PREFIX}/npm/`;
+function publicConfig(baseUrl: string, packages: string[], prefix: string): Snippet[] {
+  const registry = `${baseUrl.replace(/\/+$/, "")}${prefix}/npm/`;
   const scopes = scopesOf(packages);
   const group = "Set up the registry";
   return [
@@ -439,8 +439,13 @@ function publicConfig(baseUrl: string, packages: string[]): Snippet[] {
   ];
 }
 
-function clientConfig(baseUrl: string, token: string | null, packages: string[]): Snippet[] {
-  if (token === null) return publicConfig(baseUrl, packages);
+function clientConfig(
+  baseUrl: string,
+  token: string | null,
+  packages: string[],
+  publicPrefix: string = PUBLIC_PREFIX,
+): Snippet[] {
+  if (token === null) return publicConfig(baseUrl, packages, publicPrefix);
   const base = baseUrl.replace(/\/+$/, "");
   const registry = `${base}/npm/`;
   // npm matches credentials by the registry URL without its protocol ("nerf dart").
