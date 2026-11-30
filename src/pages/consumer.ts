@@ -296,6 +296,8 @@ export interface ListOptions {
   publicOnly?: readonly PackageSummary[];
   /** Leave out the "public: …" badges (a public registry's own list, where all are public). */
   noPublicBadges?: boolean;
+  /** No lead line until a filter is active (then it says how many rows are shown). */
+  noLead?: boolean;
 }
 
 /**
@@ -321,7 +323,10 @@ export function packageList(
   const everything = [...sorted, ...(options.publicOnly ?? [])];
   const ecosystems = ecosystemsOf(everything);
   const ecos = ecosystems.length;
-  const lead = `${plural(everything.length, "package")}${ecos > 1 ? ` in ${ecos} ecosystems` : ""}. ${hint}`;
+  const lead =
+    options.noLead === true
+      ? ""
+      : `${plural(everything.length, "package")}${ecos > 1 ? ` in ${ecos} ecosystems` : ""}. ${hint}`;
   const { organize } = options;
   const badges = options.noPublicBadges !== true;
   const rowActions = organize === undefined ? actions : undefined;

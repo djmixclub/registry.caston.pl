@@ -28,14 +28,14 @@ export interface LoginOptions {
 }
 
 /**
- * The public packages under the sign-in card (docs/spec.md, Public access): how many there are
- * and a link to their list, `/packages`.
+ * The public packages under the sign-in card (docs/spec.md, Public access): a small secondary
+ * button to their list, `/packages`, with how many there are; signing in stays the page's action.
  */
 export function publicPackagesLink(all: readonly PackageSummary[]): SafeHtml {
   const count = all.filter((p) => p.dependency !== true).length;
   if (count === 0) return markup``;
   return markup`<section class="public-packages" aria-label="Public packages">
-<p>${plural(count, "public package")} anyone may install without a token. <a href="/packages">Browse public packages</a></p>
+<a class="button secondary small" href="/packages">${plural(count, "public package")}</a>
 </section>`;
 }
 

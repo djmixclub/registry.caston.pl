@@ -631,6 +631,11 @@ th {
   margin: 0 0 var(--space-5);
 }
 
+/* A public list has no lead line until a filter says how many rows it shows. */
+.consumer-lead:empty {
+  display: none;
+}
+
 /* The ecosystem tag before a package name. */
 .eco-badge {
   display: inline-block;
@@ -2885,6 +2890,7 @@ table.secrets td.description {
 /* The public packages under the sign-in card. */
 .public-packages {
   margin-top: 1.5rem;
+  text-align: center;
 }
 
 .public-packages h2 {

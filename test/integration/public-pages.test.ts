@@ -66,7 +66,9 @@ describe("the public package pages", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("Sign in");
-    expect(html).toContain('<a href="/packages">Browse public packages</a>');
+    expect(html).toMatch(
+      /<a class="button secondary small" href="\/packages">\d+ public packages?<\/a>/,
+    );
     const list = await visit("/packages");
     expect(list.status).toBe(200);
     const listed = await list.text();
@@ -76,6 +78,8 @@ describe("the public package pages", () => {
     expect(listed).toContain('data-page="site"');
     expect(listed).not.toContain("acme/secret");
     expect(listed).not.toContain("public: default");
+    // No lead line until a filter is active.
+    expect(listed).toContain('<p class="consumer-lead" data-pkg-lead aria-live="polite"></p>');
   });
 
   it("shows a public package to anyone, with configuration for /public and no token", async () => {
@@ -87,7 +91,7 @@ describe("the public package pages", () => {
     );
     expect(html).not.toContain("&lt;token&gt;");
     expect(html).not.toContain("2.0.0");
-    expect(html).toContain('<a class="signed-in" href="/">Sign in</a>');
+    expect(html).toContain('<a class="button small sign-in" href="/">Sign in</a>');
     expect(html).not.toContain("Yank");
   });
 

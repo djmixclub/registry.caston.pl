@@ -34,7 +34,7 @@ export function publicSitePage(ctx: PageContext, data: PublicSiteData): string {
 <p class="hint">Point your package manager at the entry point of its ecosystem; no token is needed. Each package page has the exact configuration.</p>
 ${entryPointsTable(ecosystems, data.base)}
 </details>
-${packageList(packages, "Anyone may install them without a token. Open a package for its versions and configuration.", undefined, { noPublicBadges: true })}`;
+${packageList(packages, "", undefined, { noPublicBadges: true, noLead: true })}`;
   return layout(
     ctx,
     data.name,

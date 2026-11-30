@@ -129,7 +129,7 @@ function header(ctx: PageContext, options: LayoutOptions): SafeHtml {
     ctx.site !== undefined
       ? ""
       : user === undefined
-        ? markup`<a class="signed-in" href="/">Sign in</a>`
+        ? markup`<a class="button small sign-in" href="/">Sign in</a>`
         : markup`<form class="signed-in" method="post" action="/logout">
 ${updateFlag(ctx)}<span>Signed in as <strong>${user.project}</strong> ${user.roles.map((role) => markup`<span class="badge">${role}</span> `)}</span>
 <button type="submit" class="link">Log out</button>

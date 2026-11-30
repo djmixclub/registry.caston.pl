@@ -183,7 +183,7 @@ describe("other pages", () => {
 });
 
 describe("the public packages under the sign-in card", () => {
-  it("say how many there are and link to their list, below the card", () => {
+  it("are a small button to their list with how many there are, below the card", () => {
     const page = loginPage(ctx, {
       publicPackages: [
         { eco: "npm", name: "@acme/sdk", versions: [{ version: "2.0.0" }] },
@@ -191,8 +191,9 @@ describe("the public packages under the sign-in card", () => {
         { eco: "cargo", name: "acme-dep", versions: [{ version: "1.0.0" }], dependency: true },
       ],
     });
-    expect(page).toContain("2 public packages anyone may install without a token.");
-    expect(page).toContain('<a href="/packages">Browse public packages</a>');
+    expect(page).toContain(
+      '<a class="button secondary small" href="/packages">2 public packages</a>',
+    );
     expect(page.indexOf("public-packages")).toBeGreaterThan(page.indexOf("</section>"));
   });
 
