@@ -50,12 +50,14 @@ import {
   DEFAULT_LOGIN_TOKEN_EXTENDED_TTL_HOURS,
   DEFAULT_MAX_PUBLISH_SCOPES,
   DEFAULT_MAX_UPLOAD_BYTES,
+  DEFAULT_SHOW_VERSION,
   DEFAULT_TOKEN_PREFIX,
   enabledEcosystems,
   loginTokenExtendedTtlHours,
   missingRequired,
   publicUrl,
   setupStatus,
+  showVersion,
   tokenPrefix,
 } from "./core/config";
 import { ValidationError } from "./core/errors";
@@ -242,6 +244,7 @@ function settingsVars(r: PanelRequest): Setting[] {
     LOGIN_TOKEN_EXTENDED_TTL_HOURS: String(DEFAULT_LOGIN_TOKEN_EXTENDED_TTL_HOURS),
     MAX_PUBLISH_SCOPES: String(DEFAULT_MAX_PUBLISH_SCOPES),
     CHECK_UPDATES: String(DEFAULT_CHECK_UPDATES),
+    SHOW_VERSION: String(DEFAULT_SHOW_VERSION),
     APPEND_WINDOW_HOURS: String(DEFAULT_APPEND_WINDOW_HOURS),
     R2_BUCKET_NAME: DEFAULT_BUCKET_NAME,
     PUBLIC_URL: new URL(r.request.url).origin,
@@ -1438,7 +1441,11 @@ export async function handlePanel(
   const head = request.method === "HEAD";
   const match = routes.match(head ? "GET" : request.method, url.pathname);
   if (match === null) return null;
-  const ctx: PageContext = { host: new URL(publicUrl(env, request)).host, version: VERSION };
+  const ctx: PageContext = {
+    host: new URL(publicUrl(env, request)).host,
+    version: VERSION,
+    showVersion: showVersion(env),
+  };
   try {
     const problem = await bucketProblem(env);
     if (problem !== null) ctx.bucketProblem = problem;
