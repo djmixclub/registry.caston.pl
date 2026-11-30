@@ -19,6 +19,9 @@ out breaking changes and changes that require a data migration in their own sect
   route would answer `401` or `403` (no challenge, so NuGet and Maven treat it as "not here"),
   points URLs under `/public` (cargo's `config.json` there says `auth-required: false`) and
   answers `404` while there is no public grant. The private routes are unchanged.
+- Optional `SHOW_VERSION` variable (default `true`). Set to `false` to hide the Worker version
+  in the footer of pages shown without a signed-in user, such as the login page. Signed-in
+  users still see it, and `GET /api/v1/version` is unchanged.
 
 ## [0.4.0] - 2026-11-16
 
