@@ -51,7 +51,7 @@ function row(
 ): SafeHtml {
   const link = markup`<a class="pkg-link" href="${packageHref(view.eco, view.name)}">
 ${ecoBadge(view.eco)}
-<span class="pkg-name">${view.name}</span>
+<span class="pkg-name">${view.name}</span>${view.public === true ? markup` <span class="badge public-badge" title="Anyone may install it without a token">public</span>` : ""}
 <span class="pkg-meta"><span>${plural(view.versions.length, "version")}</span>${latest(view)}</span>
 </a>`;
   const end =

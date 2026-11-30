@@ -4,6 +4,7 @@ import { ValidationError } from "../../src/core/errors";
 import {
   addableConstraints,
   addPublicGrant,
+  markPublic,
   PUBLIC_ACCESS_KEY,
   PUBLIC_PROJECT,
   normalizePublicGrants,
@@ -241,5 +242,19 @@ describe("Add to public", () => {
     await expect(addPublicGrant(env, "npm", "@acme/http", "not a range")).rejects.toThrow(
       ValidationError,
     );
+  });
+});
+
+describe("markPublic", () => {
+  it("marks the packages a public grant covers in a listed version", async () => {
+    await writePublicGrants(env, [{ eco: "npm", package: "@acme/ui", versions: "^1" }]);
+    const marked = await markPublic(env, [
+      { eco: "npm" as const, name: "@acme/ui", versions: [{ version: "1.2.0" }] },
+      { eco: "npm" as const, name: "@acme/ui-old", versions: [{ version: "1.0.0" }] },
+      { eco: "npm" as const, name: "@ACME/UI", versions: [{ version: "2.0.0" }] },
+    ]);
+    expect(marked.map((p) => p.public === true)).toEqual([true, false, false]);
+    await writePublicGrants(env, []);
+    expect((await markPublic(env, marked.slice(1)))[0]?.public).toBeUndefined();
   });
 });

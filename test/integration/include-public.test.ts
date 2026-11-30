@@ -105,6 +105,9 @@ describe("a read credential with include_public", () => {
     const html = await home.text();
     expect(html).toContain("acme-open");
     expect(html).not.toContain("acme-secret");
+    // Public packages carry a badge in the list; the credential's own do not.
+    expect(html).toMatch(/acme-open<\/span> <span class="badge public-badge"/);
+    expect(html).not.toMatch(/acme-own<\/span> <span class="badge public-badge"/);
     const page = await call("GET", "/packages/cargo/acme-open", { headers: { cookie } });
     expect(page.status).toBe(200);
     const file = await call("GET", "/packages/cargo/acme-open/1.0.0/files/acme-open-1.0.0.crate", {

@@ -169,11 +169,7 @@ export async function withPublicGrants<
   // The anonymous identity has no credential: its grants are the public ones already.
   if (identity.record === undefined || !includesPublicGrants(identity.record)) return identity;
   // Public anywhere: under `/public` and on every public repository's domains.
-  const [main, repositories] = await Promise.all([
-    readPublicGrants(env),
-    readPublicRepositories(env),
-  ]);
-  const grants = [...main, ...repositories.flatMap((r) => r.grants)];
+  const grants = await publicGrantsAnywhere(env);
   if (grants.length === 0) return identity;
   return {
     ...identity,
@@ -452,6 +448,38 @@ export function parseRepositoryBody(
   const grants =
     body.grants === undefined ? (current?.grants ?? []) : validatePublicGrants(body.grants);
   return { id, name, hosts, grants };
+}
+
+/**
+ * The package summaries with `public` set on each package a public grant covers in one of its
+ * listed versions, for the "public" badge of the panel's lists (a package opened only through
+ * the dependencies of a transitive public grant is not marked). The list unchanged when the
+ * public grants cannot be read.
+ */
+export async function markPublic<
+  T extends { eco: Eco; name: string; versions: readonly { version: string }[] },
+>(env: PublicEnv, packages: readonly T[]): Promise<(T & { public?: boolean })[]> {
+  let grants: Grant[];
+  try {
+    grants = await publicGrantsAnywhere(env);
+  } catch {
+    return [...packages];
+  }
+  if (grants.length === 0) return [...packages];
+  return packages.map((p) => {
+    const { satisfies } = ADAPTERS[p.eco];
+    const open = p.versions.some((v) => isAllowed(grants, p.eco, p.name, v.version, satisfies));
+    return open ? { ...p, public: true } : p;
+  });
+}
+
+/** Every public grant: those of `/public` and of every public repository. */
+async function publicGrantsAnywhere(env: PublicEnv): Promise<Grant[]> {
+  const [main, repositories] = await Promise.all([
+    readPublicGrants(env),
+    readPublicRepositories(env),
+  ]);
+  return [...main, ...repositories.flatMap((r) => r.grants)];
 }
 
 function byteOrder(a: string, b: string): number {

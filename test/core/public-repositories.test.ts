@@ -5,6 +5,7 @@ import { ValidationError } from "../../src/core/errors";
 import {
   MAX_REPOSITORY_HOSTS,
   PUBLIC_REPOSITORIES_KEY,
+  markPublic,
   normalizeHost,
   parseRepositoryBody,
   readPublicRepositories,
@@ -173,5 +174,16 @@ describe("include_public", () => {
       "acme-open",
       "@acme/sdk",
     ]);
+  });
+});
+
+describe("the public badge", () => {
+  it("marks the packages of a public repository too", async () => {
+    await writePublicGrants(env, []);
+    await writePublicRepositories(env, [SDK]);
+    const [marked] = await markPublic(env, [
+      { eco: "npm" as const, name: "@acme/sdk", versions: [{ version: "1.0.0" }] },
+    ]);
+    expect(marked?.public).toBe(true);
   });
 });

@@ -368,3 +368,14 @@ describe("group visibility", () => {
     expect(page).not.toContain("data-pkg-list");
   });
 });
+
+describe("the public badge", () => {
+  it("marks packages a public grant covers", () => {
+    const page = consumerPage({ host: "packages.example.com", version: "1.0.0" }, [
+      { eco: "npm", name: "@acme/ui", versions: [{ version: "1.0.0" }], public: true },
+      { eco: "npm", name: "@acme/secret", versions: [{ version: "1.0.0" }] },
+    ]);
+    expect(page.match(/class="badge public-badge"/g)?.length).toBe(1);
+    expect(page).toMatch(/@acme\/ui<\/span> <span class="badge public-badge"/);
+  });
+});

@@ -39,6 +39,8 @@ out breaking changes and changes that require a data migration in their own sect
   cargo registry `sreg-public`, so that they do not replace a private setup). Signed-in
   accounts whose own grants do not show a public package see it too. Every other package page
   still sends a visitor to the sign-in, so nothing reveals a private package.
+- The package lists of the panel (a consumer's and the admin's) mark the packages anyone may
+  install with a "public" badge.
 - Public repositories on domains of their own: an admin can create several (for example one
   per project), each with a name, hosts such as `public.example.com` (custom domains of the
   Worker) and public grants of its own (`/api/v1/public-repositories`, a page per repository

@@ -230,6 +230,12 @@ pre code {
   color: var(--text);
 }
 
+/* A package anyone may install without a token. */
+.badge.public-badge {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .hint {
   color: var(--muted);
   font-size: 0.875rem;
