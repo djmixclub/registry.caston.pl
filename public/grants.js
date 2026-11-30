@@ -31,7 +31,7 @@ const GrantText = (function () {
     let versions = second === -1 ? "*" : line.slice(second + 1);
     let transitive = opens;
     let dependency = false;
-    const marker = /:dependency$/.exec(versions);
+    const marker = /(?:^|:)dependency$/.exec(versions);
     if (marker !== null) {
       dependency = true;
       versions = versions.slice(0, marker.index);
@@ -177,8 +177,23 @@ if (typeof document !== "undefined") {
     // Text -> rows. False (the error shown, the text kept) when a line is not a grant.
     function applyText(fieldset) {
       const text = fieldset.querySelector("[data-grants-text]");
+      const read = fieldset.getAttribute("data-grant-kind") === "read";
       try {
-        setRows(fieldset, GrantText.parse(text.value, ecosystems(), opensByDefault(fieldset)));
+        const grants = GrantText.parse(text.value, ecosystems(), opensByDefault(fieldset));
+        // `dependency` only means something for read grants.
+        setRows(
+          fieldset,
+          read
+            ? grants
+            : grants.map(function (g) {
+                return {
+                  eco: g.eco,
+                  package: g.package,
+                  versions: g.versions,
+                  transitive: g.transitive,
+                };
+              }),
+        );
       } catch (err) {
         showError(fieldset, err.message);
         return false;

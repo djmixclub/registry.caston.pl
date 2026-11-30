@@ -418,7 +418,7 @@ th {
 
 .grant-row {
   display: grid;
-  grid-template-columns: 9rem 1fr 8rem auto auto;
+  grid-template-columns: 9rem 1fr 8rem auto auto auto;
   gap: 0.5rem;
   align-items: center;
   margin-bottom: 0.5rem;
@@ -452,8 +452,9 @@ th {
   display: none;
 }
 
-/* `transitive` only applies to read grants. */
-[data-grant-kind]:not([data-grant-kind="read"]) [data-transitive] {
+/* `transitive` and `dependency` only apply to read grants. */
+[data-grant-kind]:not([data-grant-kind="read"]) [data-transitive],
+[data-grant-kind]:not([data-grant-kind="read"]) [data-dependency] {
   display: none;
 }
 
@@ -525,7 +526,8 @@ th {
     grid-template-areas:
       "eco versions"
       "package package"
-      "transitive remove";
+      "transitive dependency"
+      ". remove";
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     margin-bottom: var(--space-3);
     padding: var(--space-3);
@@ -548,6 +550,10 @@ th {
 
   .grant-row [data-transitive] {
     grid-area: transitive;
+  }
+
+  .grant-row [data-dependency] {
+    grid-area: dependency;
   }
 
   .grant-row [data-remove-grant] {

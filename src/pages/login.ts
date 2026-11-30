@@ -43,8 +43,8 @@ export function publicPackagesList(
 ): SafeHtml {
   // Packages made public as dependencies of others are listed on request only.
   const packages = showDependencies ? all : all.filter((p) => p.dependency !== true);
-  const dependencies = all.length - all.filter((p) => p.dependency !== true).length;
-  if (all.length === 0) return markup``;
+  const dependencies = all.filter((p) => p.dependency === true).length;
+  if (packages.length === 0) return markup``;
   const shown = packages.slice(0, PUBLIC_LIST_LIMIT);
   const more = packages.length - shown.length;
   const rows = shown.map((p) => {

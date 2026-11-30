@@ -22,7 +22,13 @@ import {
 import { ValidationError } from "./errors";
 import { isAllowed, isDependencyOnly, isPackageAllowed, type Grant } from "./grants";
 import { withPublicGrants } from "./public";
-import { listManifests, listVersionNames, readManifest, readPackagesMeta } from "./storage";
+import {
+  listManifests,
+  listVersionNames,
+  readManifest,
+  readPackagesMeta,
+  type DepsGraph,
+} from "./storage";
 
 export type PackagesEnv = Pick<Env, "R2_BUCKET" | "ECOSYSTEMS" | "AUTH">;
 
@@ -155,6 +161,22 @@ function reachedFrom(
     }));
 }
 
+/**
+ * The dependency graph restricted to the versions `readable` admits: a walk over it never
+ * passes through, nor reports the constraints of, a version the caller cannot read.
+ */
+function readableGraph(
+  graph: DependencyGraph,
+  readable: (name: string, version: string) => boolean,
+): DependencyGraph {
+  const kept: DepsGraph = {};
+  for (const [name, versions] of Object.entries(graph.graph)) {
+    const entries = Object.entries(versions).filter(([version]) => readable(name, version));
+    if (entries.length > 0) kept[name] = Object.fromEntries(entries);
+  }
+  return new DependencyGraph(graph.adapter, kept);
+}
+
 /** The caller's `read` grants that are dependency grants (docs/api.md 5.1) of the ecosystem. */
 function dependencyGrants(identity: AccessIdentity, eco: Eco): Grant[] {
   if (!hasRole(identity, "read")) return [];
@@ -172,18 +194,24 @@ function dependenciesOf(
   name: string,
   visible: readonly string[],
 ): PackageDependency[] {
-  const opened = reachedFrom(graph, name, transitiveSources(graph, identity, name));
+  const sources = transitiveSources(graph, identity, name);
+  const opened = reachedFrom(graph, name, sources);
   const grants = dependencyGrants(identity, graph.adapter.eco);
   if (grants.length === 0) return opened;
+  // The transitive grants already followed every visible version: nothing more to add.
+  if (visible.every((v) => sources.some((s) => s.version === v))) return opened;
+  const { eco, satisfies } = graph.adapter;
   const stored = graph.resolve(name) ?? name;
+  // Follow only versions the caller may read, so that nothing is learnt through a package it
+  // cannot see; keep the versions its dependency grants open.
+  const readable = (pkg: string, version: string) =>
+    isAllowed(identity.grants.read, eco, pkg, version, satisfies);
   const reached = reachedFrom(
-    graph,
+    readableGraph(graph, readable),
     stored,
     visible.map((version) => ({ name: stored, version })),
   ).flatMap((dep) => {
-    const versions = dep.versions.filter((v) =>
-      isAllowed(grants, graph.adapter.eco, dep.name, v, graph.adapter.satisfies),
-    );
+    const versions = dep.versions.filter((v) => isAllowed(grants, eco, dep.name, v, satisfies));
     return versions.length === 0 ? [] : [{ ...dep, versions }];
   });
   const byName = new Map(opened.map((dep) => [dep.name, dep]));
@@ -247,7 +275,10 @@ async function packageView(
   if (hasRole(identity, "read") && view.versions.length > 0) {
     const names = view.versions.map((v) => v.version);
     view.dependencies = graph === null ? [] : dependenciesOf(graph, identity, name, names);
-    if (isDependencyOnly(identity.grants.read, adapter.eco, name, names, adapter.satisfies)) {
+    if (
+      !hasRole(identity, "admin") &&
+      isDependencyOnly(listingGrants(identity), adapter.eco, name, names, adapter.satisfies)
+    ) {
       view.dependency = true;
     }
   }
@@ -356,7 +387,7 @@ export async function listPackageSummaries(
         const dependency =
           !admin &&
           hasRole(identity, "read") &&
-          isDependencyOnly(identity.grants.read, adapter.eco, name, versions, adapter.satisfies);
+          isDependencyOnly(listingGrants(identity), adapter.eco, name, versions, adapter.satisfies);
         return {
           eco: adapter.eco,
           name: listed,

@@ -24,9 +24,21 @@ beforeAll(async () => {
     require: { "acme/core": "^1.0" },
   });
   expect(app.status).toBe(201);
+  // acme/top -> acme/hidden (private) -> acme/leaf: nothing is learnt through acme/hidden.
+  expect((await publishComposer(ci, "acme/leaf", "1.0.0")).status).toBe(201);
+  const hidden = await publishComposer(ci, "acme/hidden", "1.0.0", "hidden", {
+    require: { "acme/leaf": "^1.0" },
+  });
+  expect(hidden.status).toBe(201);
+  const top = await publishComposer(ci, "acme/top", "1.0.0", "top", {
+    require: { "acme/hidden": "^1.0" },
+  });
+  expect(top.status).toBe(201);
   reader = await credential("deps-reader", "read", [
     { eco: "composer", package: "acme/app", versions: "*", transitive: false },
     { eco: "composer", package: "acme/core", versions: "*", transitive: false, dependency: true },
+    { eco: "composer", package: "acme/top", versions: "*", transitive: false },
+    { eco: "composer", package: "acme/leaf", versions: "*", transitive: false, dependency: true },
   ]);
   readerCookie = `sreg_session=${await createSession(env, "deps-reader")}`;
   await setPublicGrants(admin, [
@@ -71,9 +83,23 @@ describe("public dependency grants", () => {
     const home = await (await call("GET", "/")).text();
     expect(home).toContain(">acme/app<");
     expect(home).not.toContain(">acme/core<");
-    expect(home).toContain("granted only as dependencies");
+    expect(home).toContain("granted only as a dependency");
     const page = await (await call("GET", "/packages/composer/acme%2Fapp")).text();
     expect(page).toContain('href="/packages/composer/acme%2Fcore"');
     expect((await call("GET", "/packages/composer/acme%2Fcore")).status).toBe(200);
+  });
+});
+
+describe("the dependencies of a package", () => {
+  it("never go through a package the caller cannot read", async () => {
+    const res = await call("GET", "/api/v1/packages/composer/acme%2Ftop", { token: reader });
+    const top = await res.json<Listed>();
+    expect(top.dependencies).toEqual([]);
+  });
+
+  it("are not marked for an admin", async () => {
+    const res = await call("GET", "/api/v1/packages", { token: admin });
+    const packages = (await res.json<{ packages: Listed[] }>()).packages;
+    expect(packages.every((p) => p.dependency === undefined)).toBe(true);
   });
 });

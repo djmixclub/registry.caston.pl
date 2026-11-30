@@ -18,7 +18,7 @@ export function publicSitePage(
 ): string {
   const name = ctx.site ?? ctx.host;
   const packages = showDependencies ? all : all.filter((p) => p.dependency !== true);
-  const dependencies = all.length - all.filter((p) => p.dependency !== true).length;
+  const dependencies = all.filter((p) => p.dependency === true).length;
   const rows = packages.map((p) => {
     const latest = p.versions[0];
     const version =

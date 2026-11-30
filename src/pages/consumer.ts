@@ -390,17 +390,19 @@ export function consumerPage(
   const own = packages.filter((p) => p.publicOnly !== true);
   const publicOnly = packages.filter((p) => p.publicOnly === true);
   const content =
-    packages.length === 0
-      ? markup`<div class="pkg-empty">
+    packages.length === 0 && dependencies > 0
+      ? markup`<div class="pkg-empty"><p>Every package of yours is granted only as a dependency.</p></div>`
+      : packages.length === 0
+        ? markup`<div class="pkg-empty">
 <p>${NO_PACKAGES}</p>
 <p class="hint">Ask an administrator for access.</p>
 </div>`
-      : packageList(
-          own,
-          "Open a package for its versions and the configuration to install it.",
-          undefined,
-          { ...(groups === undefined ? {} : { groups }), publicOnly },
-        );
+        : packageList(
+            own,
+            "Open a package for its versions and the configuration to install it.",
+            undefined,
+            { ...(groups === undefined ? {} : { groups }), publicOnly },
+          );
   return layout(
     ctx,
     "Packages",
@@ -420,8 +422,8 @@ ${dependencyToggle(dependencies, show, "/")}
 export function dependencyToggle(count: number, shown: boolean, path: string): SafeHtml {
   if (count === 0) return markup``;
   return shown
-    ? markup`<p class="hint pkg-dependency-toggle"><a href="${path}">Hide the ${plural(count, "package")} granted only as dependencies</a></p>`
-    : markup`<p class="hint pkg-dependency-toggle"><a href="${path}?dependencies=1">Show ${plural(count, "more package")} granted only as dependencies</a>; they are also listed under the dependencies of the packages that need them.</p>`;
+    ? markup`<p class="hint pkg-dependency-toggle"><a href="${path}">Hide the ${plural(count, "package")} granted only as ${count === 1 ? "a dependency" : "dependencies"}</a></p>`
+    : markup`<p class="hint pkg-dependency-toggle"><a href="${path}?dependencies=1">Show ${plural(count, "more package")} granted only as ${count === 1 ? "a dependency" : "dependencies"}</a>; ${count === 1 ? "it is" : "they are"} also listed under the dependencies of the packages that need ${count === 1 ? "it" : "them"}.</p>`;
 }
 
 /**

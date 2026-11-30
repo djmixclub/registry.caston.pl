@@ -131,5 +131,6 @@ describe("grants as text", async () => {
       "npm:a:*:false:dependency",
     );
     expect(text.format([{ ...grant("npm", "a"), dependency: true }], false)).toBe("npm:a:*");
+    expect(parse("npm:a:dependency")).toEqual([{ ...grant("npm", "a"), dependency: true }]);
   });
 });

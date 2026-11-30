@@ -342,6 +342,15 @@ describe("dependency grants", () => {
     });
     expect(parseGrantShorthand("npm:@a/b:*:dependency", ok).dependency).toBe(true);
     expect(parseGrantShorthand("npm:@a/b", ok)).not.toHaveProperty("dependency");
+    expect(parseGrantShorthand("npm:@a/b:dependency", ok)).toMatchObject({
+      versions: "*",
+      dependency: true,
+    });
+    expect(parseGrantShorthand("maven:com.acme:sdk:dependency", ok)).toMatchObject({
+      package: "com.acme:sdk",
+      versions: "*",
+      dependency: true,
+    });
   });
 
   it("call a package dependency-only when every grant covering it says so", () => {
@@ -351,5 +360,10 @@ describe("dependency grants", () => {
     expect(isDependencyOnly([dep], "npm", "@a/b", ["1.0.0"], sat)).toBe(true);
     expect(isDependencyOnly([dep, own], "npm", "@a/b", ["1.0.0"], sat)).toBe(false);
     expect(isDependencyOnly([own], "npm", "@a/c", ["1.0.0"], sat)).toBe(false);
+    // A normal grant for other versions does not make the listed ones normal.
+    const old = { eco: "npm" as const, package: "@a/b", versions: "^1" };
+    const real = (v: string, c: string) => satisfies(v, c, "npm");
+    expect(isDependencyOnly([dep, old], "npm", "@a/b", ["2.0.0"], real)).toBe(true);
+    expect(isDependencyOnly([dep, old], "npm", "@a/b", ["1.0.0", "2.0.0"], real)).toBe(false);
   });
 });

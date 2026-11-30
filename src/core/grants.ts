@@ -220,7 +220,7 @@ export function parseGrantShorthand(shorthand: string, validateRange: ValidateRa
   let versions = second === -1 ? "*" : shorthand.slice(second + 1);
   let transitive = true;
   let dependency = false;
-  const marker = /:dependency$/.exec(versions);
+  const marker = /(?:^|:)dependency$/.exec(versions);
   if (marker !== null) {
     dependency = true;
     versions = versions.slice(0, marker.index);
