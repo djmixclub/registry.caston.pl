@@ -239,10 +239,16 @@ as set in the dashboard and, for one that is not set, the default the Worker use
 | `LOGIN_TOKEN_EXTENDED_TTL_HOURS` | `24`                                           | how long a pull token lasts when it is approved with "extended validity" (1 to 720); otherwise a pull token lasts one hour                        |
 | `MAX_PUBLISH_SCOPES`             | `20`                                           | most package versions one publish login token can approve (1 to 100); the approval link carries them too, so it is also capped at 8000 characters |
 | `CHECK_UPDATES`                  | `true`                                         | the Settings page compares the running version with the latest release on GitHub (once a day)                                                     |
+| `SHOW_VERSION`                   | `true`                                         | `false` hides the version in the page footer from visitors who are not signed in (see below)                                                      |
 
 A value set in the dashboard stays in place across deploys and updates. Do not add a `vars`
 block to `wrangler.jsonc` for this: Wrangler re-applies every value in `vars` on each deploy,
 which would overwrite the dashboard and make updates conflict with your copy of the file.
+
+`SHOW_VERSION=false` is cosmetic. The login, first-run and error pages then name no version in
+their footer, but signed-in users still see it, and `GET /api/v1/version` answers it without a
+credential because `sreg` needs it. To keep the registry itself away from strangers, put it
+behind an access layer such as Cloudflare Access.
 
 ## 5. Custom domain
 
