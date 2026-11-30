@@ -108,6 +108,7 @@ function dependencyRow(dep: PublicDependencyRow): SafeHtml {
       : markup`<span class="badge warn">not public: ${dep.missing.join(", ")}</span>`;
   return markup`<tr>
 <td>${ecoBadge(dep.eco)} <a href="${packageHref(dep.eco, dep.name)}">${dep.name}</a></td>
+<td>${dep.requiredBy.map((by, i) => markup`${i === 0 ? "" : ", "}<a href="${packageHref(dep.eco, by)}">${by}</a>`)}</td>
 <td>${dep.constraints.map((c) => markup`<code>${c}</code> `)}</td>
 <td>${dep.versions.join(", ")}</td>
 <td>${status}${dep.missing.length === 0 ? "" : addButtons(dep)}</td>
@@ -128,7 +129,7 @@ function dependencies(data: PublicPageData): SafeHtml {
       : `${plural(missing, "package")} the public versions depend on ${missing === 1 ? "is" : "are"} not public yet: anonymous installs fail when the resolver picks such a version. Add them only if they may be public.`;
   return markup`<p class="hint">${lead}</p>
 <div class="box table-box"><table class="credentials public-dependencies">
-<thead><tr><th>Package</th><th>Constraints</th><th>Versions they admit</th><th>Anonymous access</th></tr></thead>
+<thead><tr><th>Package</th><th>Required by</th><th>Constraints</th><th>Versions they admit</th><th>Anonymous access</th></tr></thead>
 <tbody>${data.dependencies.map(dependencyRow)}</tbody>
 </table></div>`;
 }

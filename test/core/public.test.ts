@@ -145,15 +145,24 @@ describe("the dependencies of the public versions", () => {
         constraints: ["^1"],
         versions: ["1.2.0"],
         missing: ["1.2.0"],
+        requiredBy: ["acme-x"],
       },
       // A public source reached back through a cycle is listed as public.
-      { eco: "nuget", name: "acme.app", constraints: ["1.0.0"], versions: ["1.0.0"], missing: [] },
+      {
+        eco: "nuget",
+        name: "acme.app",
+        constraints: ["1.0.0"],
+        versions: ["1.0.0"],
+        missing: [],
+        requiredBy: [],
+      },
       {
         eco: "nuget",
         name: "acme.core",
         constraints: ["[1.0,2.0)"],
         versions: ["1.5.0", "1.0.0"],
         missing: ["1.5.0", "1.0.0"],
+        requiredBy: ["acme.app"],
       },
     ]);
   });
@@ -180,6 +189,7 @@ describe("Add to public", () => {
     constraints: ["^1.1", "^2", "file:../http", "*"],
     versions: ["2.0.0", "1.4.0", "1.1.0"],
     missing: ["1.4.0"],
+    requiredBy: [],
   };
 
   it("offers valid constraints that open a missing version and are not granted yet", () => {
@@ -196,6 +206,7 @@ describe("Add to public", () => {
       constraints: ["[1.0,2.0)"],
       versions: ["1.5.0"],
       missing: ["1.5.0"],
+      requiredBy: [],
     };
     expect(addableConstraints(nuget, [])).toEqual(["[1.0,2.0)"]);
     const granted = validatePublicGrants([
@@ -215,6 +226,7 @@ describe("Add to public", () => {
       constraints: ["=1.0.229", "", "*"],
       versions: ["1.0.229"],
       missing: ["1.0.229"],
+      requiredBy: [],
     };
     expect(addableConstraints(cargo, [])).toEqual(["=1.0.229", "*"]);
     expect(
@@ -225,6 +237,7 @@ describe("Add to public", () => {
           constraints: ["workspace:*"],
           versions: ["1.0.0"],
           missing: ["1.0.0"],
+          requiredBy: [],
         },
         [],
       ),

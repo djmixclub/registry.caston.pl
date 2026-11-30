@@ -135,6 +135,7 @@ describe("the dependencies of the public versions", () => {
         constraints: ["^1.1"],
         versions: ["1.4.0", "1.1.0"],
         missing: ["1.4.0", "1.1.0"],
+        requiredBy: ["acme/a"],
       },
       {
         eco: "composer",
@@ -142,6 +143,7 @@ describe("the dependencies of the public versions", () => {
         constraints: ["^0.1"],
         versions: ["0.1.0"],
         missing: ["0.1.0"],
+        requiredBy: ["acme/a"],
       },
     ]);
   });
