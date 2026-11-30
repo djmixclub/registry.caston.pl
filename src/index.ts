@@ -6,7 +6,7 @@ import { ValidationError } from "./core/errors";
 import { errorResponse } from "./core/http";
 import { ensureMigrated } from "./core/migrate";
 import type { Env } from "./env";
-import { handleNative, handlePublic, PUBLIC_PREFIX, publicEcoOf } from "./native";
+import { handleNative, handlePublic, isPublicPath, publicEcoOf } from "./native";
 import { handlePanel } from "./panel";
 
 function isApiPath(path: string): boolean {
@@ -29,9 +29,7 @@ async function route(
   waitUntil: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
   if (isApiPath(url.pathname)) return handleApi(request, env, url);
-  if (url.pathname === PUBLIC_PREFIX || publicEcoOf(url.pathname) !== null) {
-    return handlePublic(request, env, url);
-  }
+  if (isPublicPath(url.pathname)) return handlePublic(request, env, url);
   const eco = url.pathname.split("/")[1] ?? "";
   const adapter = getAdapter(env, eco);
   if (adapter !== null) return handleNative(request, env, adapter, url);
@@ -40,8 +38,8 @@ async function route(
 
 /**
  * Whether a request reads or writes package data in R2: the native protocols (under `/public`
- * too) and the package and publish endpoints. The panel, the credentials and the login endpoints do not, so an
- * admin can still sign in and fix the bucket.
+ * too) and the package and publish endpoints. The panel, the credentials and the login
+ * endpoints do not, so an admin can still sign in and fix the bucket.
  */
 function usesBucket(env: Env, url: URL): boolean {
   if (isApiPath(url.pathname)) {

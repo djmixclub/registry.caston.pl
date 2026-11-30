@@ -1,13 +1,26 @@
 import { env, exports } from "cloudflare:workers";
+import { createSession } from "../../src/core/auth";
+import type { Env } from "../../src/env";
 import { beforeAll, describe, expect, it } from "vitest";
 import { clearBucketCache, INSTALLATION_ID_KEY } from "../../src/core/bucket";
 import { PUBLIC_ACCESS_KEY, resetPublicCache } from "../../src/core/public";
-import { publicEcoOf } from "../../src/native";
+import { handlePublic, publicEcoOf, publicError } from "../../src/native";
+import { ValidationError } from "../../src/core/errors";
 import { pomFor } from "../fixtures/maven/pom";
 import { ORIGIN, call, credential, publishFiles, setPublicGrants, type ErrorBody } from "./helpers";
 
 let admin: string;
 let reader: string;
+let publisher: string;
+
+const GRANTS = [
+  { eco: "cargo", package: "acme-open", versions: "^1" },
+  { eco: "maven", package: "com.acme:open" },
+  { eco: "generic", package: "acme/tool", versions: "^1" },
+  { eco: "composer", package: "acme/*", versions: "^1" },
+  { eco: "npm", package: "@acme/open" },
+  { eco: "swift", package: "acme.open" },
+];
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
@@ -67,20 +80,78 @@ beforeAll(async () => {
   admin = await credential("public-mode-admin", "admin");
   reader = await credential("public-mode-reader", "read", [
     { eco: "cargo", package: "acme-*", versions: "*" },
+    { eco: "composer", package: "acme/*", versions: "^1" },
   ]);
   const ci = await credential("public-mode-ci", "publish", [
     { eco: "cargo", package: "acme-*", versions: "*" },
     { eco: "maven", package: "com.acme:*", versions: "*" },
+    { eco: "generic", package: "acme/*", versions: "*" },
+    { eco: "composer", package: "acme/*", versions: "*" },
+    { eco: "npm", package: "@acme/*", versions: "*" },
+    { eco: "swift", package: "acme.*", versions: "*" },
   ]);
+  publisher = ci;
   await publishCargo(ci, "acme-open", "1.0.0");
   await publishCargo(ci, "acme-open", "2.0.0");
   await publishCargo(ci, "acme-secret", "1.0.0");
   await publishMaven(ci, "open", "1.0.0");
   await publishMaven(ci, "secret", "1.0.0");
-  await setPublicGrants(admin, [
-    { eco: "cargo", package: "acme-open", versions: "^1" },
-    { eco: "maven", package: "com.acme:open" },
-  ]);
+  for (const version of ["1.0.0", "2.0.0"]) {
+    const res = await publishFiles(
+      ci,
+      { eco: "generic", name: "acme/tool", version, manifest: {} },
+      [{ name: "tool.bin", bytes: bytes(`tool ${version}`), labels: { platform: "any" } }],
+    );
+    expect(res.status).toBe(201);
+  }
+  for (const [name, version] of [
+    ["acme/lib", "1.0.0"],
+    ["acme/hidden", "2.0.0"],
+  ] as const) {
+    const res = await publishFiles(
+      ci,
+      { eco: "composer", name, version, manifest: { name, require: { php: "^8.1" } } },
+      [{ name: `${name.replace("/", "-")}-${version}.zip`, bytes: bytes(`${name}@${version}`) }],
+    );
+    expect(res.status).toBe(201);
+  }
+  const npm = await publishFiles(
+    ci,
+    {
+      eco: "npm",
+      name: "@acme/open",
+      version: "1.0.0",
+      manifest: { name: "@acme/open", version: "1.0.0" },
+    },
+    [{ name: "open-1.0.0.tgz", bytes: bytes("@acme/open@1.0.0") }],
+  );
+  expect(npm.status).toBe(201);
+  for (const id of ["acme.open", "acme.secret"]) {
+    const name = id.split(".")[1] ?? id;
+    const res = await publishFiles(
+      ci,
+      {
+        eco: "swift",
+        name: id,
+        version: "1.0.0",
+        manifest: {
+          toolsVersion: "5.9",
+          repositoryURL: `https://github.com/acme/${name}.git`,
+          dumpPackage: { name, dependencies: [], toolsVersion: { _version: "5.9" } },
+        },
+      },
+      [
+        { name: `${name}-1.0.0.zip`, role: "archive", bytes: bytes(`zip of ${id}`) },
+        {
+          name: "Package.swift",
+          role: "manifest",
+          bytes: bytes(`// swift-tools-version:5.9\nimport PackageDescription\n`),
+        },
+      ],
+    );
+    expect(res.status, id).toBe(201);
+  }
+  await setPublicGrants(admin, GRANTS);
 });
 
 describe("publicEcoOf", () => {
@@ -104,11 +175,27 @@ describe("the /public entry point while public access is off", () => {
         await anonymous("/public/cargo/index/config.json", `Bearer ${admin}`),
         "admin token",
       );
+      const swift = await anonymous("/public/swift/acme/open");
+      await expectNotFound(swift, "swift");
+      expect(swift.headers.get("content-type")).toContain("application/problem+json");
     } finally {
-      await setPublicGrants(admin, [
-        { eco: "cargo", package: "acme-open", versions: "^1" },
-        { eco: "maven", package: "com.acme:open" },
-      ]);
+      await setPublicGrants(admin, GRANTS);
+    }
+  });
+
+  it("answers the bucket check first", async () => {
+    await env.AUTH.put(PUBLIC_ACCESS_KEY, JSON.stringify({ grants: [] }));
+    resetPublicCache();
+    const previous = await env.AUTH.get(INSTALLATION_ID_KEY);
+    await env.AUTH.put(INSTALLATION_ID_KEY, "another-bucket");
+    clearBucketCache();
+    try {
+      expect((await anonymous("/public/cargo/index/config.json")).status).toBe(503);
+    } finally {
+      if (previous === null) await env.AUTH.delete(INSTALLATION_ID_KEY);
+      else await env.AUTH.put(INSTALLATION_ID_KEY, previous);
+      clearBucketCache();
+      await setPublicGrants(admin, GRANTS);
     }
   });
 });
@@ -225,5 +312,146 @@ describe("the /public entry point", () => {
       else await env.AUTH.put(INSTALLATION_ID_KEY, previous);
       clearBucketCache();
     }
+  });
+
+  it("answers HEAD like GET where the protocol has it", async () => {
+    expect((await anonymous("/public/cargo/index/ac/me/acme-open", undefined, "HEAD")).status).toBe(
+      200,
+    );
+    await expectNotFound(
+      await anonymous("/public/cargo/index/ac/me/acme-secret", undefined, "HEAD"),
+      "HEAD secret",
+    );
+    expect((await anonymous("/public/cargo/dl/acme-open/1.0.0", undefined, "HEAD")).status).toBe(
+      302,
+    );
+  });
+
+  it("answers If-None-Match with 304 only for what is public", async () => {
+    const first = await anonymous("/public/maven/com/acme/open/maven-metadata.xml");
+    const generic = await anonymous("/public/generic/acme%2Ftool");
+    const etag = generic.headers.get("etag") ?? "";
+    expect(first.status).toBe(200);
+    const again = await exports.default.fetch(
+      new Request(`${ORIGIN}/public/generic/acme%2Ftool`, { headers: { "if-none-match": etag } }),
+    );
+    expect(again.status).toBe(304);
+    const secret = await exports.default.fetch(
+      new Request(`${ORIGIN}/public/generic/acme%2Fsecret`, { headers: { "if-none-match": "*" } }),
+    );
+    await expectNotFound(secret, "If-None-Match *");
+  });
+
+  it("resolves the generic latest among public versions only", async () => {
+    const res = await anonymous("/public/generic/acme%2Ftool/latest/-/download");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("x-resolved-version")).toBe("1.0.0");
+    await expectNotFound(await anonymous("/public/generic/acme%2Ftool/2.0.0"), "2.0.0");
+    await expectNotFound(
+      await anonymous("/public/generic/acme%2Ftool/latest?version=%5E2"),
+      "latest ^2",
+    );
+    for (const path of ["/public/generic", "/public/generic/"]) {
+      const list = await anonymous(path);
+      expect(list.status, path).toBe(200);
+      expect(JSON.stringify(await list.json())).toContain("acme/tool");
+    }
+  });
+
+  it("lists in Composer only the packages with a public version", async () => {
+    const res = await anonymous("/public/composer/packages.json");
+    expect(res.status).toBe(200);
+    expect((await res.json<{ "available-packages": string[] }>())["available-packages"]).toEqual([
+      "acme/lib",
+    ]);
+    // The private listing still names every package the grant's pattern covers.
+    const priv = await call("GET", "/composer/packages.json", { token: reader });
+    expect((await priv.json<{ "available-packages": string[] }>())["available-packages"]).toEqual([
+      "acme/hidden",
+      "acme/lib",
+    ]);
+  });
+
+  it("serves an encoded npm name with a query string", async () => {
+    expect((await anonymous("/public/npm/@acme%2fopen?write=true")).status).toBe(200);
+    await expectNotFound(await anonymous("/public/npm"), "/public/npm");
+  });
+
+  it("keeps Swift's own answers: 415, login and identifiers", async () => {
+    const unsupported = await exports.default.fetch(
+      new Request(`${ORIGIN}/public/swift/acme/open`, {
+        headers: { accept: "application/vnd.swift.registry.v2+json" },
+      }),
+    );
+    expect(unsupported.status).toBe(415);
+    expect((await anonymous("/public/swift/login", "Basic bm86bm8=", "POST")).status).toBe(200);
+    const open = await anonymous(
+      `/public/swift/identifiers?url=${encodeURIComponent("https://github.com/acme/open")}`,
+    );
+    expect(open.status).toBe(200);
+    await expectNotFound(
+      await anonymous(
+        `/public/swift/identifiers?url=${encodeURIComponent("https://github.com/acme/secret")}`,
+      ),
+      "secret identifiers",
+    );
+  });
+
+  it("ignores a panel session cookie", async () => {
+    const cookie = `sreg_session=${await createSession(env, "public-mode-admin")}`;
+    const res = await exports.default.fetch(
+      new Request(`${ORIGIN}/public/cargo/index/ac/me/acme-secret`, { headers: { cookie } }),
+    );
+    await expectNotFound(res, "cookie");
+  });
+
+  it("answers 404 for an ecosystem disabled in ECOSYSTEMS", async () => {
+    const limited = { ...env, ECOSYSTEMS: "cargo" } as Env;
+    const res = await handlePublic(
+      new Request(`${ORIGIN}/public/maven/com/acme/open/maven-metadata.xml`),
+      limited,
+      new URL(`${ORIGIN}/public/maven/com/acme/open/maven-metadata.xml`),
+    );
+    expect(res.status).toBe(404);
+  });
+
+  it("answers 500 in the ecosystem's format when the public grants cannot be read", async () => {
+    resetPublicCache();
+    const failing = {
+      ...env,
+      AUTH: {
+        ...env.AUTH,
+        get: () => Promise.reject(new Error("KV down")),
+      },
+    } as unknown as Env;
+    const url = `${ORIGIN}/public/swift/acme/open`;
+    const res = await handlePublic(new Request(url), failing, new URL(url));
+    expect(res.status).toBe(500);
+    expect(res.headers.get("content-type")).toContain("application/problem+json");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
+
+describe("the private routes", () => {
+  it("still challenge for npm whoami and answer it to a publish token", async () => {
+    const res = await anonymous("/npm/-/whoami");
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("Bearer");
+    const ci = await call("GET", "/npm/-/whoami", { token: publisher });
+    expect(ci.status).toBe(200);
+    expect((await call("GET", "/npm/@acme%2fopen", { token: publisher })).status).toBe(403);
+  });
+});
+
+describe("publicError", () => {
+  it("turns credential errors into 404 and leaves the others", () => {
+    for (const code of ["unauthorized", "forbidden"] as const) {
+      const mapped = publicError(new ValidationError(code));
+      expect((mapped as ValidationError).code).toBe("not_found");
+    }
+    const conflict = new ValidationError("ambiguous");
+    expect(publicError(conflict)).toBe(conflict);
+    const plain = new Error("x");
+    expect(publicError(plain)).toBe(plain);
   });
 });
