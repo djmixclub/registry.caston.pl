@@ -67,7 +67,8 @@ describe("credentialForm", () => {
       ]),
     );
     expect("include_public" in ci.body).toBe(false);
-    expect(ci.values.includePublic).toBe(false);
+    // Shown again, the switch keeps its default for when the read role is chosen.
+    expect(ci.values.includePublic).toBe(true);
   });
 
   it("sends the grants of read and publish credentials, with no secret by default", () => {

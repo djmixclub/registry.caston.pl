@@ -91,6 +91,44 @@ describe("include_public on credentials", () => {
     );
   });
 
+  it("applies roles before the flag in one PATCH", async () => {
+    const project = unique("roles-");
+    await createCredential(env, { project, roles: ["publish"], secret: null }, NOW);
+    expect(
+      await code(updateGrants(env, project, { roles: ["publish"], include_public: true })),
+    ).toBe("invalid_request");
+    const both = await updateGrants(env, project, {
+      roles: ["read", "publish"],
+      include_public: true,
+    });
+    expect(both.include_public).toBe(true);
+    // Removing read and adding it back leaves the flag off.
+    await updateGrants(env, project, { roles: ["publish"] });
+    const back = await updateGrants(env, project, { roles: ["read", "publish"] });
+    expect(back.include_public).toBe(false);
+  });
+
+  it("answers 400 for a malformed value before looking at other credentials", async () => {
+    const project = unique("admin-");
+    await createCredential(env, { project, kind: "admin" }, NOW);
+    expect(await code(updateGrants(env, project, { include_public: "no" }))).toBe(
+      "invalid_request",
+    );
+    expect((await updateGrants(env, project, { include_public: false })).include_public).toBe(
+      false,
+    );
+  });
+
+  it("takes the flag with the legacy kind too", async () => {
+    const project = unique("legacy-");
+    const res = await createCredential(
+      env,
+      { project, kind: "read", include_public: true, secret: null },
+      NOW,
+    );
+    expect(res.credential.include_public).toBe(true);
+  });
+
   it("survives reading a stored record", async () => {
     const project = unique("stored-");
     await putCredential(env, {

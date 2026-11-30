@@ -331,18 +331,18 @@ function serveStatic(request: Request, route: StaticRoute): Promise<Response> | 
 }
 
 /**
- * The identity a request reads with: the anonymous one under `/public`, otherwise the verified
- * credential (`401` without one), with the public grants when it includes them.
+ * Who makes a request: the anonymous identity under `/public`, otherwise the verified
+ * credential (`401` without one), which is also returned as `credential`.
  */
 async function identityFor(
   request: Request,
   env: Env,
   mode: NativeMode,
-): Promise<AccessIdentity & Pick<Identity, "ops">> {
-  if (mode.anonymous !== null) return mode.anonymous;
+): Promise<{ identity: AccessIdentity; credential: Identity | null }> {
+  if (mode.anonymous !== null) return { identity: mode.anonymous, credential: null };
   const auth = await authenticate(request, env, { kindHint: "read" });
   if (auth === null) throw new ValidationError("unauthorized");
-  return withPublicGrants(env, auth.identity);
+  return { identity: auth.identity, credential: auth.identity };
 }
 
 async function dispatch(
@@ -355,9 +355,9 @@ async function dispatch(
 ): Promise<Response> {
   const route = adapter.route(request, url);
   if (route === null) throw notFound();
-  const identity = await identityFor(request, env, mode);
+  const { identity: caller, credential } = await identityFor(request, env, mode);
   // A yank or delete login token carries the `admin` role but only for those operations.
-  if (identity.ops !== undefined) {
+  if (credential?.ops !== undefined) {
     throw new ValidationError("forbidden", "This login token may not read packages.");
   }
   // Checking the credential itself (`npm ping`, `npm whoami`) is open to every kind; there is
@@ -365,11 +365,13 @@ async function dispatch(
   if (route.kind === "static") return serveStatic(request, route);
   if (route.kind === "whoami") {
     if (mode.anonymous !== null) throw notFound();
-    return jsonResponse(request, { username: identity.project });
+    return jsonResponse(request, { username: caller.project });
   }
-  if (!hasRole(identity, "read", "admin")) {
+  if (!hasRole(caller, "read", "admin")) {
     throw new ValidationError("forbidden", "Publish credentials cannot read packages.");
   }
+  // What it reads with: a credential's grants, with the public ones when it includes them.
+  const identity = credential === null ? caller : await withPublicGrants(env, credential);
   switch (route.kind) {
     case "index":
       return serveIndex(

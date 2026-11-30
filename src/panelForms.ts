@@ -88,6 +88,8 @@ export function credentialForm(form: URLSearchParams): {
   const includePublic = roles.includes("read") && form.has("include_public");
   const body: Record<string, unknown> = { project, roles };
   if (roles.includes("read")) body.include_public = includePublic;
+  // Shown again without the read role, the switch keeps its default (on) for when read is chosen.
+  const shownIncludePublic = roles.includes("read") ? includePublic : true;
   // Only the lists of the roles chosen: the fields of the other one may still be filled in.
   for (const role of GRANT_ROLES) if (roles.includes(role)) body[`${role}_grants`] = grants[role];
   // A credential with several roles scopes its first secret; nothing chosen leaves `scope` out,
@@ -106,7 +108,16 @@ export function credentialForm(form: URLSearchParams): {
   }
   return {
     body,
-    values: { project, roles, grants, scope, firstSecret, totp, description, includePublic },
+    values: {
+      project,
+      roles,
+      grants,
+      scope,
+      firstSecret,
+      totp,
+      description,
+      includePublic: shownIncludePublic,
+    },
     password,
     repeat,
   };

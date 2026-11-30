@@ -573,14 +573,19 @@ function parseIncludePublic(
   body: Record<string, unknown>,
   current = false,
 ): boolean {
-  const value = body.include_public;
-  if (value !== undefined && typeof value !== "boolean") {
-    invalid("`include_public` must be a boolean.");
-  }
+  checkIncludePublicType(body);
+  const value = body.include_public as boolean | undefined;
   if (value === true && !roles.includes("read")) {
     invalid("`include_public` needs the read role.");
   }
   return roles.includes("read") && (value ?? current);
+}
+
+/** Throws `400 invalid_request` when the body's `include_public` is not a boolean. */
+function checkIncludePublicType(body: Record<string, unknown>): void {
+  if (body.include_public !== undefined && typeof body.include_public !== "boolean") {
+    invalid("`include_public` must be a boolean.");
+  }
 }
 
 /** The record with `include_public` stored only when it is `true`. */
@@ -687,6 +692,8 @@ export async function updateGrants(
       "`grants`, `read_grants`, `publish_grants`, `yank_grants`, `delete_grants`, `roles` or `include_public` is required.",
     );
   }
+  // Before the checks that read other credentials: a malformed value is always `400`.
+  checkIncludePublicType(body);
   let roles = record.roles;
   if (body.roles !== undefined) {
     if (!isRoleSet(body.roles)) {
