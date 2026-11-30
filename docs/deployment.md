@@ -265,6 +265,9 @@ Add the domain in the dashboard, not through `routes` in `wrangler.jsonc`:
 The `workers.dev` address keeps working, but links the Worker generates use `PUBLIC_URL`, and
 OIDC tokens must be requested for `PUBLIC_URL`. Publish and install through one address.
 
+If you pinned your domains in `wrangler.jsonc` with the [Configure bindings](#configure-bindings)
+workflow, add further domains through that workflow as well.
+
 ## 6. First run
 
 ### Create the admin
@@ -432,9 +435,11 @@ per project, open **Public** in the panel and create one with **New public regis
 a name and its hosts. It serves its own grants only, never those of the default registry.
 Then, for each host, add it as a custom domain of the Worker (**Workers & Pages** → your
 Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain**); Cloudflare
-creates the DNS record and the certificate. On the registry's page, add its grants as for
-the default registry (dependencies stay closed unless `transitive` is ticked) and copy its
-entry points from the **Entry points** tab.
+creates the DNS record and the certificate. When your `wrangler.jsonc` lists custom domains in
+`routes` (set by [Configure bindings](#configure-bindings)), add the host with that workflow
+instead (`domains_mode` `add`), or the next deploy clashes with it. On the registry's page,
+add its grants as for the default registry (dependencies stay closed unless `transitive` is
+ticked) and copy its entry points from the **Entry points** tab.
 
 On such a host everything is public and nothing else exists: the protocols at its root
 (`https://public.example.com/composer`, `sparse+https://public.example.com/cargo/index/`, …),
@@ -615,8 +620,15 @@ them, and a deploy never binds the Worker to another bucket. Run it from **Actio
 | `r2_bucket`       | `bucket_name` of the `R2_BUCKET` binding (3 to 63 characters: lowercase letters, digits, hyphens)                                                                        |
 | `r2_jurisdiction` | `jurisdiction` of the `R2_BUCKET` binding: `eu` or `fedramp` for a bucket created in one, `none` for the default one, `unchanged` (the default) leaves the file as it is |
 | `kv_namespace_id` | `id` of the `AUTH` binding (32 hexadecimal characters); empty lets Wrangler find or create it by name                                                                    |
-| `route`           | `routes`: your custom domain as a Workers custom domain, e.g. `packages.example.com` (no path)                                                                           |
+| `domains`         | `routes`: your custom domains as Workers custom domains, comma- or space-separated, e.g. `packages.example.com, repo.example.org` (no path)                              |
+| `domains_mode`    | `add` (the default) adds them to the domains already in `routes`, `replace` writes exactly this list, `remove` takes them out                                            |
 | `dry_run`         | Show the change in the summary; nothing is committed or pushed                                                                                                           |
+
+**Once `routes` is in `wrangler.jsonc`, add every custom domain through this workflow.** A
+deploy then manages the Worker's custom domains from that list, so a domain added only in the
+dashboard – for example the host of a [public registry](#public-registries-on-other-domains) –
+clashes with the next deploy. Run the workflow with the new host in `domains` (`domains_mode`
+`add` keeps the others); `remove` takes one out.
 
 **A bucket created in a jurisdiction (for example the EU) needs `jurisdiction` in the binding.**
 Without it a deploy binds the Worker to a bucket of the same name in the default jurisdiction,

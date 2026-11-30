@@ -8,6 +8,15 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+## [0.5.0-beta.3] - 2026-11-30
+
+### Changed
+
+- **Configure bindings** takes several custom domains: `domains` (comma- or space-separated) with
+  `domains_mode` `add` (the default, keeps the domains already in `routes`), `replace` or
+  `remove`, instead of the single `route`, so the hosts of public repositories can be added
+  without dropping the others (docs/deployment.md, "Configure bindings").
+
 ## [0.5.0-beta.2] - 2026-11-30
 
 ### Fixed
@@ -735,7 +744,8 @@ out breaking changes and changes that require a data migration in their own sect
   centred pages hang their card from a fixed distance below the top, and on phones the
   segments of the switch keep their text off the edge.
 
-[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0-beta.2...HEAD
+[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0-beta.3...HEAD
+[0.5.0-beta.3]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0-beta.2...v0.5.0-beta.3
 [0.5.0-beta.2]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0-beta.1...v0.5.0-beta.2
 [0.5.0-beta.1]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.4.0...v0.5.0-beta.1
 [0.4.0]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.6...v0.4.0
