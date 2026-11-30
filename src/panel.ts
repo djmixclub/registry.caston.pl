@@ -90,6 +90,12 @@ import {
 } from "./core/groups";
 import { mayModify } from "./core/modify";
 import { listPackageSummaries, type PackageSummary, type PackageView } from "./core/packages";
+import {
+  addableConstraints,
+  addPublicGrant,
+  publicDependencies,
+  readPublicGrants,
+} from "./core/public";
 import { checkLatestRelease, releaseForHeader, updateStatus, updatesEnabled } from "./core/updates";
 import type { Env } from "./env";
 import { adminPackagesPage, credentialHref } from "./pages/admin";
@@ -124,6 +130,7 @@ import { messagePage } from "./pages/message";
 import { packageHref } from "./pages/catalog";
 import { packagePage, type PackageActions } from "./pages/package";
 import { publishPage } from "./pages/publish";
+import { publicAccessPage, type PublicPageData } from "./pages/public";
 import { settingsPage, type AdminSettings, type Setting } from "./pages/settings";
 import { setupPage } from "./pages/setup";
 import { placeholderSnippets } from "./pages/snippets";
@@ -909,6 +916,57 @@ const updateSecretPost = adminRoute(async (r, _identity, ctx) => {
   return redirect(`${credentialHref(project)}?tab=secrets`);
 });
 
+const PUBLIC_NOTICES: Readonly<Record<string, string>> = {
+  added: "Public grant added.",
+  present: "That public grant exists already.",
+};
+
+/**
+ * The public access page (docs/spec.md, `/admin/public`): the grants read from KV (not the
+ * isolate cache), and the dependencies unless the bucket is not the installation's own.
+ */
+async function publicView(
+  r: PanelRequest,
+  ctx: PageContext,
+  extra: Pick<PublicPageData, "notice" | "error"> = {},
+  status = 200,
+): Promise<Response> {
+  const grants = await readPublicGrants(r.env, { fresh: true });
+  const known = ctx.bucketProblem === undefined;
+  const dependencies = known ? await publicDependencies(r.env, grants) : [];
+  const data: PublicPageData = {
+    grants,
+    dependencies: dependencies.map((dep) => ({ ...dep, addable: addableConstraints(dep, grants) })),
+    ecosystems: enabledEcosystems(r.env),
+    base: `${publicUrl(r.env, r.request)}/public`,
+    dependenciesKnown: known,
+    ...extra,
+  };
+  return htmlResponse(publicAccessPage(ctx, data), status);
+}
+
+const adminPublic = adminRoute(async (r, _identity, ctx) => {
+  const notice = PUBLIC_NOTICES[r.url.searchParams.get("notice") ?? ""];
+  return publicView(r, ctx, notice === undefined ? {} : { notice });
+});
+
+/** `POST /admin/public/add`: "Add to public" for one dependency and constraint. */
+const addPublicPost = adminRoute(async (r, _identity, ctx) => {
+  const form = (await readForm(r.request)) ?? new URLSearchParams();
+  try {
+    const added = await addPublicGrant(
+      r.env,
+      (form.get("eco") ?? "").trim(),
+      (form.get("package") ?? "").trim(),
+      (form.get("versions") ?? "").trim(),
+    );
+    return redirect(`/admin/public?notice=${added ? "added" : "present"}#public-dependencies`);
+  } catch (err) {
+    if (!(err instanceof ValidationError)) throw err;
+    return publicView(r, ctx, { error: err.message }, err.status);
+  }
+});
+
 const adminSettingsView = adminRoute(async (r, _identity, ctx) =>
   htmlResponse(settingsPage(ctx, await adminSettings(r))),
 );
@@ -1380,6 +1438,7 @@ const POSTS = new Set<PanelHandler>([
   addSecretPost,
   updateSecretPost,
   movePackagesPost,
+  addPublicPost,
   createGroupPost,
   updateGroupPost,
   deleteGroupPost,
@@ -1416,6 +1475,8 @@ const routes = new Router<PanelHandler>()
   .add("GET", "/admin/credentials/:project", credentialView)
   .add("POST", "/admin/credentials/:project/secrets", addSecretPost)
   .add("POST", "/admin/credentials/:project/secrets/:id", updateSecretPost)
+  .add("GET", "/admin/public", adminPublic)
+  .add("POST", "/admin/public/add", addPublicPost)
   .add("GET", "/admin/settings", adminSettingsView)
   .add("GET", "/authorize/:id", authorizeGet)
   .add("POST", "/authorize/:id/login", authorizeLogin)

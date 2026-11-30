@@ -25,6 +25,11 @@ out breaking changes and changes that require a data migration in their own sect
   "Include public packages" switch is on for new credentials and sits under the read grants;
   the API defaults to `false` and existing credentials keep reading only their own grants.
   `whoami` reports the flag.
+- The panel's **Public** page (`/admin/public`): the public grants as editable rows (also as
+  text, where a line without a suffix leaves the dependencies closed), the `/public` entry
+  point of every enabled ecosystem, and the packages the public versions depend on, marked
+  public or with "Add to public" for each constraint that opens a version anonymous clients
+  cannot reach yet.
 
 ## [0.4.0] - 2026-11-16
 

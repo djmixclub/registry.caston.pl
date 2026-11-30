@@ -142,7 +142,7 @@ describe("admin navigation", () => {
   it("links the admin sections and marks the current one", () => {
     const page = layout(ctx, "T", markup``, { section: "credentials" });
     expect(page).toContain(
-      '<nav class="site-nav" aria-label="Administration"><a href="/admin/packages">Packages</a><a href="/admin/credentials" aria-current="page">Credentials</a><a href="/admin/settings">Settings</a></nav>',
+      '<nav class="site-nav" aria-label="Administration"><a href="/admin/packages">Packages</a><a href="/admin/credentials" aria-current="page">Credentials</a><a href="/admin/public">Public</a><a href="/admin/settings">Settings</a></nav>',
     );
     expect(page).toContain('<a class="brand" href="/admin/packages">');
     expect(page).toContain('action="/logout"');

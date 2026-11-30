@@ -109,7 +109,7 @@ export interface SecretFormValues {
 const NEW_GRANT: Grant = { eco: "composer", package: "", versions: "*", transitive: true };
 
 /** The script of the text view of the grants (`public/grants.js`), loaded where grants are edited. */
-const GRANTS_SCRIPT = "/grants.js";
+export const GRANTS_SCRIPT = "/grants.js";
 
 const FORM_ERROR = markup`<p class="error" role="alert" data-form-error hidden></p>`;
 
@@ -153,15 +153,22 @@ export function grantRow(
  * which `app.js` and `grants.js` also give to the rows they add. The fieldset is named by the
  * heading `headingId` of the page or of the form.
  */
-function grantsFieldset(
+export function grantsFieldset(
   ecosystems: readonly Eco[],
   grants: readonly Grant[],
   role: GrantRole,
   headingId: string,
   hidden = false,
+  options: { transitiveDefault?: boolean; prefix?: string } = {},
 ): SafeHtml {
-  const rows = grants.map((g, i) => grantRow(ecosystems, g, String(i), `${role}_`));
-  return markup`<fieldset class="plain" data-grants data-grant-kind="${role}" data-grant-role="${role}" aria-labelledby="${headingId}"${attr("hidden", hidden)}>
+  // The public grants open no dependencies unless told to (docs/api.md 6.25).
+  const opens = options.transitiveDefault ?? true;
+  const prefix = options.prefix ?? `${role}_`;
+  const rows = grants.map((g, i) => grantRow(ecosystems, g, String(i), prefix));
+  const suffixHint = opens
+    ? markup`<span data-transitive> Add <code>:false</code> to leave the dependencies closed.</span>`
+    : markup`<span data-transitive> Add <code>:true</code> to open the dependencies too.</span>`;
+  return markup`<fieldset class="plain" data-grants data-grant-kind="${role}" data-grant-role="${role}"${opens ? "" : markup` data-transitive-default="false"`} aria-labelledby="${headingId}"${attr("hidden", hidden)}>
 <p class="hint">Package: an exact name or a pattern ending in <code>*</code>. Versions: a constraint in the ecosystem's syntax, <code>*</code> for all.<span data-transitive> Transitive: also open the package's dependencies in this registry.</span></p>
 <div class="grants-tools"><button type="button" class="secondary small" data-grants-toggle hidden>Edit as text</button></div>
 <div data-grants-rows-pane>
@@ -171,7 +178,7 @@ function grantsFieldset(
 <div data-grants-text-pane hidden>
 <p class="error" role="alert" data-grants-text-error hidden></p>
 <textarea class="grants-text" data-grants-text rows="8" aria-label="Grants as text" spellcheck="false" placeholder="npm:@acme/sdk:^2.0"></textarea>
-<p class="hint">One grant per line: <code>eco:package[:versions[:transitive]]</code>, as in <code>sreg</code>. Versions default to <code>*</code>.<span data-transitive> Add <code>:false</code> to leave the dependencies closed.</span> Empty lines and lines starting with <code>#</code> are ignored.</p>
+<p class="hint">One grant per line: <code>eco:package[:versions[:transitive]]</code>, as in <code>sreg</code>. Versions default to <code>*</code>.${suffixHint} Empty lines and lines starting with <code>#</code> are ignored.</p>
 </div>
 </fieldset>`;
 }
@@ -210,7 +217,7 @@ function roleToggles(label: string, selected: readonly Kind[], idPrefix: string)
   return toggles("roles", label, ROLE_TOGGLES, selected, { idPrefix });
 }
 
-function grantTemplate(ecosystems: readonly Eco[]): SafeHtml {
+export function grantTemplate(ecosystems: readonly Eco[]): SafeHtml {
   return markup`<template id="grant-row">${grantRow(ecosystems)}</template>`;
 }
 

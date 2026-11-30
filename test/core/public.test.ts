@@ -2,6 +2,8 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ValidationError } from "../../src/core/errors";
 import {
+  addableConstraints,
+  addPublicGrant,
   PUBLIC_ACCESS_KEY,
   PUBLIC_PROJECT,
   normalizePublicGrants,
@@ -168,5 +170,34 @@ describe("the dependencies of the public versions", () => {
     ]);
     const deps = await publicDependencies({ ...env, ECOSYSTEMS: "cargo" }, grants);
     expect(deps.map((d) => `${d.eco}:${d.name}`)).toEqual(["cargo:acme-z"]);
+  });
+});
+
+describe("Add to public", () => {
+  const dep = {
+    eco: "npm" as const,
+    name: "@acme/http",
+    constraints: ["^1.1", "^2", "file:../http", "*"],
+    versions: ["2.0.0", "1.4.0", "1.1.0"],
+    missing: ["1.4.0"],
+  };
+
+  it("offers valid constraints that open a missing version and are not granted yet", () => {
+    expect(addableConstraints(dep, [])).toEqual(["^1.1", "*"]);
+    const granted = validatePublicGrants([{ eco: "npm", package: "@ACME/http", versions: "^1.1" }]);
+    expect(addableConstraints(dep, granted)).toEqual(["*"]);
+    expect(addableConstraints({ ...dep, missing: [] }, [])).toEqual([]);
+  });
+
+  it("adds a grant once, with transitive off", async () => {
+    await writePublicGrants(env, []);
+    expect(await addPublicGrant(env, "npm", "@acme/http", "^1.1")).toBe(true);
+    expect(await addPublicGrant(env, "npm", "@acme/http", "^1.1")).toBe(false);
+    expect(await readPublicGrants(env, { fresh: true })).toEqual([
+      { eco: "npm", package: "@acme/http", versions: "^1.1", transitive: false },
+    ]);
+    await expect(addPublicGrant(env, "npm", "@acme/http", "not a range")).rejects.toThrow(
+      ValidationError,
+    );
   });
 });

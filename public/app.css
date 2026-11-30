@@ -2862,3 +2862,13 @@ table.secrets td.description {
   gap: 0.5rem 1rem;
   margin: 0;
 }
+
+/* Public access: "Add to public" next to a dependency. */
+.inline-form {
+  display: inline-block;
+  margin: 0.25rem 0.25rem 0 0;
+}
+
+.public-dependencies td {
+  vertical-align: top;
+}

@@ -260,7 +260,11 @@
     const row = template.content.cloneNode(true);
     const key = "added-" + ++grantKeys;
     row.querySelector("[data-grant-key]").value = key;
-    row.querySelector('[data-field="transitive"]').value = key;
+    const transitive = row.querySelector('[data-field="transitive"]');
+    transitive.value = key;
+    // The public grants open no dependencies unless told to.
+    const fieldset = button.closest("[data-grants]");
+    transitive.checked = fieldset.getAttribute("data-transitive-default") !== "false";
     // In a form with two lists the field names carry the role of the list (`read_grant_eco`).
     const role = button.closest("[data-grants]").getAttribute("data-grant-role");
     if (role && button.closest("form").hasAttribute("data-credential-form")) {

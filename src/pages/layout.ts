@@ -64,12 +64,13 @@ export interface PageContext {
 }
 
 /** The sections of the admin navigation. */
-export type AdminSection = "packages" | "credentials" | "settings";
+export type AdminSection = "packages" | "credentials" | "public" | "settings";
 
 /** The admin navigation, in display order. */
 export const ADMIN_SECTIONS: readonly { id: AdminSection; title: string; href: string }[] = [
   { id: "packages", title: "Packages", href: "/admin/packages" },
   { id: "credentials", title: "Credentials", href: "/admin/credentials" },
+  { id: "public", title: "Public", href: "/admin/public" },
   { id: "settings", title: "Settings", href: "/admin/settings" },
 ];
 

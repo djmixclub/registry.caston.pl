@@ -6,7 +6,7 @@
  * `include_public` adds to a credential's own. An empty list means public access is off.
  */
 
-import { enabledAdapters, validateRange } from "../adapters/index";
+import { ADAPTERS, enabledAdapters, validateRange } from "../adapters/index";
 import type { Adapter, Eco } from "../adapters/types";
 import type { Env } from "../env";
 import { emptyGrants, hasRole, includesPublicGrants, type CredentialRecord } from "./auth";
@@ -18,7 +18,7 @@ import {
   type VersionRef,
 } from "./closure";
 import { ValidationError } from "./errors";
-import { isAllowed, validateGrant, type Grant } from "./grants";
+import { foldCase, isAllowed, validateGrant, type Grant } from "./grants";
 import { IsolateCache } from "./isolatecache";
 
 /** KV key of the public grants. */
@@ -229,6 +229,56 @@ export async function publicDependencies(
     ),
   );
   return lists.flat();
+}
+
+/** Whether a constraint means every version (`*` or empty), as grants read it. */
+function allVersions(constraint: string): boolean {
+  const c = constraint.trim();
+  return c === "*" || c === "";
+}
+
+/** Whether the list holds a grant for exactly this package and constraint. */
+function hasGrant(grants: readonly Grant[], eco: Eco, name: string, versions: string): boolean {
+  return grants.some(
+    (g) =>
+      g.eco === eco &&
+      foldCase(eco, g.package) === foldCase(eco, name) &&
+      g.versions.trim() === versions.trim(),
+  );
+}
+
+/**
+ * The constraints of a dependency that "Add to public" offers (docs/spec.md, `/admin/public`):
+ * those that are valid grant constraints of the ecosystem, admit a version anonymous clients
+ * cannot reach yet and are not a public grant of the package already.
+ */
+export function addableConstraints(dep: PublicDependency, grants: readonly Grant[]): string[] {
+  const adapter = ADAPTERS[dep.eco];
+  return dep.constraints.filter((constraint) => {
+    const every = allVersions(constraint);
+    if (!every && !adapter.validateRange(constraint.trim())) return false;
+    if (!dep.missing.some((v) => every || adapter.satisfies(v, constraint.trim()))) return false;
+    return !hasGrant(grants, dep.eco, dep.name, constraint);
+  });
+}
+
+/**
+ * Adds one public grant (`transitive: false`) unless the same package and constraint is a
+ * public grant already; returns whether it was added. Throws `400 invalid_request` for a grant
+ * that does not validate. The list is read from KV, not the isolate cache, so that two quick
+ * additions do not undo each other here.
+ */
+export async function addPublicGrant(
+  env: PublicEnv,
+  eco: string,
+  name: string,
+  versions: string,
+): Promise<boolean> {
+  const grant = validatePublicGrant({ eco, package: name, versions, transitive: false });
+  const grants = await readPublicGrants(env, { fresh: true });
+  if (hasGrant(grants, grant.eco, grant.package, grant.versions)) return false;
+  await writePublicGrants(env, [...grants, grant]);
+  return true;
 }
 
 /** Fields `PUT /api/v1/public-access` accepts; `dependencies` is ignored (docs/api.md 6.25). */
