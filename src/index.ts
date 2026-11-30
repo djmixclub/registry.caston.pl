@@ -6,8 +6,10 @@ import { ValidationError } from "./core/errors";
 import { errorResponse } from "./core/http";
 import { ensureMigrated } from "./core/migrate";
 import type { Env } from "./env";
-import { handleNative, handlePublic, isPublicPath, publicEcoOf } from "./native";
-import { handlePanel } from "./panel";
+import { publicUrl } from "./core/config";
+import { readPublicRepositories, repositoryForHost, type PublicRepository } from "./core/public";
+import { handleNative, handlePublic, handlePublicSite, isPublicPath, publicEcoOf } from "./native";
+import { handlePanel, handlePublicSitePanel } from "./panel";
 
 function isApiPath(path: string): boolean {
   return path === API_PREFIX || path.startsWith(`${API_PREFIX}/`);
@@ -22,12 +24,50 @@ async function serveAsset(request: Request, env: Env): Promise<Response> {
   return errorResponse(new ValidationError("not_found"));
 }
 
+/**
+ * The public repository whose host the request is for (docs/spec.md, "Public repositories"),
+ * or `null` for the registry's own host. The host of `PUBLIC_URL` never reads the list; an
+ * unreadable list serves the request as the registry's.
+ */
+async function publicSiteFor(
+  env: Env,
+  request: Request,
+  url: URL,
+): Promise<PublicRepository | null> {
+  // With `PUBLIC_URL` set, its host is the registry's own; without it every host is looked up.
+  const configured = env.PUBLIC_URL?.trim() ?? "";
+  if (configured !== "" && url.host === new URL(publicUrl(env, request)).host) return null;
+  try {
+    return repositoryForHost(await readPublicRepositories(env), url.host);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A request on a public repository's host: its protocols, its landing and package pages and
+ * the static files; nothing of the API, the sign-in or the administration.
+ */
+async function routePublicSite(
+  request: Request,
+  env: Env,
+  url: URL,
+  site: PublicRepository,
+): Promise<Response> {
+  if (isApiPath(url.pathname)) return errorResponse(new ValidationError("not_found"));
+  const native = await handlePublicSite(request, env, url, site);
+  if (native !== null) return native;
+  return (await handlePublicSitePanel(request, env, url, site)) ?? serveAsset(request, env);
+}
+
 async function route(
   request: Request,
   env: Env,
   url: URL,
   waitUntil: (promise: Promise<unknown>) => void,
 ): Promise<Response> {
+  const site = await publicSiteFor(env, request, url);
+  if (site !== null) return routePublicSite(request, env, url, site);
   if (isApiPath(url.pathname)) return handleApi(request, env, url);
   if (isPublicPath(url.pathname)) return handlePublic(request, env, url);
   const eco = url.pathname.split("/")[1] ?? "";

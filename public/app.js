@@ -172,6 +172,20 @@
     roles: function (form) {
       return { roles: rolesOf(form) };
     },
+    // A public repository's name and hosts, one host per line.
+    repository: function (form) {
+      return {
+        name: value(form, "name"),
+        hosts: value(form, "hosts")
+          .split(/\r?\n/)
+          .map(function (host) {
+            return host.trim();
+          })
+          .filter(function (host) {
+            return host !== "";
+          }),
+      };
+    },
     expire: function (form) {
       const expires = value(form, "expires");
       return expires === "" ? undefined : { expires: expires };

@@ -61,6 +61,11 @@ export interface PageContext {
   update?: { tag: string };
   /** Set when the R2 bucket is not the installation's own (`src/core/bucket.ts`): a banner. */
   bucketProblem?: "empty" | "other";
+  /**
+   * On a public repository's host (docs/spec.md, "Public repositories"): its name. The header
+   * then offers no sign-in, which the host does not have.
+   */
+  site?: string;
 }
 
 /** The sections of the admin navigation. */
@@ -121,9 +126,11 @@ function header(ctx: PageContext, options: LayoutOptions): SafeHtml {
   const nav = isAdmin(ctx) ? adminNav(options.section) : "";
   // A visitor without a session (a public package page) can sign in from the header.
   const account =
-    user === undefined
-      ? markup`<a class="signed-in" href="/">Sign in</a>`
-      : markup`<form class="signed-in" method="post" action="/logout">
+    ctx.site !== undefined
+      ? ""
+      : user === undefined
+        ? markup`<a class="signed-in" href="/">Sign in</a>`
+        : markup`<form class="signed-in" method="post" action="/logout">
 ${updateFlag(ctx)}<span>Signed in as <strong>${user.project}</strong> ${user.roles.map((role) => markup`<span class="badge">${role}</span> `)}</span>
 <button type="submit" class="link">Log out</button>
 </form>`;

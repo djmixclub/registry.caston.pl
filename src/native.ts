@@ -36,7 +36,13 @@ import { ValidationError } from "./core/errors";
 import type { Grant } from "./core/grants";
 import { errorResponse } from "./core/http";
 import { presignGet } from "./core/presign";
-import { publicIdentity, readPublicGrants, withPublicGrants } from "./core/public";
+import {
+  publicIdentity,
+  readPublicGrants,
+  repositoryIdentity,
+  withPublicGrants,
+  type PublicRepository,
+} from "./core/public";
 import { readIndex, readManifest, readPackagesMeta, type PackageMetaEntry } from "./core/storage";
 import type { Env } from "./env";
 
@@ -477,5 +483,36 @@ export async function handlePublic(
   return handleNative(request, env, adapter, inner, now, {
     anonymous: publicIdentity(grants),
     base: `${publicUrl(env, request)}${PUBLIC_PREFIX}`,
+  });
+}
+
+/**
+ * Answers a native request on a host of a public repository (docs/spec.md, "Public
+ * repositories"): the protocols are served at the root of the host (`/composer/…`) and, for
+ * clients that add the prefix themselves (`sreg generic get` without a token, the snippets of
+ * the public pages), under `/public/…` too, to the repository's anonymous identity, with every
+ * URL on the host itself. `null` when the path is not a native one of an enabled ecosystem, so
+ * that the caller serves the repository's pages or a static file instead.
+ */
+export async function handlePublicSite(
+  request: Request,
+  env: Env,
+  url: URL,
+  repository: PublicRepository,
+  now: Date = new Date(),
+): Promise<Response | null> {
+  const path = isPublicPath(url.pathname) ? url.pathname.slice(PUBLIC_PREFIX.length) : url.pathname;
+  const adapter = getAdapter(env, path.split("/")[1] ?? "");
+  if (adapter === null) {
+    return isPublicPath(url.pathname) ? errorResponse(notFound(), NATIVE_HEADERS) : null;
+  }
+  if (repository.grants.length === 0) {
+    return finalize(adapter, errorResponse(notFound(), NATIVE_HEADERS));
+  }
+  const inner = new URL(url);
+  inner.pathname = path;
+  return handleNative(request, env, adapter, inner, now, {
+    anonymous: repositoryIdentity(repository),
+    base: url.origin,
   });
 }

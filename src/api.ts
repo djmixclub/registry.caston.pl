@@ -42,11 +42,17 @@ import { lookupRepository } from "./core/github";
 import { errorResponse, jsonResponse } from "./core/http";
 import { getPackage, listPackages } from "./core/packages";
 import {
+  MAX_PUBLIC_REPOSITORIES,
   parsePublicAccessBody,
+  parseRepositoryBody,
   publicDependencies,
   readPublicGrants,
+  readPublicRepositories,
   writePublicGrants,
+  writePublicRepositories,
   type PublicAccessView,
+  type PublicDependency,
+  type PublicRepository,
 } from "./core/public";
 import { commit, init } from "./core/publish";
 import { compareVersions, parseVersion } from "./core/semver";
@@ -135,6 +141,27 @@ async function writtenPublicAccessView(env: Env, grants: Grant[]): Promise<Publi
   }
 }
 
+/** What the public versions of one repository depend on; none while the bucket check fails. */
+async function repositoryDependencies(
+  env: Env,
+  repository: PublicRepository,
+): Promise<PublicDependency[]> {
+  try {
+    return (await bucketProblem(env)) === null
+      ? await publicDependencies(env, repository.grants)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** One public repository read from KV, or `404 not_found`. */
+async function requireRepository(env: Env, id: string): Promise<PublicRepository> {
+  const found = (await readPublicRepositories(env, { fresh: true })).find((r) => r.id === id);
+  if (found === undefined) throw new ValidationError("not_found", "Public repository not found.");
+  return found;
+}
+
 /**
  * The kind a `_:gh.<jwt>` login must resolve to for a route (docs/api.md 2.5): `publish` for the
  * publishing endpoints, `admin` for routes that need the `admin` role alone, the roles of the
@@ -219,6 +246,75 @@ const routes = new Router<ApiRoute>()
       const grants = parsePublicAccessBody(c.body);
       await writePublicGrants(c.env, grants);
       return ok(await writtenPublicAccessView(c.env, grants));
+    },
+  })
+  .add("GET", "/api/v1/public-repositories", {
+    auth: ADMIN,
+    handler: async (c) =>
+      ok({ repositories: await readPublicRepositories(c.env, { fresh: true }) }),
+  })
+  .add("POST", "/api/v1/public-repositories", {
+    auth: ADMIN,
+    handler: async (c) => {
+      const repositories = await readPublicRepositories(c.env, { fresh: true });
+      const repository = parseRepositoryBody(c.body, repositories, new URL(c.publicUrl).host);
+      if (repositories.some((r) => r.id === repository.id)) {
+        throw new ValidationError(
+          "invalid_request",
+          `The public repository ${repository.id} exists already.`,
+        );
+      }
+      if (repositories.length >= MAX_PUBLIC_REPOSITORIES) {
+        throw new ValidationError(
+          "invalid_request",
+          `An installation has at most ${MAX_PUBLIC_REPOSITORIES} public repositories.`,
+        );
+      }
+      await writePublicRepositories(c.env, [...repositories, repository]);
+      return created({ repository, dependencies: await repositoryDependencies(c.env, repository) });
+    },
+  })
+  .add("GET", "/api/v1/public-repositories/:id", {
+    auth: ADMIN,
+    handler: async (c) => {
+      const repository = await requireRepository(c.env, p(c, "id"));
+      return ok({ repository, dependencies: await repositoryDependencies(c.env, repository) });
+    },
+  })
+  .add("PATCH", "/api/v1/public-repositories/:id", {
+    auth: ADMIN,
+    handler: async (c) => {
+      const repositories = await readPublicRepositories(c.env, { fresh: true });
+      const current = repositories.find((r) => r.id === p(c, "id"));
+      if (current === undefined) {
+        throw new ValidationError("not_found", "Public repository not found.");
+      }
+      const repository = parseRepositoryBody(
+        c.body,
+        repositories,
+        new URL(c.publicUrl).host,
+        current,
+      );
+      await writePublicRepositories(
+        c.env,
+        repositories.map((r) => (r.id === repository.id ? repository : r)),
+      );
+      return ok({ repository, dependencies: await repositoryDependencies(c.env, repository) });
+    },
+  })
+  .add("DELETE", "/api/v1/public-repositories/:id", {
+    auth: ADMIN,
+    handler: async (c) => {
+      const repositories = await readPublicRepositories(c.env, { fresh: true });
+      const id = p(c, "id");
+      if (!repositories.some((r) => r.id === id)) {
+        throw new ValidationError("not_found", "Public repository not found.");
+      }
+      await writePublicRepositories(
+        c.env,
+        repositories.filter((r) => r.id !== id),
+      );
+      return ok({ id, deleted: true });
     },
   })
   .add("POST", "/api/v1/auth/sessions", {

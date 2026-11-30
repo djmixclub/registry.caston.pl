@@ -94,8 +94,15 @@ import {
   addableConstraints,
   addPublicGrant,
   publicDependencies,
+  MAX_PUBLIC_REPOSITORIES,
+  parseRepositoryBody,
   publicIdentity,
   readPublicGrants,
+  readPublicRepositories,
+  repositoryIdentity,
+  validatePublicGrant,
+  writePublicRepositories,
+  type PublicRepository,
 } from "./core/public";
 import type { AccessIdentity } from "./core/closure";
 import { IsolateCache } from "./core/isolatecache";
@@ -133,7 +140,13 @@ import { messagePage } from "./pages/message";
 import { packageHref } from "./pages/catalog";
 import { packagePage, type PackageActions } from "./pages/package";
 import { publishPage } from "./pages/publish";
-import { publicAccessPage, type PublicPageData } from "./pages/public";
+import {
+  publicAccessPage,
+  publicRepositoryPage,
+  repositoryHref,
+  type PublicPageData,
+} from "./pages/public";
+import { publicSitePage } from "./pages/site";
 import { settingsPage, type AdminSettings, type Setting } from "./pages/settings";
 import { setupPage } from "./pages/setup";
 import { placeholderSnippets } from "./pages/snippets";
@@ -167,6 +180,16 @@ interface PanelRequest {
   ctx: PageContext;
   /** Decoded path parameters of the route. */
   params: Params;
+  /**
+   * On a public repository's host (docs/spec.md, "Public repositories"): the host's origin,
+   * the base of the snippets of its pages instead of `PUBLIC_URL`.
+   */
+  siteBase?: string;
+}
+
+/** The base URL of the snippets of the public pages: the repository's host, or `PUBLIC_URL`. */
+function snippetBase(r: PanelRequest): string {
+  return r.siteBase ?? publicUrl(r.env, r.request);
 }
 
 type PanelHandler = (r: PanelRequest) => Promise<Response>;
@@ -489,9 +512,7 @@ async function publicPackageView(
   const { eco = "", name = "" } = r.params;
   const visible = await visiblePackage(r.env, visitor, eco, name);
   if (visible === null) return null;
-  const snippets = visible.adapter.clientConfig(publicUrl(r.env, r.request), null, [
-    visible.view.name,
-  ]);
+  const snippets = visible.adapter.clientConfig(snippetBase(r), null, [visible.view.name]);
   return htmlResponse(
     packagePage(ctx, {
       view: visible.view,
@@ -559,13 +580,19 @@ const versionView = packageRoute(
     );
   },
   undefined,
-  async (r, visitor, ctx) => {
-    const { eco = "", name = "", version = "" } = r.params;
-    const base = publicUrl(r.env, r.request);
-    const data = await visibleVersion(r.env, visitor, eco, name, version, base, true);
-    return data === null ? null : htmlResponse(versionPage(ctx, data));
-  },
+  publicVersionView,
 );
+
+/** A public version page for anyone, or `null` when the version is not public. */
+async function publicVersionView(
+  r: PanelRequest,
+  visitor: AccessIdentity,
+  ctx: PageContext,
+): Promise<Response | null> {
+  const { eco = "", name = "", version = "" } = r.params;
+  const data = await visibleVersion(r.env, visitor, eco, name, version, snippetBase(r), true);
+  return data === null ? null : htmlResponse(versionPage(ctx, data));
+}
 
 /** The `302` to a presigned download, or `null` when the file is not visible. */
 async function downloadResponse(
@@ -1056,10 +1083,14 @@ async function publicView(
   extra: Pick<PublicPageData, "notice" | "error"> = {},
   status = 200,
 ): Promise<Response> {
-  const grants = await readPublicGrants(r.env, { fresh: true });
+  const [grants, repositories] = await Promise.all([
+    readPublicGrants(r.env, { fresh: true }),
+    readPublicRepositories(r.env, { fresh: true }),
+  ]);
   const known = ctx.bucketProblem === undefined;
   const dependencies = known ? await publicDependencies(r.env, grants) : [];
   const data: PublicPageData = {
+    repositories,
     grants,
     dependencies: dependencies.map((dep) => ({ ...dep, addable: addableConstraints(dep, grants) })),
     ecosystems: enabledEcosystems(r.env),
@@ -1089,6 +1120,122 @@ const addPublicPost = adminRoute(async (r, _identity, ctx) => {
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
     return publicView(r, ctx, { error: err.message }, err.status);
+  }
+});
+
+const REPOSITORY_NOTICES: Readonly<Record<string, string>> = {
+  created: "Public repository created. Add its grants below.",
+  added: "Public grant added.",
+  present: "That public grant exists already.",
+};
+
+/** The hosts of a form's textarea, one per line. */
+function formHosts(form: URLSearchParams): string[] {
+  return (form.get("hosts") ?? "")
+    .split(/\r?\n/)
+    .map((h) => h.trim())
+    .filter((h) => h !== "");
+}
+
+/** `POST /admin/public/repositories`: a new public repository from the form of /admin/public. */
+const createRepositoryPost = adminRoute(async (r, _identity, ctx) => {
+  const form = (await readForm(r.request)) ?? new URLSearchParams();
+  const repositories = await readPublicRepositories(r.env, { fresh: true });
+  const name = (form.get("name") ?? "").trim();
+  try {
+    const repository = parseRepositoryBody(
+      {
+        id: (form.get("id") ?? "").trim(),
+        ...(name === "" ? {} : { name }),
+        hosts: formHosts(form),
+      },
+      repositories,
+      new URL(publicUrl(r.env, r.request)).host,
+    );
+    if (repositories.some((x) => x.id === repository.id)) {
+      throw new ValidationError(
+        "invalid_request",
+        `The public repository ${repository.id} exists already.`,
+      );
+    }
+    if (repositories.length >= MAX_PUBLIC_REPOSITORIES) {
+      throw new ValidationError(
+        "invalid_request",
+        `An installation has at most ${MAX_PUBLIC_REPOSITORIES} public repositories.`,
+      );
+    }
+    await writePublicRepositories(r.env, [...repositories, repository]);
+    return redirect(`${repositoryHref(repository.id)}?notice=created`);
+  } catch (err) {
+    if (!(err instanceof ValidationError)) throw err;
+    return publicView(r, ctx, { error: err.message }, err.status);
+  }
+});
+
+/** One public repository's page, or the not-found page. */
+async function repositoryView(
+  r: PanelRequest,
+  ctx: PageContext,
+  extra: { notice?: string; error?: string } = {},
+  status = 200,
+): Promise<Response> {
+  const repository = (await readPublicRepositories(r.env, { fresh: true })).find(
+    (x) => x.id === r.params.id,
+  );
+  if (repository === undefined) return notFoundPage(ctx);
+  const known = ctx.bucketProblem === undefined;
+  const dependencies = known ? await publicDependencies(r.env, repository.grants) : [];
+  return htmlResponse(
+    publicRepositoryPage(ctx, {
+      repository,
+      dependencies: dependencies.map((dep) => ({
+        ...dep,
+        addable: addableConstraints(dep, repository.grants),
+      })),
+      ecosystems: enabledEcosystems(r.env),
+      dependenciesKnown: known,
+      ...extra,
+    }),
+    status,
+  );
+}
+
+const adminRepository = adminRoute(async (r, _identity, ctx) => {
+  const notice = REPOSITORY_NOTICES[r.url.searchParams.get("notice") ?? ""];
+  return repositoryView(r, ctx, notice === undefined ? {} : { notice });
+});
+
+/** `POST /admin/public/repositories/<id>/add`: "Add to public" for one public repository. */
+const addRepositoryGrantPost = adminRoute(async (r, _identity, ctx) => {
+  const form = (await readForm(r.request)) ?? new URLSearchParams();
+  const repositories = await readPublicRepositories(r.env, { fresh: true });
+  const repository = repositories.find((x) => x.id === r.params.id);
+  if (repository === undefined) return notFoundPage(ctx);
+  try {
+    const grant = validatePublicGrant({
+      eco: (form.get("eco") ?? "").trim(),
+      package: (form.get("package") ?? "").trim(),
+      versions: (form.get("versions") ?? "").trim(),
+      transitive: false,
+    });
+    const present = repository.grants.some(
+      (g) =>
+        g.eco === grant.eco &&
+        g.package.toLowerCase() === grant.package.toLowerCase() &&
+        g.versions === grant.versions,
+    );
+    if (!present) {
+      await writePublicRepositories(
+        r.env,
+        repositories.map((x) =>
+          x.id === repository.id ? { ...x, grants: [...x.grants, grant] } : x,
+        ),
+      );
+    }
+    return redirect(`${repositoryHref(repository.id)}?notice=${present ? "present" : "added"}`);
+  } catch (err) {
+    if (!(err instanceof ValidationError)) throw err;
+    return repositoryView(r, ctx, { error: err.message }, err.status);
   }
 });
 
@@ -1564,6 +1711,8 @@ const POSTS = new Set<PanelHandler>([
   updateSecretPost,
   movePackagesPost,
   addPublicPost,
+  createRepositoryPost,
+  addRepositoryGrantPost,
   createGroupPost,
   updateGroupPost,
   deleteGroupPost,
@@ -1602,6 +1751,9 @@ const routes = new Router<PanelHandler>()
   .add("POST", "/admin/credentials/:project/secrets/:id", updateSecretPost)
   .add("GET", "/admin/public", adminPublic)
   .add("POST", "/admin/public/add", addPublicPost)
+  .add("POST", "/admin/public/repositories", createRepositoryPost)
+  .add("GET", "/admin/public/repositories/:id", adminRepository)
+  .add("POST", "/admin/public/repositories/:id/add", addRepositoryGrantPost)
   .add("GET", "/admin/settings", adminSettingsView)
   .add("GET", "/authorize/:id", authorizeGet)
   .add("POST", "/authorize/:id/login", authorizeLogin)
@@ -1653,6 +1805,82 @@ export async function handlePanel(
       messagePage(ctx, "Something went wrong", "The page could not be shown; try again later."),
       500,
     );
+  }
+  return head
+    ? new Response(null, { status: response.status, headers: response.headers })
+    : response;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public repositories on domains of their own
+// ---------------------------------------------------------------------------------------------
+
+/** What a public repository's host serves besides its protocols: its pages, for anyone. */
+const siteRoutes = new Router<
+  (r: PanelRequest, visitor: AccessIdentity) => Promise<Response | null>
+>()
+  .add("GET", "/", async (r, visitor) => {
+    const packages = await listPackageSummaries(r.env, visitor);
+    return htmlResponse(publicSitePage(r.ctx, packages));
+  })
+  .add("GET", "/packages/:eco/:name", (r, visitor) => publicPackageView(r, visitor, r.ctx))
+  .add("GET", "/packages/:eco/:name/:version", (r, visitor) => publicVersionView(r, visitor, r.ctx))
+  .add("GET", "/packages/:eco/:name/:version/files/:file", (r, visitor) =>
+    downloadResponse(r, visitor),
+  );
+
+/**
+ * Answers a page of a public repository's host (docs/spec.md, "Public repositories"): the
+ * landing page with its packages, their package and version pages and downloads, all for
+ * anyone and with configuration for the host itself; `null` for any other path (static files
+ * and the JSON `404` take over). There is no sign-in and no administration on such a host.
+ */
+export async function handlePublicSitePanel(
+  request: Request,
+  env: Env,
+  url: URL,
+  site: PublicRepository,
+  deps: PanelDeps = {},
+): Promise<Response | null> {
+  const head = request.method === "HEAD";
+  const match = siteRoutes.match(head ? "GET" : request.method, url.pathname);
+  if (match === null) return null;
+  const ctx: PageContext = { host: url.host, version: VERSION, site: site.name };
+  try {
+    const problem = await bucketProblem(env);
+    if (problem !== null) ctx.bucketProblem = problem;
+  } catch {
+    // The page itself decides what a failing bucket means for it.
+  }
+  const notFound = () =>
+    htmlResponse(messagePage(ctx, "Not found", "This package or version is not public here."), 404);
+  let response: Response;
+  if (ctx.bucketProblem !== undefined || site.grants.length === 0) {
+    response = url.pathname === "/" ? htmlResponse(publicSitePage(ctx, [])) : notFound();
+  } else {
+    const r: PanelRequest = {
+      request,
+      env,
+      url,
+      now: deps.now?.() ?? new Date(),
+      fetch: deps.fetch ?? ((input, init) => fetch(input, init)),
+      waitUntil: deps.waitUntil,
+      ctx,
+      params: match.params,
+      siteBase: url.origin,
+    };
+    try {
+      response = (await match.value(r, repositoryIdentity(site))) ?? notFound();
+    } catch (err) {
+      console.error(
+        "Unhandled public page error:",
+        err instanceof Error ? err.message : String(err),
+      );
+      response = htmlResponse(
+        messagePage(ctx, "Something went wrong", "The page could not be shown; try again later."),
+        500,
+      );
+    }
   }
   return head
     ? new Response(null, { status: response.status, headers: response.headers })

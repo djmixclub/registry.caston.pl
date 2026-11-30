@@ -9,7 +9,7 @@
 import { ADAPTERS, enabledAdapters, validateRange } from "../adapters/index";
 import type { Adapter, Eco } from "../adapters/types";
 import type { Env } from "../env";
-import { emptyGrants, hasRole, includesPublicGrants, type CredentialRecord } from "./auth";
+import { emptyGrants, hasRole, includesPublicGrants, isSlug, type CredentialRecord } from "./auth";
 import {
   closureOf,
   DependencyGraph,
@@ -145,9 +145,12 @@ export async function writePublicGrants(
 }
 
 /** The anonymous identity whose `read` grants are the public grants. */
-export function publicIdentity(grants: readonly Grant[]): AccessIdentity {
+export function publicIdentity(
+  grants: readonly Grant[],
+  project: string = PUBLIC_PROJECT,
+): AccessIdentity {
   return {
-    project: PUBLIC_PROJECT,
+    project,
     roles: ["read"],
     grants: { ...emptyGrants(), read: [...grants] },
   };
@@ -165,12 +168,232 @@ export async function withPublicGrants<
   if (!hasRole(identity, "read") || hasRole(identity, "admin")) return identity;
   // The anonymous identity has no credential: its grants are the public ones already.
   if (identity.record === undefined || !includesPublicGrants(identity.record)) return identity;
-  const grants = await readPublicGrants(env);
+  // Public anywhere: under `/public` and on every public repository's domains.
+  const [main, repositories] = await Promise.all([
+    readPublicGrants(env),
+    readPublicRepositories(env),
+  ]);
+  const grants = [...main, ...repositories.flatMap((r) => r.grants)];
   if (grants.length === 0) return identity;
   return {
     ...identity,
     grants: { ...identity.grants, read: [...identity.grants.read, ...grants] },
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public repositories on domains of their own (docs/spec.md, "Public repositories")
+// ---------------------------------------------------------------------------------------------
+
+/** KV key of the public repositories. */
+export const PUBLIC_REPOSITORIES_KEY = "public-repositories";
+
+/** At most this many public repositories, each with at most this many hosts. */
+export const MAX_PUBLIC_REPOSITORIES = 50;
+export const MAX_REPOSITORY_HOSTS = 10;
+
+/** A display name has 1 to this many characters. */
+export const MAX_REPOSITORY_NAME_LENGTH = 60;
+
+/**
+ * A public repository: its own public grants, served without a token on its own hosts (a
+ * custom domain of the Worker each, e.g. `public.example.com`), next to and independent of the
+ * installation-wide `/public` entry point.
+ */
+export interface PublicRepository {
+  /** A slug, `[a-z0-9][a-z0-9-]{1,62}`. */
+  id: string;
+  /** Shown on its landing page and in the panel. */
+  name: string;
+  /** Lower-case host names (with a port only for local development), unique across repositories. */
+  hosts: string[];
+  /** Grants in the shape of the public grants, `transitive` off unless set. */
+  grants: Grant[];
+}
+
+/** A DNS host name, optionally with a port: lower case, labels of letters, digits and dashes. */
+const HOST_RE =
+  /^(?=.{1,253}(?::|$))[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*(?::\d{1,5})?$/;
+
+/** A host as stored: trimmed, lower case, without a trailing dot; `null` when invalid. */
+export function normalizeHost(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const host = value
+    .trim()
+    .toLowerCase()
+    .replace(/\.(?=:|$)/, "");
+  return HOST_RE.test(host) ? host : null;
+}
+
+/** The project of a repository's anonymous identity: outside the slug syntax, one per repository. */
+export function repositoryProject(id: string): string {
+  return `${PUBLIC_PROJECT}:${id}`;
+}
+
+/** The anonymous identity of one public repository. */
+export function repositoryIdentity(repository: PublicRepository): AccessIdentity {
+  return publicIdentity(repository.grants, repositoryProject(repository.id));
+}
+
+/** One stored repository, or `null` when it does not validate (it is then left out). */
+function readRepository(value: unknown): PublicRepository | null {
+  if (!isRecord(value) || typeof value.id !== "string" || !isSlug(value.id)) return null;
+  const hosts = Array.isArray(value.hosts)
+    ? value.hosts.map(normalizeHost).filter((h): h is string => h !== null)
+    : [];
+  const name =
+    typeof value.name === "string" && value.name.trim() !== "" ? value.name.trim() : value.id;
+  return {
+    id: value.id,
+    name,
+    hosts,
+    grants: normalizePublicGrants({ grants: value.grants }),
+  };
+}
+
+const repositoriesCache = new IsolateCache<PublicRepository[]>();
+
+/** Forgets the isolate's copy of the public repositories (tests). */
+export function resetPublicRepositoriesCache(): void {
+  repositoriesCache.clear();
+}
+
+/**
+ * The public repositories, sorted by id; none when the value is missing or unreadable. Served
+ * from the isolate cache for up to 60 seconds unless `fresh`. A host claimed twice by a damaged
+ * value is served by the first repository only.
+ */
+export async function readPublicRepositories(
+  env: PublicEnv,
+  options: ReadPublicOptions = {},
+): Promise<PublicRepository[]> {
+  const now = options.now ?? Date.now();
+  const cached = options.fresh ? undefined : repositoriesCache.get(PUBLIC_REPOSITORIES_KEY, now);
+  if (cached !== undefined) return cached;
+  const text = await env.AUTH.get(PUBLIC_REPOSITORIES_KEY, "text");
+  let repositories: PublicRepository[] = [];
+  if (text !== null) {
+    try {
+      const value: unknown = JSON.parse(text);
+      const list = isRecord(value) && Array.isArray(value.repositories) ? value.repositories : [];
+      const seen = new Set<string>();
+      for (const entry of list) {
+        const repository = readRepository(entry);
+        if (repository === null || repositories.some((r) => r.id === repository.id)) continue;
+        repository.hosts = repository.hosts.filter((h) => !seen.has(h));
+        for (const h of repository.hosts) seen.add(h);
+        repositories.push(repository);
+      }
+    } catch {
+      repositories = [];
+    }
+  }
+  repositories.sort((a, b) => byteOrder(a.id, b.id));
+  repositoriesCache.set(PUBLIC_REPOSITORIES_KEY, repositories, now);
+  return repositories;
+}
+
+/** Writes the public repositories (no TTL) and caches them in this isolate. */
+export async function writePublicRepositories(
+  env: PublicEnv,
+  repositories: readonly PublicRepository[],
+  now: number = Date.now(),
+): Promise<void> {
+  const sorted = [...repositories].sort((a, b) => byteOrder(a.id, b.id));
+  await env.AUTH.put(PUBLIC_REPOSITORIES_KEY, JSON.stringify({ repositories: sorted }));
+  repositoriesCache.set(PUBLIC_REPOSITORIES_KEY, sorted, now);
+}
+
+/** The repository served on `host` (lower case, with its port), or `null`. */
+export function repositoryForHost(
+  repositories: readonly PublicRepository[],
+  host: string,
+): PublicRepository | null {
+  const wanted = host.toLowerCase();
+  return repositories.find((r) => r.hosts.includes(wanted)) ?? null;
+}
+
+/** Fields of a repository in a request body (docs/api.md 6.26–6.29). */
+const REPOSITORY_FIELDS = new Set(["id", "name", "hosts", "grants", "dependencies"]);
+
+/**
+ * The repository a `POST` (`current` absent) or `PATCH` body describes, validated against the
+ * other repositories and the registry's own host (`mainHost`, which no repository may claim).
+ * Throws `400 invalid_request`.
+ */
+export function parseRepositoryBody(
+  body: Record<string, unknown>,
+  others: readonly PublicRepository[],
+  mainHost: string,
+  current?: PublicRepository,
+): PublicRepository {
+  for (const key of Object.keys(body)) {
+    if (!REPOSITORY_FIELDS.has(key)) {
+      throw new ValidationError("invalid_request", `Unknown field \`${key}\`.`);
+    }
+  }
+  let id: string;
+  if (current === undefined) {
+    if (typeof body.id !== "string" || !isSlug(body.id)) {
+      throw new ValidationError("invalid_request", "`id` must match [a-z0-9][a-z0-9-]{1,62}.");
+    }
+    id = body.id;
+  } else {
+    if (body.id !== undefined && body.id !== current.id) {
+      throw new ValidationError("invalid_request", "`id` cannot be changed.");
+    }
+    id = current.id;
+  }
+  let name = current?.name ?? id;
+  if (body.name !== undefined) {
+    if (
+      typeof body.name !== "string" ||
+      body.name.trim() === "" ||
+      body.name.trim().length > MAX_REPOSITORY_NAME_LENGTH
+    ) {
+      throw new ValidationError(
+        "invalid_request",
+        `\`name\` must have 1 to ${MAX_REPOSITORY_NAME_LENGTH} characters.`,
+      );
+    }
+    name = body.name.trim();
+  }
+  let hosts = current?.hosts ?? [];
+  if (body.hosts !== undefined || current === undefined) {
+    if (!Array.isArray(body.hosts) || body.hosts.length === 0) {
+      throw new ValidationError("invalid_request", "`hosts` must be a non-empty array.");
+    }
+    if (body.hosts.length > MAX_REPOSITORY_HOSTS) {
+      throw new ValidationError(
+        "invalid_request",
+        `A public repository has at most ${MAX_REPOSITORY_HOSTS} hosts.`,
+      );
+    }
+    hosts = [];
+    for (const raw of body.hosts) {
+      const host = normalizeHost(raw);
+      if (host === null) {
+        throw new ValidationError("invalid_request", `\`${String(raw)}\` is not a host name.`);
+      }
+      if (host === mainHost.toLowerCase()) {
+        throw new ValidationError(
+          "invalid_request",
+          `${host} is the registry's own host; a public repository needs a domain of its own.`,
+        );
+      }
+      const owner = others.find((r) => r.id !== id && r.hosts.includes(host));
+      if (owner !== undefined) {
+        throw new ValidationError(
+          "invalid_request",
+          `${host} is a host of the public repository ${owner.id} already.`,
+        );
+      }
+      if (!hosts.includes(host)) hosts.push(host);
+    }
+  }
+  const grants =
+    body.grants === undefined ? (current?.grants ?? []) : validatePublicGrants(body.grants);
+  return { id, name, hosts, grants };
 }
 
 function byteOrder(a: string, b: string): number {

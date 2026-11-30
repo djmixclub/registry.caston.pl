@@ -418,6 +418,23 @@ daily limit for `/public/`. Rules of the zone do not apply to the `workers.dev` 
 the custom domain works, disable the `workers.dev` route (**Settings** → **Domains & Routes**)
 so that `/public/` cannot be reached around the rule.
 
+### Public repositories on other domains
+
+To serve public packages on a domain of their own, for example `public.example.com`, or one
+per project, open **Public** in the panel and create a public repository under **Public
+repositories on other domains**: an id, a name and its hosts. Then, for each host, add it as a
+custom domain of the Worker (**Workers & Pages** → your Worker → **Settings** → **Domains &
+Routes** → **Add** → **Custom domain**); Cloudflare creates the DNS record and the
+certificate. On the repository's page, add its grants as for the public grants (dependencies
+stay closed unless `transitive` is ticked) and copy its entry points.
+
+On such a host everything is public and nothing else exists: the protocols at its root
+(`https://public.example.com/composer`, `sparse+https://public.example.com/cargo/index/`, …),
+a page that lists its packages, and their package pages with configuration for that host.
+There is no sign-in, no panel and no API, and a token sent to it is ignored. Its rate limiting
+rule belongs to its zone, like the one for `/public/` (above). Keep `PUBLIC_URL` set, so that
+the registry's own host is never taken for a repository's.
+
 ### Logins for people
 
 A `read` or `publish` credential can also hold a **login** secret: a password and, optionally,
