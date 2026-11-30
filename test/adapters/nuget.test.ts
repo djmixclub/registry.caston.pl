@@ -604,3 +604,37 @@ describe("archive SHA-512", () => {
     }
   });
 });
+
+describe("public access", () => {
+  const PUBLIC = "https://registry.example/public";
+
+  const KEY = nugetIndexKey("acme.sdk", "registration.json");
+
+  it("moves every URL of a stored registration under the base, also once filtered", () => {
+    const files = adapter.buildIndex("acme.sdk", [stored("1.0.0"), stored("1.1.0")], {
+      publicUrl: "https://old.example",
+    });
+    const registration: unknown = JSON.parse(files.find((f) => f.key === KEY)?.body ?? "");
+    const rebased = adapter.rebaseIndex?.(registration, PUBLIC, KEY);
+    const text = JSON.stringify(rebased);
+    expect(text).not.toContain("https://old.example");
+    expect(text).toContain(`${PUBLIC}/nuget/registration/acme.sdk/index.json#page/1.0.0/1.1.0`);
+    expect(text).toContain(`${PUBLIC}/nuget/flat/acme.sdk/1.1.0/acme.sdk.1.1.0.nupkg`);
+    const filtered = JSON.stringify(adapter.filterIndex(rebased, (_n, v) => v === "1.0.0"));
+    expect(filtered).not.toContain("https://old.example");
+    expect(filtered).toContain(`${PUBLIC}/nuget/registration/acme.sdk/index.json#page/1.0.0/1.0.0`);
+    expect(JSON.stringify(registration)).toContain("https://old.example/nuget/");
+    // Only registration files are touched.
+    expect(adapter.rebaseIndex?.(registration, PUBLIC, "nuget/index/acme.sdk/flat.json")).toBe(
+      registration,
+    );
+  });
+
+  it("leaves the flat container and other bodies alone", () => {
+    const flat = indexes([stored("1.0.0")])[nugetIndexKey("acme.sdk", "flat.json")];
+    expect(adapter.rebaseIndex?.(flat, PUBLIC, nugetIndexKey("acme.sdk", "flat.json"))).toEqual(
+      flat,
+    );
+    expect(adapter.rebaseIndex?.("x", PUBLIC, KEY)).toBe("x");
+  });
+});
