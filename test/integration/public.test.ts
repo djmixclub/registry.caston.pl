@@ -487,4 +487,14 @@ describe("URLs of the anonymous entry point", () => {
     const one = await anonymous("/public/npm/@acme%2fopen/latest");
     underPublic((await one.json<{ dist: { tarball: string } }>()).dist.tarball);
   });
+
+  it("keeps the generic feed on /public: file URLs", async () => {
+    const res = await anonymous("/public/generic/acme%2Ftool");
+    const body = await res.json<{ versions: Record<string, { files: { url: string }[] }> }>();
+    expect(Object.keys(body.versions)).toEqual(["1.0.0"]);
+    const url = underPublic(body.versions["1.0.0"]?.files[0]?.url);
+    expect((await anonymous(url)).status).toBe(302);
+    const latest = await anonymous("/public/generic/acme%2Ftool/latest");
+    underPublic((await latest.json<{ files: { url: string }[] }>()).files[0]?.url);
+  });
 });

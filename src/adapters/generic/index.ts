@@ -23,6 +23,7 @@ import type {
   PublishInit,
   Snippet,
 } from "../types";
+import { rebaseUrl } from "../types";
 
 type Json = Record<string, unknown>;
 
@@ -192,6 +193,27 @@ function buildIndex(name: string, manifests: Manifest[], ctx: IndexContext): Ind
     versions: Object.fromEntries(sorted.map((m) => [m.version, feedVersion(m, ctx.publicUrl)])),
   };
   return [{ key: genericIndexKey(name), body: JSON.stringify(feed), contentType: JSON_TYPE }];
+}
+
+/**
+ * A stored feed with every file `url` moved under `base`, for requests under `/public`
+ * (docs/api.md 13).
+ */
+function rebaseIndex(body: unknown, base: string): unknown {
+  if (!isRecord(body) || !isRecord(body.versions)) return body;
+  const rebaseFile = (file: unknown): unknown =>
+    isRecord(file) && typeof file.url === "string"
+      ? { ...file, url: rebaseUrl(file.url, base) }
+      : file;
+  const versions = Object.fromEntries(
+    Object.entries(body.versions).map(([version, entry]) => [
+      version,
+      isRecord(entry) && Array.isArray(entry.files)
+        ? { ...entry, files: entry.files.map(rebaseFile) }
+        : entry,
+    ]),
+  );
+  return { ...body, versions };
 }
 
 function isFeedFile(value: unknown): value is FeedFile {
@@ -564,6 +586,7 @@ export const genericAdapter: Adapter = {
   fileKey: (m, file) => fileKey("generic", m.name, m.version, file.name),
   supportsAppend: true,
   buildIndex,
+  rebaseIndex,
   route,
   buildListing,
   filterIndex,
