@@ -16,9 +16,9 @@ export interface Grant {
   transitive?: boolean;
   /**
    * For `read` and the public grants: the package is granted as a dependency of other packages
-   * (docs/api.md 5.1). It opens exactly what it says, but the package lists show the package
-   * only on request and under the dependencies of the packages that need it. Stored only when
-   * `true`.
+   * (docs/api.md 5.1). It opens exactly what it says, but the panel's package lists leave the
+   * package out and show it under the dependencies of the packages that need it. Stored only
+   * when `true`.
    */
   dependency?: boolean;
 }
