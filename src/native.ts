@@ -8,8 +8,14 @@
  * grant (docs/api.md 5.3) are served exactly like explicitly granted ones. Every response is
  * `Cache-Control: private, no-store`; JSON responses carry a strong `ETag` and answer a
  * matching `If-None-Match` with `304`.
+ *
+ * The same protocols are served anonymously under `/public/<eco>/…` (docs/api.md 13): without
+ * authentication, to an identity whose `read` grants are the public grants, with every URL
+ * moved under `<PUBLIC_URL>/public` and every `401`/`403` answered as `404`, without a
+ * challenge.
  */
 
+import { getAdapter } from "./adapters/index";
 import type {
   Adapter,
   ArchiveRoute,
@@ -23,11 +29,12 @@ import type {
 } from "./adapters/types";
 import { archiveFileOf, RawIndexBody } from "./adapters/types";
 import { authenticate, hasRole, type Identity } from "./core/auth";
-import { accessFor, allowsVersion, type Access } from "./core/closure";
+import { accessFor, allowsVersion, type Access, type AccessIdentity } from "./core/closure";
 import { presignConfig, publicUrl } from "./core/config";
 import { ValidationError } from "./core/errors";
 import { errorResponse } from "./core/http";
 import { presignGet } from "./core/presign";
+import { publicIdentity, readPublicGrants } from "./core/public";
 import { readIndex, readManifest, readPackagesMeta } from "./core/storage";
 import type { Env } from "./env";
 
@@ -52,6 +59,33 @@ const EXTRA_CHALLENGES: Partial<Record<Eco, string>> = {
 
 function notFound(): ValidationError {
   return new ValidationError("not_found");
+}
+
+/** Path prefix of the anonymous entry point (docs/api.md 13). */
+export const PUBLIC_PREFIX = "/public";
+
+/**
+ * How a native request is served: on the private routes, authenticated, with URLs under
+ * `PUBLIC_URL`; or under `/public`, as the anonymous identity, with URLs under
+ * `<PUBLIC_URL>/public`.
+ */
+export interface NativeMode {
+  /** The anonymous identity of a request under `/public`; `null` on the private routes. */
+  anonymous: AccessIdentity | null;
+  /** Base of the registry's URLs in responses (no trailing slash). */
+  base: string;
+}
+
+/** The ecosystem segment of a path under `/public` (`/public/npm/x` → `npm`), else `null`. */
+export function publicEcoOf(path: string): string | null {
+  if (!path.startsWith(`${PUBLIC_PREFIX}/`)) return null;
+  return path.slice(PUBLIC_PREFIX.length + 1).split("/")[0] ?? "";
+}
+
+/** A stored index body as served in the mode: its URLs moved under `/public` when anonymous. */
+function rebased(adapter: Adapter, mode: NativeMode, body: unknown, key: string): unknown {
+  if (mode.anonymous === null || adapter.rebaseIndex === undefined) return body;
+  return adapter.rebaseIndex(body, mode.base, key);
 }
 
 function isJsonType(contentType: string | undefined): boolean {
@@ -93,6 +127,7 @@ async function filteredIndex(
   access: Access,
   adapter: Adapter,
   route: IndexRoute,
+  mode: NativeMode,
 ): Promise<{ filtered: unknown; contentType: string | undefined }> {
   if (!access.listable(route.name)) throw notFound();
   const stored = await readIndex(env, route.key);
@@ -106,6 +141,7 @@ async function filteredIndex(
       throw new ValidationError("internal_error", "A stored index file is not valid JSON.");
     }
   }
+  body = rebased(adapter, mode, body, route.key);
   const filtered: unknown = await adapter.filterIndex(body, access.allows, route);
   if (filtered === null) throw notFound();
   return { filtered, contentType: stored.contentType };
@@ -117,8 +153,9 @@ async function serveIndex(
   access: Access,
   adapter: Adapter,
   route: IndexRoute,
+  mode: NativeMode,
 ): Promise<Response> {
-  const { filtered, contentType } = await filteredIndex(env, access, adapter, route);
+  const { filtered, contentType } = await filteredIndex(env, access, adapter, route, mode);
   if (filtered instanceof RawIndexBody) {
     return new Response(filtered.body, {
       status: filtered.status,
@@ -137,15 +174,25 @@ async function serveIndex(
   return jsonResponse(request, filtered);
 }
 
-/** Reads and decodes one of the adapter's index files for a listing; `null` when unusable. */
-async function readIndexJson(env: Env, key: string): Promise<unknown> {
+/**
+ * Reads and decodes one of the adapter's index files for a listing, rebased for the mode;
+ * `null` when unusable.
+ */
+async function readIndexJson(
+  env: Env,
+  adapter: Adapter,
+  mode: NativeMode,
+  key: string,
+): Promise<unknown> {
   const stored = await readIndex(env, key);
   if (stored === null || !isJsonType(stored.contentType)) return null;
+  let body: unknown;
   try {
-    return JSON.parse(stored.body) as unknown;
+    body = JSON.parse(stored.body) as unknown;
   } catch {
     return null;
   }
+  return rebased(adapter, mode, body, key);
 }
 
 async function serveListing(
@@ -154,6 +201,7 @@ async function serveListing(
   access: Access,
   adapter: Adapter,
   route: ListingRoute,
+  mode: NativeMode,
 ): Promise<Response> {
   if (adapter.buildListing === undefined) throw notFound();
   const meta = await readPackagesMeta(env);
@@ -161,10 +209,11 @@ async function serveListing(
     .filter((name) => access.listable(name))
     .sort();
   const body: unknown = await adapter.buildListing(names, {
-    publicUrl: publicUrl(env, request),
+    publicUrl: mode.base,
+    ...(mode.anonymous === null ? {} : { public: true }),
     route,
     allowed: access.allows,
-    readIndex: (key) => readIndexJson(env, key),
+    readIndex: (key) => readIndexJson(env, adapter, mode, key),
   });
   return jsonResponse(request, body);
 }
@@ -189,13 +238,14 @@ function selectFile(
  */
 async function resolveArchive(
   env: Env,
-  identity: Identity,
+  identity: AccessIdentity,
   adapter: Adapter,
   route: ArchiveRoute,
+  mode: NativeMode,
 ): Promise<ArchiveRoute> {
   if (route.resolve === undefined) return route;
   const access = await accessFor(env, identity, adapter.eco, adapter);
-  const { filtered } = await filteredIndex(env, access, adapter, route.resolve);
+  const { filtered } = await filteredIndex(env, access, adapter, route.resolve, mode);
   const version: unknown =
     typeof filtered === "object" && filtered !== null && "version" in filtered
       ? filtered.version
@@ -206,18 +256,18 @@ async function resolveArchive(
 
 async function serveFile(
   env: Env,
-  request: Request,
-  identity: Identity,
+  identity: AccessIdentity,
   adapter: Adapter,
   route: ArchiveRoute,
   now: Date,
+  mode: NativeMode,
 ): Promise<Response> {
   if (!(await allowsVersion(env, identity, adapter.eco, adapter, route.name, route.version))) {
     throw notFound();
   }
   const manifest = await readManifest(env, adapter.eco, route.name, route.version);
   if (manifest === null) throw notFound();
-  const selected = selectFile(adapter, manifest, route, publicUrl(env, request));
+  const selected = selectFile(adapter, manifest, route, mode.base);
   if (selected === null) throw notFound();
   const key = adapter.fileKey(manifest, selected.file);
   const headers = { ...selected.headers, ...NATIVE_HEADERS };
@@ -245,25 +295,43 @@ function serveStatic(request: Request, route: StaticRoute): Promise<Response> | 
   });
 }
 
+/**
+ * The identity a request reads with: the anonymous one under `/public`, otherwise the verified
+ * credential (`401` without one).
+ */
+async function identityFor(
+  request: Request,
+  env: Env,
+  mode: NativeMode,
+): Promise<AccessIdentity & Pick<Identity, "ops">> {
+  if (mode.anonymous !== null) return mode.anonymous;
+  const auth = await authenticate(request, env, { kindHint: "read" });
+  if (auth === null) throw new ValidationError("unauthorized");
+  return auth.identity;
+}
+
 async function dispatch(
   request: Request,
   env: Env,
   adapter: Adapter,
   url: URL,
   now: Date,
+  mode: NativeMode,
 ): Promise<Response> {
   const route = adapter.route(request, url);
   if (route === null) throw notFound();
-  const auth = await authenticate(request, env, { kindHint: "read" });
-  if (auth === null) throw new ValidationError("unauthorized");
-  const { identity } = auth;
+  const identity = await identityFor(request, env, mode);
   // A yank or delete login token carries the `admin` role but only for those operations.
   if (identity.ops !== undefined) {
     throw new ValidationError("forbidden", "This login token may not read packages.");
   }
-  // Checking the credential itself (`npm ping`, `npm whoami`) is open to every kind.
+  // Checking the credential itself (`npm ping`, `npm whoami`) is open to every kind; there is
+  // no credential to check under `/public`.
   if (route.kind === "static") return serveStatic(request, route);
-  if (route.kind === "whoami") return jsonResponse(request, { username: identity.project });
+  if (route.kind === "whoami") {
+    if (mode.anonymous !== null) throw notFound();
+    return jsonResponse(request, { username: identity.project });
+  }
   if (!hasRole(identity, "read", "admin")) {
     throw new ValidationError("forbidden", "Publish credentials cannot read packages.");
   }
@@ -275,6 +343,7 @@ async function dispatch(
         await accessFor(env, identity, adapter.eco, adapter),
         adapter,
         route,
+        mode,
       );
     case "listing":
       return serveListing(
@@ -283,38 +352,59 @@ async function dispatch(
         await accessFor(env, identity, adapter.eco, adapter),
         adapter,
         route,
+        mode,
       );
     case "archive":
       return serveFile(
         env,
-        request,
         identity,
         adapter,
-        await resolveArchive(env, identity, adapter, route),
+        await resolveArchive(env, identity, adapter, route, mode),
         now,
+        mode,
       );
     case "config":
       if (adapter.buildConfig === undefined) throw notFound();
-      return jsonResponse(request, adapter.buildConfig({ publicUrl: publicUrl(env, request) }));
+      return jsonResponse(
+        request,
+        adapter.buildConfig({
+          publicUrl: mode.base,
+          ...(mode.anonymous === null ? {} : { public: true }),
+        }),
+      );
   }
 }
 
-/** Answers a request under `/<eco>/` for an enabled adapter. */
+/**
+ * Under `/public`, an error about credentials is a `404` like any missing package: nothing
+ * there asks for credentials (docs/api.md 13.1).
+ */
+function publicError(err: unknown): unknown {
+  return err instanceof ValidationError && (err.status === 401 || err.status === 403)
+    ? notFound()
+    : err;
+}
+
+/**
+ * Answers a request under `/<eco>/` for an enabled adapter; with a `mode`, a request of the
+ * anonymous entry point whose path has had `/public` removed ({@link handlePublic}).
+ */
 export async function handleNative(
   request: Request,
   env: Env,
   adapter: Adapter,
   url: URL,
   now: Date = new Date(),
+  mode: NativeMode = { anonymous: null, base: publicUrl(env, request) },
 ): Promise<Response> {
   let response: Response;
   try {
-    response = await dispatch(request, env, adapter, url, now);
+    response = await dispatch(request, env, adapter, url, now, mode);
   } catch (err) {
     if (!(err instanceof ValidationError)) {
       console.error("Unhandled native error:", err instanceof Error ? err.message : String(err));
     }
-    response = errorResponse(err, NATIVE_HEADERS);
+    response = errorResponse(mode.anonymous === null ? err : publicError(err), NATIVE_HEADERS);
     const challenge = EXTRA_CHALLENGES[adapter.eco];
     if (response.status === 401 && challenge !== undefined) {
       const bearer = response.headers.get("www-authenticate");
@@ -323,4 +413,31 @@ export async function handleNative(
     }
   }
   return adapter.finalizeResponse === undefined ? response : adapter.finalizeResponse(response);
+}
+
+/**
+ * Answers a request under `/public/` (docs/api.md 13): the native request without the prefix,
+ * served to the anonymous identity whose `read` grants are the public grants. `404` for an
+ * ecosystem that is not enabled and while there is no public grant. The `Authorization` header
+ * and the panel cookie are never read.
+ */
+export async function handlePublic(
+  request: Request,
+  env: Env,
+  url: URL,
+  now: Date = new Date(),
+): Promise<Response> {
+  const adapter = getAdapter(env, publicEcoOf(url.pathname) ?? "");
+  if (adapter === null) return errorResponse(notFound(), NATIVE_HEADERS);
+  const grants = await readPublicGrants(env);
+  if (grants.length === 0) {
+    const off = errorResponse(notFound(), NATIVE_HEADERS);
+    return adapter.finalizeResponse === undefined ? off : adapter.finalizeResponse(off);
+  }
+  const inner = new URL(url);
+  inner.pathname = url.pathname.slice(PUBLIC_PREFIX.length);
+  return handleNative(request, env, adapter, inner, now, {
+    anonymous: publicIdentity(grants),
+    base: `${publicUrl(env, request)}${PUBLIC_PREFIX}`,
+  });
 }

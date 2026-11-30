@@ -14,6 +14,11 @@ out breaking changes and changes that require a data migration in their own sect
   anyone (`GET`/`PUT /api/v1/public-access`). Unlike credential grants, `transitive` is off
   unless it is set; the `GET` answer also lists what the public versions depend on and which of
   those versions are not public yet. Nothing is public until an admin adds a grant.
+- The anonymous entry point `/public/<eco>/…`: every read protocol is also served without a
+  token to the public grants. It never reads `Authorization`, answers `404` where the private
+  route would answer `401` or `403` (no challenge, so NuGet and Maven treat it as "not here"),
+  points URLs under `/public` (cargo's `config.json` there says `auth-required: false`) and
+  answers `404` while there is no public grant. The private routes are unchanged.
 
 ## [0.4.0] - 2026-11-16
 

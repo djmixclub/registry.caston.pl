@@ -320,12 +320,15 @@ function route(req: Request, url: URL): NativeRoute | null {
   return null;
 }
 
-/** cargo's `config.json` of the sparse registry. */
+/**
+ * cargo's `config.json` of the sparse registry. Under `/public` (docs/api.md 13) it says that
+ * no token is needed: cargo then sends none, and `dl` and `api` point under `/public` too.
+ */
 function buildConfig(ctx: IndexContext): unknown {
   return {
     dl: `${ctx.publicUrl}/cargo/dl/{crate}/{version}`,
     api: `${ctx.publicUrl}/cargo`,
-    "auth-required": true,
+    "auth-required": ctx.public !== true,
   };
 }
 

@@ -295,8 +295,16 @@ export interface Snippet {
 
 /** Context passed to {@link Adapter.buildIndex}. */
 export interface IndexContext {
-  /** `PUBLIC_URL` without a trailing slash. */
+  /**
+   * `PUBLIC_URL` without a trailing slash; for a request under `/public` (docs/api.md 13), the
+   * base of the anonymous entry point, `<PUBLIC_URL>/public`.
+   */
   publicUrl: string;
+  /**
+   * The request is served under `/public`, to the anonymous identity: documents that tell the
+   * client whether to authenticate (cargo's `auth-required`) say that it need not.
+   */
+  public?: boolean;
   /** Ecosystem-specific package metadata kept outside the manifests (e.g. npm dist-tags). */
   meta?: Record<string, unknown>;
 }
@@ -396,6 +404,15 @@ export interface Adapter {
     allowed: (name: string, version: string) => boolean,
     route?: IndexRoute,
   ): unknown;
+  /**
+   * Points the URLs of the registry in a stored index file (the parsed JSON, otherwise its
+   * text; `key` is its R2 key) at `base`, the anonymous entry point `<PUBLIC_URL>/public`,
+   * before it is filtered or read for a listing of a request under `/public` (docs/api.md
+   * 13). Stored indexes keep the private URLs, built from whatever `PUBLIC_URL` was at publish
+   * time; {@link rebaseUrl} keeps the path and replaces the origin. Adapters whose indexes hold
+   * no URLs (cargo, maven) need not implement it.
+   */
+  rebaseIndex?(body: unknown, base: string, key: string): unknown;
   /** Configuration snippets for the home page. */
   clientConfig(baseUrl: string, token: string, packages: string[]): Snippet[];
   /**
@@ -423,6 +440,22 @@ export interface Adapter {
    * names that exist in this registry; `[]` when the ecosystem has no dependencies.
    */
   dependencies(m: Manifest): Dependency[];
+}
+
+/**
+ * A URL of the registry moved under `base` (docs/api.md 13): `https://old.example/npm/x` with
+ * the base `https://registry.example/public` becomes `https://registry.example/public/npm/x`.
+ * The path, query and fragment are kept; a value that is not an absolute URL is returned as it
+ * is.
+ */
+export function rebaseUrl(url: string, base: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  return `${base}${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
 /**
