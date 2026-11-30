@@ -455,3 +455,26 @@ describe("publicError", () => {
     expect(publicError(plain)).toBe(plain);
   });
 });
+
+describe("URLs of the anonymous entry point", () => {
+  /** The path of an absolute URL of the registry, asserting that it stays under /public. */
+  function underPublic(url: unknown): string {
+    expect(typeof url).toBe("string");
+    const parsed = new URL(String(url));
+    expect(parsed.origin).toBe(ORIGIN);
+    expect(parsed.pathname.startsWith("/public/")).toBe(true);
+    return `${parsed.pathname}${parsed.search}`;
+  }
+
+  it("keeps Composer on /public: metadata-url and dist URLs", async () => {
+    const list = await (
+      await anonymous("/public/composer/packages.json")
+    ).json<Record<string, string>>();
+    expect(list["metadata-url"]).toBe("/public/composer/p2/%package%.json");
+    const p2 = await anonymous("/public/composer/p2/acme/lib.json");
+    expect(p2.status).toBe(200);
+    const body = await p2.json<{ packages: Record<string, { dist: { url: string } }[]> }>();
+    const dist = underPublic(body.packages["acme/lib"]?.[0]?.dist.url);
+    expect((await anonymous(dist)).status).toBe(302);
+  });
+});

@@ -459,6 +459,20 @@ export function rebaseUrl(url: string, base: string): string {
 }
 
 /**
+ * The path of a base URL without a trailing slash, for root-relative URLs: `""` for
+ * `https://registry.example`, `/public` for `https://registry.example/public`.
+ */
+export function basePath(base: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(base);
+  } catch {
+    return "";
+  }
+  return parsed.pathname.replace(/\/+$/, "");
+}
+
+/**
  * The archive of a version: the file with role `archive`, or the only file when it has no
  * role; `null` when there is none (or more than one with role `archive`).
  */

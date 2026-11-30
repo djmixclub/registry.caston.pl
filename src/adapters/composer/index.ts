@@ -9,10 +9,13 @@ import { isValidRange, satisfies } from "../../core/semver";
 import { fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
+  basePath,
+  rebaseUrl,
   type Adapter,
   type Dependency,
   type IndexContext,
   type IndexFile,
+  type ListingContext,
   type Manifest,
   type ManifestFile,
   type NativeRoute,
@@ -298,9 +301,33 @@ function route(req: Request, url: URL): NativeRoute | null {
   return null;
 }
 
-function buildListing(packages: string[]): unknown {
+/**
+ * A stored `p2` file with every `dist.url` moved under `base` (docs/api.md 13). Minified entries
+ * without a `dist` inherit the previous one's, which is rebased already.
+ */
+function rebaseIndex(body: unknown, base: string): unknown {
+  if (!isRecord(body) || !isRecord(body.packages)) return body;
+  const rebaseEntry = (entry: unknown): unknown =>
+    isRecord(entry) && isRecord(entry.dist) && typeof entry.dist.url === "string"
+      ? { ...entry, dist: { ...entry.dist, url: rebaseUrl(entry.dist.url, base) } }
+      : entry;
+  const packages = Object.fromEntries(
+    Object.entries(body.packages).map(([name, entries]) => [
+      name,
+      Array.isArray(entries) ? entries.map(rebaseEntry) : entries,
+    ]),
+  );
+  return { ...body, packages };
+}
+
+/**
+ * `packages.json`. `metadata-url` is root-relative, so under `/public` (docs/api.md 13) it names
+ * `/public/composer/p2/…` to keep anonymous clients off the private route.
+ */
+function buildListing(packages: string[], ctx?: ListingContext): unknown {
+  const prefix = ctx?.public === true ? basePath(ctx.publicUrl) : "";
   return {
-    "metadata-url": "/composer/p2/%package%.json",
+    "metadata-url": `${prefix}/composer/p2/%package%.json`,
     "available-packages": [...packages].sort(),
     packages: [],
   };
@@ -460,6 +487,7 @@ export const composerAdapter: Adapter = {
   buildIndex,
   route,
   buildListing,
+  rebaseIndex,
   filterIndex,
   fileUrl: (m, _file, publicUrl) => distUrl(publicUrl, m.name, m.version),
   versionUrl: (m, publicUrl) => distUrl(publicUrl, m.name, m.version),
