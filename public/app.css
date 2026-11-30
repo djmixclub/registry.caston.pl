@@ -2881,10 +2881,6 @@ table.secrets td.description {
   margin: 0.25rem 0.25rem 0 0;
 }
 
-.public-dependencies td {
-  vertical-align: top;
-}
-
 /* The public packages under the sign-in card. */
 .public-packages {
   margin-top: 1.5rem;
@@ -2914,4 +2910,64 @@ table.secrets td.description {
 /* A consumer's packages seen only because they are public. */
 .pkg-public-hint {
   margin: 0.25rem 0 0.5rem;
+}
+
+/* The dependency review of a public registry: one row per dependency. */
+.dep-list {
+  margin-top: var(--space-2);
+}
+
+.dep-row .dep-main:hover {
+  border-color: transparent;
+}
+
+.dep-main .pkg-name {
+  flex: 0 1 auto;
+}
+
+.dep-meta {
+  flex-basis: 100%;
+}
+
+.dep-choose {
+  display: inline-block;
+}
+
+.dep-choose > summary {
+  display: inline-block;
+  cursor: pointer;
+  list-style: none;
+}
+
+.dep-choose > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dep-choose-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.dep-public {
+  margin-top: var(--space-3);
+}
+
+.dep-help {
+  margin-top: var(--space-3);
+}
+
+.dep-help > summary {
+  cursor: pointer;
+}
+
+/* "How to use this registry" on a public registry's list. */
+.public-howto {
+  margin-bottom: var(--space-4);
+}
+
+.public-howto > summary {
+  cursor: pointer;
+  font-weight: 600;
 }

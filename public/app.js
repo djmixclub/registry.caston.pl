@@ -520,7 +520,7 @@
 // row is opened while a filter is active.
 (function () {
   const page = document.body.getAttribute("data-page");
-  if (page !== "packages" && page !== "credentials") return;
+  if (page !== "packages" && page !== "credentials" && page !== "site") return;
   const bar = document.querySelector("[data-pkg-filter]");
   const list = document.querySelector("[data-pkg-list]");
   if (!bar || !list) return;

@@ -121,16 +121,16 @@ describe("the page of one public registry", () => {
     expect(danger).toContain('<a href="/admin/public">Public registries</a>');
   });
 
-  it("offers Add to public for what is not public yet, with what requires it", () => {
+  it("lists the dependencies that are not public with Make public, the others collapsed", () => {
     const html = registry({
       dependencies: [
         {
           eco: "npm",
           name: "@acme/http",
-          constraints: ['>=1 <2 "x"'],
+          constraints: ['>=1 <2 "x"', "^1.4"],
           versions: ["1.4.0"],
           missing: ["1.4.0"],
-          addable: ['>=1 <2 "x"'],
+          addable: ['>=1 <2 "x"', "^1.4"],
           requiredBy: ["@acme/sdk"],
         },
         {
@@ -144,12 +144,19 @@ describe("the page of one public registry", () => {
         },
       ],
     });
-    expect(html).toContain("<th>Required by</th>");
+    expect(html).toContain('<span class="badge warn">1 not public</span>');
     expect(html).toContain('<a href="/packages/npm/%40acme%2Fsdk">@acme/sdk</a>');
     expect(html).toContain('action="/admin/public/add"');
-    expect(html).toContain('value="&gt;=1 &lt;2 &quot;x&quot;"');
-    expect(html).toContain('aria-label="Add @acme/http &gt;=1 &lt;2 &quot;x&quot; to public"');
-    expect(html).toContain('<span class="badge">public</span>');
+    // One "Make public" posts every required constraint; "Choose versions…" offers each alone.
+    expect(html).toContain(
+      '<input type="hidden" name="versions" value="&gt;=1 &lt;2 &quot;x&quot;"><input type="hidden" name="versions" value="^1.4">',
+    );
+    expect(html).toContain(">Make public</button>");
+    expect(html).toContain("Choose versions…");
+    expect(html).toContain("Only <code>^1.4</code>");
+    expect(html).toMatch(
+      /<summary><span class="pkg-group-name">Already public<\/span> <span class="pkg-group-count">1<\/span>/,
+    );
   });
 
   it("keeps the ecosystem of a grant for an ecosystem disabled since", () => {

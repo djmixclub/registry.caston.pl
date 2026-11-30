@@ -58,10 +58,11 @@ function row(
   actions?: RowActions,
   groups: readonly string[] = [],
   select = false,
+  badges = true,
 ): SafeHtml {
   const link = markup`<a class="pkg-link" href="${packageHref(view.eco, view.name)}">
 ${ecoBadge(view.eco)}
-<span class="pkg-name">${view.name}</span>${publicBadges(view)}
+<span class="pkg-name">${view.name}</span>${badges ? publicBadges(view) : ""}
 <span class="pkg-meta"><span>${plural(view.versions.length, "version")}</span>${latest(view)}</span>
 </a>`;
   const end =
@@ -87,7 +88,7 @@ interface EcoCount {
  * plain comparison: `localeCompare` with a locale builds an `Intl.Collator` on every call,
  * which costs milliseconds of CPU in a Worker and the CPU time of a request is limited.
  */
-function ecosystemsOf(packages: readonly PackageSummary[]): EcoCount[] {
+export function ecosystemsOf(packages: readonly PackageSummary[]): EcoCount[] {
   const counts = new Map<Eco, number>();
   for (const p of packages) counts.set(p.eco, (counts.get(p.eco) ?? 0) + 1);
   const label = (eco: Eco) => ECO_NAMES[eco].toLowerCase();
@@ -293,6 +294,8 @@ export interface ListOptions {
   organize?: Organize;
   /** Packages seen only through the public grants: a section of their own, after the rest. */
   publicOnly?: readonly PackageSummary[];
+  /** Leave out the "public: …" badges (a public registry's own list, where all are public). */
+  noPublicBadges?: boolean;
 }
 
 /**
@@ -320,6 +323,7 @@ export function packageList(
   const ecos = ecosystems.length;
   const lead = `${plural(everything.length, "package")}${ecos > 1 ? ` in ${ecos} ecosystems` : ""}. ${hint}`;
   const { organize } = options;
+  const badges = options.noPublicBadges !== true;
   const rowActions = organize === undefined ? actions : undefined;
   const select = organize !== undefined;
   const split = grouped(state, sorted, options.keepEmptyGroups === true, showHidden);
@@ -334,35 +338,36 @@ export function packageList(
 <summary><span class="pkg-group-name">Public packages</span> <span class="pkg-group-count">${publicOnly.length}</span></summary>
 <p class="hint pkg-public-hint">Open to anyone; your credential includes the public packages, so its token installs them too.</p>
 <ul class="pkg-list">
-${publicOnly.map((view) => row(view, rowActions, [PUBLIC_SECTION], select))}
+${publicOnly.map((view) => row(view, rowActions, [PUBLIC_SECTION], select, badges))}
 </ul>
 </details>`;
   if (split === null || options.groups === undefined) {
     list =
       publicSection === ""
         ? markup`<ul class="pkg-list" data-pkg-list>
-${sorted.map((view) => row(view, rowActions, [], select))}
+${sorted.map((view) => row(view, rowActions, [], select, badges))}
 </ul>`
         : markup`<div class="pkg-grouped" data-pkg-list>
 ${
   sorted.length === 0
     ? ""
     : markup`<ul class="pkg-list">
-${sorted.map((view) => row(view, rowActions, [], select))}
+${sorted.map((view) => row(view, rowActions, [], select, badges))}
 </ul>`
 }
 ${publicSection}
 </div>`;
   } else {
     choices = groupChoicesOf(split);
-    const rowOf = (view: PackageSummary, chain: string[]) => row(view, rowActions, chain, select);
+    const rowOf = (view: PackageSummary, chain: string[]) =>
+      row(view, rowActions, chain, select, badges);
     const ungrouped =
       split.ungrouped.length === 0
         ? ""
         : markup`<details class="pkg-group pkg-ungrouped" open data-group-section>
 <summary><span class="pkg-group-name">Ungrouped</span> <span class="pkg-group-count">${split.ungrouped.length}</span></summary>
 <ul class="pkg-list">
-${split.ungrouped.map((view) => row(view, rowActions, [UNGROUPED], select))}
+${split.ungrouped.map((view) => row(view, rowActions, [UNGROUPED], select, badges))}
 </ul>
 </details>`;
     list = markup`<div class="pkg-grouped" data-pkg-list>

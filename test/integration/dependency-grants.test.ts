@@ -79,9 +79,9 @@ describe("a credential's dependency grants", () => {
 
 describe("public dependency grants", () => {
   it("are left out of the public list, and listed under the public package", async () => {
-    const home = await (await call("GET", "/")).text();
-    expect(home).toContain(">acme/app<");
-    expect(home).not.toContain(">acme/core<");
+    const list = await (await call("GET", "/packages")).text();
+    expect(list).toContain('<span class="pkg-name">acme/app</span>');
+    expect(list).not.toContain('<span class="pkg-name">acme/core</span>');
     const page = await (await call("GET", "/packages/composer/acme%2Fapp")).text();
     expect(page).toContain('href="/packages/composer/acme%2Fcore"');
     expect((await call("GET", "/packages/composer/acme%2Fcore")).status).toBe(200);

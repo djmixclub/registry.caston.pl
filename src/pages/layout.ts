@@ -135,7 +135,7 @@ ${updateFlag(ctx)}<span>Signed in as <strong>${user.project}</strong> ${user.rol
 <button type="submit" class="link">Log out</button>
 </form>`;
   return markup`<header class="site-header">
-<a class="brand" href="${homeHref(ctx)}">${CUBE_ICON}<span>${ctx.host}</span></a>
+<a class="brand" href="${homeHref(ctx)}">${CUBE_ICON}<span>${ctx.site ?? ctx.host}</span></a>
 ${nav}
 ${account}
 </header>`;

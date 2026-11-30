@@ -160,3 +160,27 @@ describe("the list of public registries", () => {
     expect(after).toContain('<span class="badge">off</span>');
   });
 });
+
+describe("Make public", () => {
+  it("adds one dependency grant per constraint posted", async () => {
+    await writePublicGrants(env, [
+      { eco: "composer", package: "acme/app", versions: "*", transitive: false },
+    ]);
+    const res = await exports.default.fetch(
+      new Request(`${ORIGIN}/admin/public/add`, {
+        method: "POST",
+        headers: {
+          cookie: adminCookie,
+          origin: ORIGIN,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: "eco=composer&package=acme%2Fcore&versions=%5E1.0&versions=%5E1.2",
+        redirect: "manual",
+      }),
+    );
+    expect(res.status).toBe(303);
+    const grants = await readPublicGrants(env, { fresh: true });
+    expect(grants.map((g) => g.versions)).toEqual(["*", "^1.0", "^1.2"]);
+    expect(grants.slice(1).every((g) => g.dependency === true)).toBe(true);
+  });
+});

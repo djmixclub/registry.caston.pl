@@ -87,6 +87,7 @@ import {
   updateGroup,
   writeGroups,
   type PackageGroups,
+  isPackageHidden,
 } from "./core/groups";
 import { mayModify } from "./core/modify";
 import {
@@ -1191,18 +1192,32 @@ const adminDefaultRegistry = adminRoute(async (r, _identity, ctx) =>
 const addPublicPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
   try {
-    const added = await addPublicGrant(
-      r.env,
-      (form.get("eco") ?? "").trim(),
-      (form.get("package") ?? "").trim(),
-      (form.get("versions") ?? "").trim(),
-    );
+    // "Make public" names every constraint the packages require: one grant each.
+    let added = false;
+    for (const versions of formVersions(form)) {
+      added =
+        (await addPublicGrant(
+          r.env,
+          (form.get("eco") ?? "").trim(),
+          (form.get("package") ?? "").trim(),
+          versions,
+        )) || added;
+    }
     return redirect(`${DEFAULT_REGISTRY_HREF}?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
     return registryView(r, ctx, undefined, { error: err.message }, err.status);
   }
 });
+
+/** The `versions` of an "Add to public" form: one or more constraints, `*` when none. */
+function formVersions(form: URLSearchParams): string[] {
+  const all = form
+    .getAll("versions")
+    .map((v) => v.trim())
+    .filter((v) => v !== "");
+  return all.length === 0 ? ["*"] : [...new Set(all)];
+}
 
 /** The hosts of a form field, separated by spaces, commas or lines. */
 function formHosts(form: URLSearchParams): string[] {
@@ -1244,14 +1259,18 @@ const addRepositoryGrantPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
   const id = r.params.id ?? "";
   try {
-    const added = await addRepositoryGrant(
-      r.env,
-      id,
-      (form.get("eco") ?? "").trim(),
-      (form.get("package") ?? "").trim(),
-      (form.get("versions") ?? "").trim(),
-    );
-    if (added === null) return notFoundPage(ctx);
+    let added: boolean | null = false;
+    for (const versions of formVersions(form)) {
+      const one = await addRepositoryGrant(
+        r.env,
+        id,
+        (form.get("eco") ?? "").trim(),
+        (form.get("package") ?? "").trim(),
+        versions,
+      );
+      if (one === null) return notFoundPage(ctx);
+      added = one || added;
+    }
     return redirect(`${repositoryHref(id)}?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
@@ -1756,6 +1775,7 @@ const routes = new Router<PanelHandler>()
   .add("POST", "/admin/bucket/accept", acceptBucketPost)
   .add("POST", "/logout", logout)
   .add("POST", "/first-run", firstRun)
+  .add("GET", "/packages", publicPackagesView)
   .add("GET", "/packages/:eco/:name", packageView)
   .add("GET", "/packages/:eco/:name/:version", versionView)
   .add("GET", "/packages/:eco/:name/:version/files/:file", download)
@@ -1839,13 +1859,45 @@ export async function handlePanel(
 // Public repositories on domains of their own
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * The packages of a public list without those in hidden groups (groups organise the lists and
+ * their names stay internal, so a public list is never grouped).
+ */
+async function visiblePublicPackages(
+  r: PanelRequest,
+  packages: readonly PackageSummary[],
+): Promise<PackageSummary[]> {
+  const groups = await readGroups(r.env);
+  return packages.filter((p) => !isPackageHidden(groups, p.eco, p.name));
+}
+
+/**
+ * `GET /packages` on this registry's own host: the default public registry's packages for a
+ * visitor without a session; a signed-in user goes to its own list, `/`, and so does anyone
+ * while the default registry is off.
+ */
+async function publicPackagesView(r: PanelRequest): Promise<Response> {
+  if ((await sessionOf(r)) !== null) return redirect("/");
+  const packages = await publicPackagesFor(r);
+  if (packages === undefined) return redirect("/");
+  return htmlResponse(
+    publicSitePage(r.ctx, {
+      name: "Public packages",
+      packages: await visiblePublicPackages(r, packages),
+      base: `${publicUrl(r.env, r.request)}/public`,
+    }),
+  );
+}
+
 /** What a public repository's host serves besides its protocols: its pages, for anyone. */
 const siteRoutes = new Router<
   (r: PanelRequest, visitor: AccessIdentity) => Promise<Response | null>
 >()
   .add("GET", "/", async (r, visitor) => {
-    const packages = await listPackageSummaries(r.env, visitor);
-    return htmlResponse(publicSitePage(r.ctx, packages));
+    const packages = await visiblePublicPackages(r, await listPackageSummaries(r.env, visitor));
+    return htmlResponse(
+      publicSitePage(r.ctx, { name: r.ctx.site ?? r.ctx.host, packages, base: r.url.origin }),
+    );
   })
   .add("GET", "/packages/:eco/:name", (r, visitor) => publicPackageView(r, visitor, r.ctx))
   .add("GET", "/packages/:eco/:name/:version", (r, visitor) => publicVersionView(r, visitor, r.ctx))
@@ -1880,7 +1932,10 @@ export async function handlePublicSitePanel(
     htmlResponse(messagePage(ctx, "Not found", "This package or version is not public here."), 404);
   let response: Response;
   if (ctx.bucketProblem !== undefined || site.grants.length === 0) {
-    response = url.pathname === "/" ? htmlResponse(publicSitePage(ctx, [])) : notFound();
+    response =
+      url.pathname === "/"
+        ? htmlResponse(publicSitePage(ctx, { name: site.name, packages: [], base: url.origin }))
+        : notFound();
   } else {
     const r: PanelRequest = {
       request,

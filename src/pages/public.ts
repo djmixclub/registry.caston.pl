@@ -229,47 +229,77 @@ ${grantsFieldset(rowEcosystems(data), rows, "read", "public-grants", false, { tr
  * The entry points of the first base, once; the other hosts of a repository serve the same,
  * so they are only named.
  */
-function entryPoints(ecosystems: readonly Eco[], bases: readonly string[]): SafeHtml {
-  const [base = "", ...others] = bases;
+/** The entry point of each ecosystem on one base, as a table (also on the public pages). */
+export function entryPointsTable(ecosystems: readonly Eco[], base: string): SafeHtml {
   const rows = ecosystems.map(
     (eco) =>
       markup`<tr><th>${ECO_NAMES[eco]}</th><td><code>${publicEntryPoint(eco, base)}</code></td></tr>`,
   );
+  return markup`<table class="kv"><tbody>${rows}</tbody></table>`;
+}
+
+function entryPoints(ecosystems: readonly Eco[], bases: readonly string[]): SafeHtml {
+  const [base = "", ...others] = bases;
   const also =
     others.length === 0
       ? ""
       : markup`<p class="hint">Also served on ${others.map((o, i) => markup`${i === 0 ? "" : ", "}<code>${o}</code>`)}.</p>`;
   return markup`<p class="hint">Anonymous clients configure these URLs without credentials; each package page shows the exact configuration.</p>
-<div class="box"><table class="kv"><tbody>${rows}</tbody></table></div>
+<div class="box">${entryPointsTable(ecosystems, base)}</div>
 ${also}`;
 }
 
-function addButtons(dep: PublicDependencyRow, action: string): SafeHtml {
-  return markup`${dep.addable.map(
-    (constraint) => markup`<form class="inline-form" method="post" action="${action}">
+/** A form that adds dependency grants for `constraints` of a dependency ("Add to public"). */
+function addForm(
+  dep: PublicDependencyRow,
+  action: string,
+  constraints: readonly string[],
+  label: SafeHtml | string,
+  style: string,
+): SafeHtml {
+  return markup`<form class="inline-form" method="post" action="${action}">
 <input type="hidden" name="eco" value="${dep.eco}">
 <input type="hidden" name="package" value="${dep.name}">
-<input type="hidden" name="versions" value="${constraint}">
-<button type="submit" class="secondary small" aria-label="Add ${dep.name} ${constraint} to public">Add to public: <code>${constraint}</code></button>
-</form>`,
-  )}`;
+${constraints.map((c) => markup`<input type="hidden" name="versions" value="${c}">`)}
+<button type="submit" class="${style}" aria-label="Make ${dep.name} ${constraints.join(", ")} public">${label}</button>
+</form>`;
 }
 
+/** One dependency as a row: what needs it and which versions, and what can be done. */
 function dependencyRow(dep: PublicDependencyRow, action: string): SafeHtml {
-  const status =
-    dep.missing.length === 0
-      ? markup`<span class="badge">public</span>`
-      : markup`<span class="badge warn">not public: ${dep.missing.join(", ")}</span>`;
-  return markup`<tr>
-<td>${ecoBadge(dep.eco)} <a href="${packageHref(dep.eco, dep.name)}">${dep.name}</a></td>
-<td>${dep.requiredBy.map((by, i) => markup`${i === 0 ? "" : ", "}<a href="${packageHref(dep.eco, by)}">${by}</a>`)}</td>
-<td>${dep.constraints.map((c) => markup`<code>${c}</code> `)}</td>
-<td>${dep.versions.join(", ")}</td>
-<td>${status}${dep.missing.length === 0 ? "" : addButtons(dep, action)}</td>
-</tr>`;
+  const missing = dep.missing.length > 0;
+  const versions =
+    dep.missing.length <= 3 ? dep.missing.join(", ") : `${dep.missing.length} versions`;
+  const status = missing
+    ? markup`<span class="badge warn" title="${dep.missing.join(", ")}">not public: ${versions}</span>`
+    : markup`<span class="badge">public</span>`;
+  const actions =
+    !missing || dep.addable.length === 0
+      ? markup``
+      : markup`<div class="pkg-actions">
+${addForm(dep, action, dep.addable, "Make public", "small")}
+${
+  dep.addable.length > 1
+    ? markup`<details class="dep-choose"><summary class="button secondary small">Choose versions…</summary>
+<div class="dep-choose-list">${dep.addable.map((c) => addForm(dep, action, [c], markup`Only <code>${c}</code>`, "secondary small"))}</div>
+</details>`
+    : ""
+}
+</div>`;
+  return markup`<li class="pkg-row with-actions dep-row">
+<div class="pkg-link dep-main">
+${ecoBadge(dep.eco)}
+<span class="pkg-name"><a href="${packageHref(dep.eco, dep.name)}">${dep.name}</a></span>
+${status}
+<span class="pkg-meta dep-meta">Needed by ${dep.requiredBy.map((by, i) => markup`${i === 0 ? "" : ", "}<a href="${packageHref(dep.eco, by)}">${by}</a>`)} · requires ${dep.constraints.map((c, i) => markup`${i === 0 ? "" : ", "}<code>${c}</code>`)}</span>
+</div>${actions}
+</li>`;
 }
 
-/** What the public versions depend on, under the grants; nothing when there is nothing. */
+/**
+ * What the public versions depend on, under the grants: the dependencies that are not public
+ * yet as rows with "Make public", the public ones collapsed; nothing when there is nothing.
+ */
 function dependencies(data: RegistryPageData, action: string): SafeHtml {
   if (!data.dependenciesKnown) {
     return markup`<section class="section" aria-labelledby="public-dependencies">
@@ -278,18 +308,27 @@ function dependencies(data: RegistryPageData, action: string): SafeHtml {
 </section>`;
   }
   if (data.dependencies.length === 0) return markup``;
-  const missing = data.dependencies.filter((d) => d.missing.length > 0).length;
-  const lead =
-    missing === 0
-      ? "Every version the public versions depend on is public too."
-      : `${plural(missing, "package")} the public versions depend on ${missing === 1 ? "is" : "are"} not public yet, so anonymous installs can fail. Grants open no dependencies unless "transitive" is ticked: "Add to public" opens one dependency at a time, as a dependency grant.`;
+  const missing = data.dependencies.filter((d) => d.missing.length > 0);
+  const present = data.dependencies.filter((d) => d.missing.length === 0);
+  const open =
+    missing.length === 0
+      ? markup`<p class="hint">Every dependency of the public packages is public.</p>`
+      : markup`<p class="hint">Anonymous installs of the packages that need these can fail until they are public too.</p>
+<ul class="pkg-list dep-list">${missing.map((dep) => dependencyRow(dep, action))}</ul>`;
+  const done =
+    present.length === 0
+      ? ""
+      : markup`<details class="pkg-group dep-public">
+<summary><span class="pkg-group-name">Already public</span> <span class="pkg-group-count">${present.length}</span></summary>
+<ul class="pkg-list dep-list">${present.map((dep) => dependencyRow(dep, action))}</ul>
+</details>`;
   return markup`<section class="section" aria-labelledby="public-dependencies">
-<h2 id="public-dependencies">Dependencies</h2>
-<p class="hint">${lead}</p>
-<div class="box table-box"><table class="credentials public-dependencies">
-<thead><tr><th>Package</th><th>Required by</th><th>Constraints</th><th>Versions they admit</th><th>Anonymous access</th></tr></thead>
-<tbody>${data.dependencies.map((dep) => dependencyRow(dep, action))}</tbody>
-</table></div>
+<h2 id="public-dependencies">Dependencies ${missing.length === 0 ? "" : markup`<span class="badge warn">${missing.length} not public</span>`}</h2>
+${open}
+${done}
+<details class="hint dep-help"><summary>How this works</summary>
+<p>A grant opens no dependencies unless its "transitive" box is ticked, so nothing private becomes public without being named. "Make public" adds a dependency grant for exactly the versions the packages require; a dependency grant is listed under the packages that need it, not on its own.</p>
+</details>
 </section>`;
 }
 

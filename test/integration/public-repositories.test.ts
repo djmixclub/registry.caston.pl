@@ -152,7 +152,8 @@ describe("a public repository on its own host", () => {
     expect(home.status).toBe(200);
     const html = await home.text();
     expect(html).toContain("<h1>Acme SDK</h1>");
-    expect(html).toContain('<a href="/packages/composer/acme%2Fsdk">acme/sdk</a>');
+    expect(html).toContain('<a class="pkg-link" href="/packages/composer/acme%2Fsdk">');
+    expect(html).toContain('<span class="pkg-name">acme/sdk</span>');
     expect(html).not.toContain("acme/secret");
     expect(html).not.toContain("Sign in");
     const page = await (await site("/packages/composer/acme%2Fsdk")).text();

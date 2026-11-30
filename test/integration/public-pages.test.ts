@@ -66,9 +66,16 @@ describe("the public package pages", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain("Sign in");
-    expect(html).toContain('<a href="/packages/composer/acme%2Fopen">acme/open</a>');
-    expect(html).toContain('<span class="public-version">1.0.0</span>');
-    expect(html).not.toContain("acme/secret");
+    expect(html).toContain('<a href="/packages">Browse public packages</a>');
+    const list = await visit("/packages");
+    expect(list.status).toBe(200);
+    const listed = await list.text();
+    expect(listed).toContain("<h1>Public packages</h1>");
+    expect(listed).toContain('href="/packages/composer/acme%2Fopen"');
+    expect(listed).toContain("How to use this registry");
+    expect(listed).toContain('data-page="site"');
+    expect(listed).not.toContain("acme/secret");
+    expect(listed).not.toContain("public: default");
   });
 
   it("shows a public package to anyone, with configuration for /public and no token", async () => {
@@ -107,6 +114,7 @@ describe("the public package pages", () => {
       const home = await (await visit("/")).text();
       expect(home).not.toContain("public-packages");
       await expectSignIn("/packages/composer/acme%2Fopen");
+      await expectSignIn("/packages");
     } finally {
       await setPublicGrants(admin, GRANTS);
     }

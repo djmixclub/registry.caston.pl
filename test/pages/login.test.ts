@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { firstRunPage } from "../../src/pages/firstRun";
-import { PUBLIC_LIST_LIMIT, loginCodePage, loginPage } from "../../src/pages/login";
+import { loginCodePage, loginPage } from "../../src/pages/login";
 import { messagePage } from "../../src/pages/message";
 import { publishPage } from "../../src/pages/publish";
 import { loginAuthorization, passwordProblem } from "../../src/panel";
@@ -183,34 +183,21 @@ describe("other pages", () => {
 });
 
 describe("the public packages under the sign-in card", () => {
-  it("lists them with their latest version and a link, below the card", () => {
+  it("say how many there are and link to their list, below the card", () => {
     const page = loginPage(ctx, {
       publicPackages: [
-        { eco: "npm", name: "@acme/sdk", versions: [{ version: "2.0.0" }, { version: "1.0.0" }] },
-        { eco: "cargo", name: "acme-core", versions: [{ version: "1.0.0", yanked: true }] },
+        { eco: "npm", name: "@acme/sdk", versions: [{ version: "2.0.0" }] },
+        { eco: "cargo", name: "acme-core", versions: [{ version: "1.0.0" }] },
+        { eco: "cargo", name: "acme-dep", versions: [{ version: "1.0.0" }], dependency: true },
       ],
     });
-    expect(page).toContain('<h2 id="public-packages">Public packages</h2>');
-    expect(page).toContain("2 packages anyone may install without a token.");
-    expect(page).toContain('<a href="/packages/npm/%40acme%2Fsdk">@acme/sdk</a>');
-    expect(page).toContain('<span class="public-version">2.0.0</span>');
-    expect(page).toContain("1.0.0 (yanked)");
+    expect(page).toContain("2 public packages anyone may install without a token.");
+    expect(page).toContain('<a href="/packages">Browse public packages</a>');
     expect(page.indexOf("public-packages")).toBeGreaterThan(page.indexOf("</section>"));
   });
 
-  it("is left out without public packages", () => {
+  it("are left out without public packages", () => {
     expect(loginPage(ctx)).not.toContain("public-packages");
     expect(loginPage(ctx, { publicPackages: [] })).not.toContain("public-packages");
-  });
-
-  it("lists at most PUBLIC_LIST_LIMIT packages and says how many more there are", () => {
-    const many = Array.from({ length: PUBLIC_LIST_LIMIT + 3 }, (_, i) => ({
-      eco: "npm" as const,
-      name: `@acme/p${i}`,
-      versions: [{ version: "1.0.0" }],
-    }));
-    const page = loginPage(ctx, { publicPackages: many });
-    expect(page.match(/<li>/g)?.length).toBe(PUBLIC_LIST_LIMIT);
-    expect(page).toContain("And 3 more packages.");
   });
 });

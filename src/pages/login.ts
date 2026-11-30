@@ -8,7 +8,7 @@
  */
 
 import type { PackageSummary } from "../core/packages";
-import { ecoBadge, packageHref, plural } from "./catalog";
+import { plural } from "./catalog";
 import { errorMessage, revealable, segmented } from "./components";
 import { markup, type SafeHtml } from "./html";
 import { centredLayout, type PageContext } from "./layout";
@@ -27,33 +27,15 @@ export interface LoginOptions {
   publicPackages?: readonly PackageSummary[];
 }
 
-/** How many public packages the sign-in page lists at most. */
-export const PUBLIC_LIST_LIMIT = 50;
-
 /**
- * The public packages under the sign-in card (docs/spec.md, Public access): each with its
- * ecosystem, its latest public version and a link to its page, which anyone may open.
+ * The public packages under the sign-in card (docs/spec.md, Public access): how many there are
+ * and a link to their list, `/packages`.
  */
-export function publicPackagesList(all: readonly PackageSummary[]): SafeHtml {
-  // Packages made public as dependencies of others are listed under those packages only.
-  const packages = all.filter((p) => p.dependency !== true);
-  if (packages.length === 0) return markup``;
-  const shown = packages.slice(0, PUBLIC_LIST_LIMIT);
-  const more = packages.length - shown.length;
-  const rows = shown.map((p) => {
-    // Highest first, as the package lists have them.
-    const latest = p.versions[0];
-    const version =
-      latest === undefined
-        ? ""
-        : markup` <span class="public-version">${latest.version}${latest.yanked === true ? " (yanked)" : ""}</span>`;
-    return markup`<li>${ecoBadge(p.eco)} <a href="${packageHref(p.eco, p.name)}">${p.name}</a>${version}</li>`;
-  });
-  return markup`<section class="public-packages" aria-labelledby="public-packages">
-<h2 id="public-packages">Public packages</h2>
-<p class="sub">${plural(packages.length, "package")} anyone may install without a token.</p>
-<ul class="public-list">${rows}</ul>
-${more > 0 ? markup`<p class="sub">And ${plural(more, "more package")}.</p>` : ""}
+export function publicPackagesLink(all: readonly PackageSummary[]): SafeHtml {
+  const count = all.filter((p) => p.dependency !== true).length;
+  if (count === 0) return markup``;
+  return markup`<section class="public-packages" aria-label="Public packages">
+<p>${plural(count, "public package")} anyone may install without a token. <a href="/packages">Browse public packages</a></p>
 </section>`;
 }
 
@@ -88,7 +70,7 @@ ${revealable(markup`<input id="token" name="token" type="password" class="mono" 
       page: "login",
       ...(options.publicPackages === undefined
         ? {}
-        : { after: publicPackagesList(options.publicPackages) }),
+        : { after: publicPackagesLink(options.publicPackages) }),
     },
   );
 }
