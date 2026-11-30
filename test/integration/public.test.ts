@@ -477,4 +477,14 @@ describe("URLs of the anonymous entry point", () => {
     const dist = underPublic(body.packages["acme/lib"]?.[0]?.dist.url);
     expect((await anonymous(dist)).status).toBe(302);
   });
+
+  it("keeps npm on /public: tarball URLs of the packument and of one version", async () => {
+    const res = await anonymous("/public/npm/@acme%2fopen");
+    expect(res.status).toBe(200);
+    const body = await res.json<{ versions: Record<string, { dist: { tarball: string } }> }>();
+    const tarball = underPublic(body.versions["1.0.0"]?.dist.tarball);
+    expect((await anonymous(tarball)).status).toBe(302);
+    const one = await anonymous("/public/npm/@acme%2fopen/latest");
+    underPublic((await one.json<{ dist: { tarball: string } }>()).dist.tarball);
+  });
 });

@@ -16,6 +16,7 @@ import {
 import { encodePackageName, fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
+  rebaseUrl,
   type Adapter,
   type Dependency,
   type IndexContext,
@@ -232,6 +233,23 @@ function buildIndex(name: string, manifests: Manifest[], ctx: IndexContext): Ind
     [REQUESTED_TAGS]: Object.fromEntries(entries.map((e) => [e.version, e.tag])),
   };
   return [{ key: packumentKey(name), body: JSON.stringify(body), contentType: JSON_TYPE }];
+}
+
+/**
+ * A stored packument with every `dist.tarball` moved under `base`, for requests under `/public`
+ * (docs/api.md 13).
+ */
+function rebaseIndex(body: unknown, base: string): unknown {
+  if (!isRecord(body) || !isRecord(body.versions)) return body;
+  const versions = Object.fromEntries(
+    Object.entries(body.versions).map(([version, entry]) => [
+      version,
+      isRecord(entry) && isRecord(entry.dist) && typeof entry.dist.tarball === "string"
+        ? { ...entry, dist: { ...entry.dist, tarball: rebaseUrl(entry.dist.tarball, base) } }
+        : entry,
+    ]),
+  );
+  return { ...body, versions };
 }
 
 /**
@@ -461,6 +479,7 @@ export const npmAdapter: Adapter = {
   parseManifest,
   fileKey: (m, file) => fileKey("npm", m.name, m.version, file.name),
   buildIndex,
+  rebaseIndex,
   route,
   filterIndex,
   fileUrl: (m, _file, publicUrl) => tarballUrl(publicUrl, m.name, m.version),
