@@ -241,9 +241,12 @@ way, and a login token carries only the role it was approved for (2.6). A cookie
 never carries `publish`.
 
 A `read` credential with `include_public: true` (6.13, 6.15) reads with its own `read` grants
-plus the public grants (6.24), as stored: on the native read protocols, in the package
-listing (6.6) and in the generic feed. `whoami` and the credentials API show only its own
-grants. Without the `read` role the flag has no effect and is always `false`. Requests under
+plus the public grants (6.24), as stored: on the native read protocols (sections 8–12) and in
+the package listings (6.6, 6.7). It applies only when the authenticating secret's scope includes
+`read`; it changes nothing for `admin` (which sees everything), for the listings of `yank` and
+`delete` and for login tokens limited to `scopes` or `ops`. `whoami` reports the flag (6.3);
+it and the credentials API show only the credential's own grants. Without the `read` role the
+flag has no effect and is always `false`. Requests under
 `/public/…` (section 13) are never authenticated.
 
 Credential records are cached in the Worker isolate for 60 seconds. A deleted credential, an
@@ -583,8 +586,8 @@ interface PublicAccess {
 interface PublicDependency {
   eco: Eco;
   name: string; // a package of this registry that a public version depends on, directly or not
-  constraints: string[]; // the declared constraints that lead to it, distinct, as written
-  versions: string[]; // the versions those constraints admit, highest first
+  constraints: string[]; // the declared constraints that lead to it, distinct, as written (maven: see 5.3)
+  versions: string[]; // the versions those constraints admit, highest first; never empty
   missing: string[]; // the subset anonymous clients cannot reach yet, highest first; [] = all public
 }
 ```
@@ -706,7 +709,8 @@ packages depend on, as long as they are in this registry:
   `{ "<dependency>": ["<constraint>", "<constraint>"] }`, and a version satisfying any of them
   is allowed. It is computed from the effective `read` grants (with `include_public`, the
   public grants too, 2.4; for the anonymous identity of section 13, the public grants alone)
-  and cached per credential, and once for the anonymous identity, in the
+  and cached per credential, and once for the anonymous identity (under a key outside the
+  project namespace, so no credential can share it), in the
   Cache API for 60 seconds, with no invalidation and nothing stored in KV, so grant changes and
   new publications take up to 60 seconds to show in transitive access.
 
@@ -776,14 +780,17 @@ Any role. Response `200`:
   "roles": ["read"],
   "access": {
     "read": [{ "eco": "npm", "package": "@acme/sdk", "versions": "^2.0", "transitive": true }]
-  }
+  },
+  "include_public": false
 }
 ```
 
 `roles` are the roles this token may use: the credential's roles within the scope of the secret
 that authenticated the request. `access` has one list of grants per such role (`read`,
 `publish`, `yank`, `delete`); it has no key for a role the token may not use, and is `{}` for a
-token that has only `admin`. `kind` and `grants` are the legacy view: `admin` and `[]` when the
+token that has only `admin`. `include_public` is `true` when the token reads with the public
+grants too (2.4): the credential has the flag and the token may use `read`; `access.read` still
+lists only the credential's own grants. `kind` and `grants` are the legacy view: `admin` and `[]` when the
 token may administer, otherwise `read` and its grants when it may read, otherwise `publish`,
 `yank` or `delete` (in that order) and its grants.
 
@@ -1895,12 +1902,13 @@ credentials with `include_public` (2.4). An empty list means public access is of
 `/public/…` path answers `404`. `dependencies` is computed like the closure of 5.3 from the
 versions the public grants cover explicitly, whatever their `transitive` says: every package of
 the registry those versions depend on, directly or indirectly, with the constraints that lead to
-it and the versions they admit, sorted by `eco` and `name`. `missing` lists the versions that
+it and the versions they admit, sorted by `eco` and `name`. A package whose constraints admit no
+stored version is left out, and so are disabled ecosystems. `missing` lists the versions that
 anonymous clients cannot reach (not covered by a public grant nor by the closure of a public
-grant with `transitive: true`); a public package with a dependency in `missing` fails to install
-anonymously. The response reflects the stored value at once; anonymous requests and
-`include_public` credentials see a change within about two minutes (isolate cache and closure
-cache, 60 seconds each).
+grant with `transitive: true`); an anonymous install of a public package may fail when its
+resolver picks a version in `missing`. While the bucket check fails (6.23), `dependencies` is
+`[]`. The response reflects the stored value at once; anonymous requests and `include_public`
+credentials see a change up to 60 seconds on a warm isolate plus KV propagation (about 60 seconds), and another 60 seconds for versions opened through a grant with `transitive: true`.
 
 ### 6.25 `PUT /api/v1/public-access`
 
@@ -1911,7 +1919,10 @@ Role `admin`. Replaces the public grants.
 ```
 
 `grants` (required) is validated like credential grants (5.1), except that `transitive`
-defaults to `false`; the Worker stores it explicitly. Any other field is `400 invalid_request`.
+defaults to `false`; the Worker stores it explicitly. `dependencies` is accepted and ignored, so a
+`GET` response can be sent back after editing its grants; any other field is
+`400 invalid_request`. The whole list is replaced: of two concurrent writes, the last one wins.
+It works while the bucket check fails, so an admin can always turn public access off.
 Response `200`: the new `PublicAccess` (6.24). Errors: `400 invalid_request`.
 
 ## 7. Client behaviour
@@ -2021,10 +2032,12 @@ Every publish follows these steps:
 
 `sreg generic get <name> [<version>|<range>|latest] [--label k=v]... [--sole] [--out <dir>] [--prerelease]`:
 
-Without a token (no `--token`, no `REGISTRY_TOKEN`, no `--login`), the CLI reads the public feed
-instead: every path below starts with `/public/generic/` rather than `/generic/` (section 13), no
-`Authorization` header is sent, and a `404` means the package or version is not public (or does
-not exist).
+Without a token (no `--token`, no non-empty `REGISTRY_TOKEN`, no `--oidc` and no `--login`), the
+CLI reads the public feed instead: every path below starts with `/public/generic/` rather than
+`/generic/` (section 13), no `Authorization` header is sent, the CLI says so on stderr ("no
+token: reading the public feed"), and a `404` means the package or version is not public (or
+does not exist). Before this, a missing token was an error; a job whose token secret is empty
+now reads the public feed and fails with the `404` of a private package instead.
 
 1. `GET /generic/<name>/<version>` for an exact version, or `GET /generic/<name>/latest` (the
    default, with `?channel=prerelease` for `--prerelease`), with one `?label=k:v` per
@@ -2686,8 +2699,9 @@ least one public grant, 6.24): otherwise every `/public/…` path answers `404 n
 ### 13.1 Conventions
 
 - **Paths**: `/public/<eco><rest>` is the request `/<eco><rest>` of sections 8–12 and the spec,
-  for every enabled ecosystem, with the same methods, query parameters, responses and `ETag`s,
-  made by an anonymous identity whose `read` grants are the public grants (6.24); transitive
+  for every enabled ecosystem, with the same methods (those of each protocol: `HEAD` only where
+  the private route has it), query parameters, responses and `ETag`/`If-None-Match` handling
+  (the `ETag` values differ from the private route's, because the URLs in the body do), made by an anonymous identity whose `read` grants are the public grants (6.24); transitive
   access (5.3) follows only the public grants with `transitive: true`. A disabled ecosystem,
   an unknown one, `/public` and `/public/` answer `404 not_found`. The bucket check of the
   native routes applies (`503 bucket_mismatch`, 6.23).
@@ -2707,6 +2721,10 @@ least one public grant, 6.24): otherwise every `/public/…` path answers `404 n
   release `url`s and `Link` headers. Downloads are `302` redirects to presigned `GET` URLs, as
   on the private routes.
 - **Responses**: `Cache-Control: private, no-store` like every native response.
+- **Listings and selectors** only ever see the public packages: the Composer
+  `available-packages`, NuGet search, Swift `identifiers` and the generic list; the generic
+  `?include=yanked`, `?version=`, `latest` and `/-/download` behave as in section 8. Errors that
+  are not about credentials keep their status (a Swift `415`, a generic `409 ambiguous`).
 
 ### 13.2 Per protocol
 

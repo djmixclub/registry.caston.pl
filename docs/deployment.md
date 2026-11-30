@@ -396,19 +396,27 @@ not change.
   that package fail. Tick `transitive` only if you are sure everything the package depends on
   may be public.
 - A consumer who installs both private and public packages keeps using its token on the
-  private URLs: switch on **Include public packages** for its credential (on by default for new
-  credentials) and the public packages appear there too.
-- Removing a grant closes the package within about two minutes; download links already handed
-  out stay valid for up to 15 minutes.
+  private URLs: switch on **Include public packages** for its credential (on by default for
+  credentials created in the panel, off for those created through the API) and the public
+  packages appear there too.
+- Removing a grant closes the package within about a minute (two for packages opened through
+  `transitive`), plus the time KV takes to propagate (about a minute); download links already
+  handed out stay valid for up to 15 minutes.
 - Remove every public grant to turn public access off; every `/public/…` path then answers
   `404`.
 
 Anonymous traffic counts against the same daily request limit as everything else (section 8).
-Before you announce public packages, add a rate-limiting rule in the Cloudflare dashboard of
+Before you announce public packages, add a rate limiting rule in the Cloudflare dashboard of
 your zone (**Security** → **WAF** → **Rate limiting rules**), for example: when the URI path
 starts with `/public/`, at most 300 requests per 10 seconds per IP, then block for 10 seconds.
 Adjust the numbers to your traffic; a single `composer install` or `cargo build` can make
-dozens of requests in a few seconds.
+dozens of requests in a few seconds. Your plan may allow only one rate limiting rule; if it
+already protects `/authorize/` (see Logins for people), either combine both paths in one rule
+(`starts_with(http.request.uri.path, "/public/") or starts_with(http.request.uri.path, "/authorize/")`,
+with a limit loose enough for installs) or keep the stricter `/authorize/` rule and rely on the
+daily limit for `/public/`. Rules of the zone do not apply to the `workers.dev` address: once
+the custom domain works, disable the `workers.dev` route (**Settings** → **Domains & Routes**)
+so that `/public/` cannot be reached around the rule.
 
 ### Logins for people
 
