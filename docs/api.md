@@ -589,6 +589,7 @@ interface PublicDependency {
   constraints: string[]; // the declared constraints that lead to it, distinct, as written (maven: see 5.3)
   versions: string[]; // the versions those constraints admit, highest first; never empty
   missing: string[]; // the subset anonymous clients cannot reach yet, highest first; [] = all public
+  requiredBy: string[]; // the public packages whose public versions lead to it, directly or not, sorted
 }
 ```
 

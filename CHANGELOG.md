@@ -30,9 +30,9 @@ out breaking changes and changes that require a data migration in their own sect
   `whoami` reports the flag.
 - The panel's **Public** page (`/admin/public`): the public grants as editable rows (also as
   text, where a line without a suffix leaves the dependencies closed), the `/public` entry
-  point of every enabled ecosystem, and the packages the public versions depend on, marked
-  public or with "Add to public" for each constraint that opens a version anonymous clients
-  cannot reach yet.
+  point of every enabled ecosystem, and the packages the public versions depend on, with the
+  public packages that require each, marked public or with "Add to public" for each
+  constraint that opens a version anonymous clients cannot reach yet.
 - Public package pages: with public access on, the sign-in page lists the public packages,
   and their package and version pages and file downloads are open to anyone, with client
   configuration for `/public` that needs no token (under names of their own, such as the

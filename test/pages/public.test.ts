@@ -58,6 +58,7 @@ describe("the public access page", () => {
           versions: ["1.4.0", "1.1.0"],
           missing: ["1.4.0"],
           addable: ["^1.1"],
+          requiredBy: ["@acme/sdk"],
         },
         {
           eco: "npm",
@@ -66,6 +67,7 @@ describe("the public access page", () => {
           versions: ["0.3.1"],
           missing: [],
           addable: [],
+          requiredBy: [],
         },
       ],
     });
@@ -74,6 +76,8 @@ describe("the public access page", () => {
     expect(html).toContain('<input type="hidden" name="package" value="@acme/http">');
     expect(html).toContain('<input type="hidden" name="versions" value="^1.1">');
     expect(html).toContain("not public: 1.4.0");
+    expect(html).toContain("<th>Required by</th>");
+    expect(html).toContain('<a href="/packages/npm/%40acme%2Fsdk">@acme/sdk</a>');
     expect(html).toContain('<span class="badge">public</span>');
   });
 
@@ -105,6 +109,7 @@ describe("the public access page", () => {
           versions: ["1.4.0"],
           missing: ["1.4.0"],
           addable: ['>=1 <2 "x"'],
+          requiredBy: [],
         },
         {
           eco: "npm",
@@ -113,6 +118,7 @@ describe("the public access page", () => {
           versions: ["1.0.0"],
           missing: ["1.0.0"],
           addable: [],
+          requiredBy: [],
         },
       ],
     });
