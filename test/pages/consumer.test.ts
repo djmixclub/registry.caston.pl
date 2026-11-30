@@ -423,3 +423,19 @@ describe("the public badge", () => {
     expect(page).not.toContain("dependencies=1");
   });
 });
+
+describe("public badges", () => {
+  it("name every public registry that serves a package", () => {
+    const page = consumerPage({ host: "packages.example.com", version: "1.0.0" }, [
+      {
+        eco: "npm",
+        name: "@acme/ui",
+        versions: [{ version: "1.0.0" }],
+        public: true,
+        publicIn: ["default", "Acme SDK"],
+      },
+    ]);
+    expect(page).toContain(">public: default</span>");
+    expect(page).toContain(">public: Acme SDK</span>");
+  });
+});

@@ -173,15 +173,12 @@
     roles: function (form) {
       return { roles: rolesOf(form) };
     },
-    // A public repository's name and hosts, one host per line.
+    // A public registry's name and hosts, separated by spaces or commas.
     repository: function (form) {
       return {
         name: value(form, "name"),
         hosts: value(form, "hosts")
           .split(/[\s,]+/)
-          .map(function (host) {
-            return host.trim();
-          })
           .filter(function (host) {
             return host !== "";
           }),

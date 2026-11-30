@@ -66,6 +66,8 @@ export interface PackageSummary {
   versions: { version: string; yanked?: boolean }[];
   /** Whether a public grant covers one of the listed versions: the "public" badge of the lists. */
   public?: boolean;
+  /** The public registries whose grants do: "default", or a repository's name. */
+  publicIn?: string[];
   /**
    * The caller's grants open it only as a dependency (docs/api.md 5.1): the lists show it on
    * request, and it appears under the dependencies of the packages that need it.

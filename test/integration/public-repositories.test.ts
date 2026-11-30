@@ -182,7 +182,10 @@ describe("a public repository on its own host", () => {
     expect(repo.status).toBe(200);
     const text = await repo.text();
     expect(text).toContain('data-api-url="/api/v1/public-repositories/acme-sdk"');
-    expect(text).toContain("<code>https://sdk.example.com/composer</code>");
+    const entry = await call("GET", "/admin/public/repositories/acme-sdk?tab=entry", {
+      headers: { cookie: adminCookie },
+    });
+    expect(await entry.text()).toContain("<code>https://sdk.example.com/composer</code>");
     expect(
       (await call("GET", "/admin/public/repositories/none", { headers: { cookie: adminCookie } }))
         .status,

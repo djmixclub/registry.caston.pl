@@ -38,8 +38,8 @@ describe("the list of public registries", () => {
     );
     expect(page).toContain(`<code>${BASE}</code>`);
     expect(page).toContain("<code>https://sdk.example.com</code>");
-    expect(page).toMatch(/<td>2<\/td>\s*<td><span class="badge public-badge">on<\/span>/);
-    expect(page).toMatch(/<td>0<\/td>\s*<td><span class="badge">off<\/span>/);
+    expect(page).toContain("<td>2 grants</td>");
+    expect(page).toContain('<td><span class="badge">off</span></td>');
     expect(page).toContain('<a href="/admin/public" aria-current="page">Public</a>');
   });
 
@@ -54,45 +54,71 @@ describe("the list of public registries", () => {
     });
     expect(again).toContain('<details class="add-secret" id="add-registry" open>');
     expect(again).toContain('value="x.example.com"');
+    const escaped = publicRegistriesPage(ctx, {
+      defaultRegistry: { grants: 0, base: BASE },
+      repositories: [],
+      adding: { id: "dup", name: "", hosts: '"><x' },
+      error: "bad",
+    });
+    expect(escaped).toContain('value="&quot;&gt;&lt;x"');
+    expect(escaped).toContain('value="dup"');
     expect(again).toContain("taken");
   });
 });
 
 describe("the page of one public registry", () => {
-  it("says the default registry is off without grants, and offers to turn it off", () => {
+  it("shows the default registry's grants first and no danger zone while it is off", () => {
     const html = registry();
-    expect(html).toContain("<h1>Default</h1>");
-    expect(html).toContain("Off: nothing is served");
+    expect(html).toContain('<h1>Default <span class="badge">off</span></h1>');
+    expect(html).toContain("Off until a grant is added.");
     expect(html).toContain('data-api-method="PUT" data-api-url="/api/v1/public-access"');
     expect(html).toContain('data-api-next="/admin/public/default"');
     expect(html).toContain('data-transitive-default="false"');
     expect(html).toMatch(/<template id="grant-row">[\s\S]*data-field="transitive"> transitive/);
-    expect(html).toContain("Turn the default registry off");
-    expect(html).toContain('data-api-method="DELETE" data-api-url="/api/v1/public-access"');
-    expect(html).not.toContain("Name and hosts");
     expect(html).toContain('<script src="/grants.js" defer></script>');
+    expect(html).toContain('href="/admin/public/default?tab=entry"');
+    expect(html).not.toContain("?tab=settings");
+    expect(html).not.toContain("?tab=danger");
+    // The danger zone of an off default registry is not offered even when asked for.
+    expect(registry({ tab: "danger" })).not.toContain("Remove all grants");
   });
 
-  it("shows a repository's name and hosts, its entry points per host and its delete", () => {
+  it("offers to turn the default registry off once it has grants", () => {
     const html = registry({
-      repository: {
-        id: "acme-sdk",
-        name: "Acme SDK",
-        hosts: ["sdk.example.com", "sdk.example.org"],
-        grants: [{ eco: "npm", package: "@acme/sdk", versions: "*", transitive: false }],
-      },
+      tab: "danger",
       grants: [{ eco: "npm", package: "@acme/sdk", versions: "*", transitive: false }],
-      bases: ["https://sdk.example.com", "https://sdk.example.org"],
     });
-    expect(html).toContain("<h1>Acme SDK</h1>");
-    expect(html).toContain("On: 1 grant open packages to anyone on 2 hosts of its own.");
-    expect(html).toContain('value="sdk.example.com sdk.example.org"');
-    expect(html).toContain(
+    expect(html).toContain('<h1>Default <span class="badge public-badge">on</span></h1>');
+    expect(html).toContain("Remove all grants");
+    expect(html).toContain('data-api-method="DELETE" data-api-url="/api/v1/public-access"');
+    expect(html).toContain('data-api-next="/admin/public?notice=off"');
+  });
+
+  it("shows a repository's settings, its entry points once and its delete", () => {
+    const repository = {
+      id: "acme-sdk",
+      name: "Acme SDK",
+      hosts: ["sdk.example.com", "sdk.example.org"],
+      grants: [{ eco: "npm" as const, package: "@acme/sdk", versions: "*", transitive: false }],
+    };
+    const common = {
+      repository,
+      grants: repository.grants,
+      bases: ["https://sdk.example.com", "https://sdk.example.org"],
+    };
+    const settings = registry({ ...common, tab: "settings" });
+    expect(settings).toContain('<h1>Acme SDK <span class="badge public-badge">on</span></h1>');
+    expect(settings).toContain('value="sdk.example.com sdk.example.org"');
+    expect(settings).toContain(
       'data-api-method="PATCH" data-api-url="/api/v1/public-repositories/acme-sdk"',
     );
-    expect(html).toContain("<code>https://sdk.example.org/npm/</code>");
-    expect(html).toContain("Delete this public registry");
-    expect(html).toContain('<a href="/admin/public">Public registries</a>');
+    const entry = registry({ ...common, tab: "entry" });
+    expect(entry).toContain("<code>https://sdk.example.com/npm/</code>");
+    expect(entry).not.toContain("<code>https://sdk.example.org/npm/</code>");
+    expect(entry).toContain("Also served on <code>https://sdk.example.org</code>.");
+    const danger = registry({ ...common, tab: "danger" });
+    expect(danger).toContain("Delete this public registry");
+    expect(danger).toContain('<a href="/admin/public">Public registries</a>');
   });
 
   it("offers Add to public for what is not public yet, with what requires it", () => {

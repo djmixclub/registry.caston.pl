@@ -1951,7 +1951,8 @@ Response `200`: the new `PublicAccess` (6.24). Errors: `400 invalid_request`.
 
 Role `admin`. No body. Removes every public grant, which turns the default public registry off:
 every `/public/…` path of this host answers `404`. The public repositories (6.26) are not
-affected. Response `200`: `{ "grants": [], "dependencies": [] }`.
+affected. It is idempotent: when the default registry is off already it answers the same.
+Response `200`: `{ "grants": [], "dependencies": [] }`.
 
 ### 6.26 `GET /api/v1/public-repositories`
 

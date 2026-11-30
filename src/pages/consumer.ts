@@ -43,6 +43,16 @@ function latest(view: PackageSummary): SafeHtml {
 /** Actions shown at the end of a package's row (the admin list). */
 export type RowActions = (view: PackageSummary) => SafeHtml;
 
+/** One "public: <registry>" badge per public registry that serves the package. */
+function publicBadges(view: PackageSummary): SafeHtml {
+  if (view.public !== true) return markup``;
+  const labels = view.publicIn ?? ["default"];
+  return markup`${labels.map(
+    (label) =>
+      markup` <span class="badge public-badge" title="Anyone may install it without a token from the ${label} public registry">public: ${label}</span>`,
+  )}`;
+}
+
 function row(
   view: PackageSummary,
   actions?: RowActions,
@@ -51,7 +61,7 @@ function row(
 ): SafeHtml {
   const link = markup`<a class="pkg-link" href="${packageHref(view.eco, view.name)}">
 ${ecoBadge(view.eco)}
-<span class="pkg-name">${view.name}</span>${view.public === true ? markup` <span class="badge public-badge" title="Anyone may install it without a token">public</span>` : ""}
+<span class="pkg-name">${view.name}</span>${publicBadges(view)}
 <span class="pkg-meta"><span>${plural(view.versions.length, "version")}</span>${latest(view)}</span>
 </a>`;
   const end =

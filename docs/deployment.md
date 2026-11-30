@@ -403,8 +403,8 @@ not change.
 - Removing a grant closes the package within about a minute (two for packages opened through
   `transitive`), plus the time KV takes to propagate (about a minute); download links already
   handed out stay valid for up to 15 minutes.
-- To turn the default registry off, use **Turn the default registry off** at the bottom of its
-  page (or remove every grant); every `/public/…` path then answers `404`.
+- To turn the default registry off, use **Remove all grants** on the **Danger zone** tab of its
+  page; every `/public/…` path then answers `404`.
 
 Anonymous traffic counts against the same daily request limit as everything else (section 8).
 Before you announce public packages, add a rate limiting rule in the Cloudflare dashboard of
@@ -419,15 +419,16 @@ daily limit for `/public/`. Rules of the zone do not apply to the `workers.dev` 
 the custom domain works, disable the `workers.dev` route (**Settings** → **Domains & Routes**)
 so that `/public/` cannot be reached around the rule.
 
-### Public repositories on other domains
+### Public registries on other domains
 
 To serve public packages on a domain of their own, for example `public.example.com`, or one
 per project, open **Public** in the panel and create one with **New public registry**: an id,
-a name and its hosts. It serves its own grants only, never those of the default registry. Then, for each host, add it as a
-custom domain of the Worker (**Workers & Pages** → your Worker → **Settings** → **Domains &
-Routes** → **Add** → **Custom domain**); Cloudflare creates the DNS record and the
-certificate. On the repository's page, add its grants as for the public grants (dependencies
-stay closed unless `transitive` is ticked) and copy its entry points.
+a name and its hosts. It serves its own grants only, never those of the default registry.
+Then, for each host, add it as a custom domain of the Worker (**Workers & Pages** → your
+Worker → **Settings** → **Domains & Routes** → **Add** → **Custom domain**); Cloudflare
+creates the DNS record and the certificate. On the registry's page, add its grants as for
+the default registry (dependencies stay closed unless `transitive` is ticked) and copy its
+entry points from the **Entry points** tab.
 
 On such a host everything is public and nothing else exists: the protocols at its root
 (`https://public.example.com/composer`, `sparse+https://public.example.com/cargo/index/`, …),

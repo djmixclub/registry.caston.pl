@@ -185,5 +185,6 @@ describe("the public badge", () => {
       { eco: "npm" as const, name: "@acme/sdk", versions: [{ version: "1.0.0" }] },
     ]);
     expect(marked?.public).toBe(true);
+    expect(marked?.publicIn).toEqual(["Acme SDK"]);
   });
 });

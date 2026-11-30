@@ -54,9 +54,12 @@ describe("/admin/public", () => {
     const res = await call("GET", "/admin/public/default", { headers: { cookie: adminCookie } });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("On: 1 grant open packages");
-    expect(html).toContain(`<code>${ORIGIN}/public/composer</code>`);
+    expect(html).toContain('<h1>Default <span class="badge public-badge">on</span></h1>');
     expect(html).toContain('<input type="hidden" name="package" value="acme/core">');
+    const entry = await (
+      await call("GET", "/admin/public/default?tab=entry", { headers: { cookie: adminCookie } })
+    ).text();
+    expect(entry).toContain(`<code>${ORIGIN}/public/composer</code>`);
     expect(html).toContain('<input type="hidden" name="versions" value="^1.0">');
   });
 
@@ -145,7 +148,7 @@ describe("the list of public registries", () => {
       await call("GET", "/admin/public", { headers: { cookie: adminCookie } })
     ).text();
     expect(list).toContain('<a href="/admin/public/default">Default</a>');
-    expect(list).toContain('<span class="badge public-badge">on</span>');
+    expect(list).toContain("<td>1 grant</td>");
     const off = await call("DELETE", "/api/v1/public-access", {
       headers: { cookie: adminCookie, "x-requested-with": "fetch" },
     });

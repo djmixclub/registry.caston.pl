@@ -148,6 +148,7 @@ import {
   DEFAULT_REGISTRY_HREF,
   publicRegistriesPage,
   publicRegistryPage,
+  registryTab,
   repositoryHref,
   type RegistriesPageData,
   type RegistryPageData,
@@ -1101,9 +1102,18 @@ const PUBLIC_NOTICES: Readonly<Record<string, string>> = {
   present: "That public grant exists already.",
 };
 
-/** The notice named by a page's `notice` parameter, if any. */
-function publicNotice(r: PanelRequest): { notice?: string } {
-  const notice = PUBLIC_NOTICES[r.url.searchParams.get("notice") ?? ""];
+/** The notices of the list of public registries, after a registry is turned off or deleted. */
+const REGISTRIES_NOTICES: Readonly<Record<string, string>> = {
+  off: "The default registry is off.",
+  deleted: "Public registry deleted.",
+};
+
+/** The notice named by a page's `notice` parameter in `notices`, if any. */
+function publicNotice(
+  r: PanelRequest,
+  notices: Readonly<Record<string, string>> = PUBLIC_NOTICES,
+): { notice?: string } {
+  const notice = notices[r.url.searchParams.get("notice") ?? ""];
   return notice === undefined ? {} : { notice };
 }
 
@@ -1146,6 +1156,7 @@ async function registryView(
   return htmlResponse(
     publicRegistryPage(ctx, {
       ...(repository === undefined ? {} : { repository }),
+      tab: registryTab(r.url.searchParams.get("tab")),
       grants,
       dependencies: dependencies.map((dep) => ({
         ...dep,
@@ -1169,7 +1180,7 @@ async function routeRepository(r: PanelRequest): Promise<PublicRepository | unde
 }
 
 const adminPublic = adminRoute(async (r, _identity, ctx) =>
-  registriesView(r, ctx, publicNotice(r)),
+  registriesView(r, ctx, publicNotice(r, REGISTRIES_NOTICES)),
 );
 
 const adminDefaultRegistry = adminRoute(async (r, _identity, ctx) =>

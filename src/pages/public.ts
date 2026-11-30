@@ -89,6 +89,11 @@ function stateBadge(grants: number): SafeHtml {
     : markup`<span class="badge public-badge">on</span>`;
 }
 
+/** The grants column of the list: how many, or "off" without any. */
+function grantsCell(grants: number): SafeHtml {
+  return grants === 0 ? markup`<span class="badge">off</span>` : markup`${plural(grants, "grant")}`;
+}
+
 // ---------------------------------------------------------------------------------------------
 // The list
 // ---------------------------------------------------------------------------------------------
@@ -130,17 +135,15 @@ export function publicRegistriesPage(ctx: PageContext, data: RegistriesPageData)
   const { defaultRegistry } = data;
   const rows = [
     markup`<tr>
-<td><a href="${DEFAULT_REGISTRY_HREF}">Default</a> <span class="hint">this host</span></td>
+<td><a href="${DEFAULT_REGISTRY_HREF}">Default</a></td>
 <td><code>${defaultRegistry.base}</code></td>
-<td>${defaultRegistry.grants}</td>
-<td>${stateBadge(defaultRegistry.grants)}</td>
+<td>${grantsCell(defaultRegistry.grants)}</td>
 </tr>`,
     ...data.repositories.map(
       (r) => markup`<tr>
-<td><a href="${repositoryHref(r.id)}">${r.name}</a> <code>${r.id}</code></td>
+<td><a href="${repositoryHref(r.id)}">${r.name}</a></td>
 <td>${r.hosts.map((h, i) => markup`${i === 0 ? "" : " "}<code>https://${h}</code>`)}</td>
-<td>${r.grants.length}</td>
-<td>${stateBadge(r.grants.length)}</td>
+<td>${grantsCell(r.grants.length)}</td>
 </tr>`,
     ),
   ];
@@ -149,11 +152,11 @@ export function publicRegistriesPage(ctx: PageContext, data: RegistriesPageData)
     "Public registries",
     markup`<div class="catalog wide">
 <h1>Public registries</h1>
-<p class="consumer-lead">A public registry serves the packages its grants open to anyone, without a token. The default one is on this registry's own host, under <code>/public</code>; the others have hosts of their own (one per project, say). A registry without grants is off.</p>
+<p class="consumer-lead">Each serves the packages its grants open to anyone, without a token: the default one under <code>/public</code> on this host, the others on hosts of their own.</p>
 ${notice}
 ${addRegistryForm(data)}
 <div class="box table-box"><table class="credentials public-registries">
-<thead><tr><th>Registry</th><th>Address</th><th>Grants</th><th>State</th></tr></thead>
+<thead><tr><th>Registry</th><th>Address</th><th>Grants</th></tr></thead>
 <tbody>${rows}</tbody>
 </table></div>
 </div>`,
@@ -165,9 +168,28 @@ ${addRegistryForm(data)}
 // One registry
 // ---------------------------------------------------------------------------------------------
 
+/** The tabs of a registry's page (`?tab=`); `settings` only for a repository. */
+export const REGISTRY_TABS = ["grants", "entry", "settings", "danger"] as const;
+
+export type RegistryTab = (typeof REGISTRY_TABS)[number];
+
+const REGISTRY_TAB_TITLES: Readonly<Record<RegistryTab, string>> = {
+  grants: "Grants",
+  entry: "Entry points",
+  settings: "Settings",
+  danger: "Danger zone",
+};
+
+/** The tab named by `?tab=`; the grants for anything else. */
+export function registryTab(value: string | null): RegistryTab {
+  return REGISTRY_TABS.find((tab) => tab === value) ?? "grants";
+}
+
 export interface RegistryPageData {
   /** The repository shown, or none for the default registry. */
   repository?: PublicRepository;
+  /** The tab shown; default `grants`. */
+  tab?: RegistryTab;
   grants: Grant[];
   dependencies: PublicDependencyRow[];
   /** The enabled ecosystems, for the rows and the entry points. */
@@ -203,12 +225,23 @@ ${grantsFieldset(rowEcosystems(data), rows, "read", "public-grants", false, { tr
 </form>`;
 }
 
-function entryPoints(ecosystems: readonly Eco[], base: string): SafeHtml {
+/**
+ * The entry points of the first base, once; the other hosts of a repository serve the same,
+ * so they are only named.
+ */
+function entryPoints(ecosystems: readonly Eco[], bases: readonly string[]): SafeHtml {
+  const [base = "", ...others] = bases;
   const rows = ecosystems.map(
     (eco) =>
       markup`<tr><th>${ECO_NAMES[eco]}</th><td><code>${publicEntryPoint(eco, base)}</code></td></tr>`,
   );
-  return markup`<div class="box"><table class="kv"><tbody>${rows}</tbody></table></div>`;
+  const also =
+    others.length === 0
+      ? ""
+      : markup`<p class="hint">Also served on ${others.map((o, i) => markup`${i === 0 ? "" : ", "}<code>${o}</code>`)}.</p>`;
+  return markup`<p class="hint">Anonymous clients configure these URLs without credentials; each package page shows the exact configuration.</p>
+<div class="box"><table class="kv"><tbody>${rows}</tbody></table></div>
+${also}`;
 }
 
 function addButtons(dep: PublicDependencyRow, action: string): SafeHtml {
@@ -236,115 +269,133 @@ function dependencyRow(dep: PublicDependencyRow, action: string): SafeHtml {
 </tr>`;
 }
 
+/** What the public versions depend on, under the grants; nothing when there is nothing. */
 function dependencies(data: RegistryPageData, action: string): SafeHtml {
   if (!data.dependenciesKnown) {
-    return markup`<div class="box"><p class="hint">The dependencies cannot be read while the R2 bucket is not the installation's own.</p></div>`;
+    return markup`<section class="section" aria-labelledby="public-dependencies">
+<h2 id="public-dependencies">Dependencies</h2>
+<div class="box"><p class="hint">The dependencies cannot be read while the R2 bucket is not the installation's own.</p></div>
+</section>`;
   }
-  if (data.dependencies.length === 0) {
-    return markup`<div class="box"><p class="hint">The public versions depend on no other package of this registry.</p></div>`;
-  }
+  if (data.dependencies.length === 0) return markup``;
   const missing = data.dependencies.filter((d) => d.missing.length > 0).length;
   const lead =
     missing === 0
       ? "Every version the public versions depend on is public too."
-      : `${plural(missing, "package")} the public versions depend on ${missing === 1 ? "is" : "are"} not public yet: anonymous installs fail when the resolver picks such a version. "Add to public" adds a dependency grant, listed under the package that needs it.`;
-  return markup`<p class="hint">${lead}</p>
+      : `${plural(missing, "package")} the public versions depend on ${missing === 1 ? "is" : "are"} not public yet, so anonymous installs can fail. Grants open no dependencies unless "transitive" is ticked: "Add to public" opens one dependency at a time, as a dependency grant.`;
+  return markup`<section class="section" aria-labelledby="public-dependencies">
+<h2 id="public-dependencies">Dependencies</h2>
+<p class="hint">${lead}</p>
 <div class="box table-box"><table class="credentials public-dependencies">
 <thead><tr><th>Package</th><th>Required by</th><th>Constraints</th><th>Versions they admit</th><th>Anonymous access</th></tr></thead>
 <tbody>${data.dependencies.map((dep) => dependencyRow(dep, action))}</tbody>
-</table></div>`;
+</table></div>
+</section>`;
 }
 
 function settingsForm(repository: PublicRepository, href: string): SafeHtml {
-  return markup`<section class="section" aria-labelledby="registry-settings">
-<h2 id="registry-settings">Name and hosts</h2>
-<form class="box form" data-api-form="repository" data-api-method="PATCH" data-api-url="${repositoryApi(repository.id)}" data-api-next="${href}">
+  return markup`<section class="section" aria-label="Settings">
+<form class="box form" data-api-form="repository" data-api-method="PATCH" data-api-url="${repositoryApi(repository.id)}" data-api-next="${href}?tab=settings">
 <label for="registry-name">Name</label>
 <input id="registry-name" name="name" type="text" required maxlength="60" value="${repository.name}">
 <label for="registry-hosts">Hosts</label>
 <input id="registry-hosts" name="hosts" type="text" required spellcheck="false" value="${repository.hosts.join(" ")}">
 <p class="hint">Separated by spaces or commas; each must be a custom domain of this Worker in the Cloudflare dashboard.</p>
 <p class="error" role="alert" data-form-error hidden></p>
-<div class="form-actions"><button type="submit">Save name and hosts</button></div>
+<div class="form-actions"><button type="submit">Save</button></div>
 </form>
 </section>`;
 }
 
+/** The tab bar of a registry's page: plain links, the current one marked. */
+function registryTabBar(
+  tabs: readonly RegistryTab[],
+  href: string,
+  current: RegistryTab,
+  grants: number,
+): SafeHtml {
+  const links = tabs.map((tab) => {
+    const count = tab === "grants" ? markup` <span class="tab-count">${grants}</span>` : "";
+    return markup`<a href="${href}?tab=${tab}"${tab === current ? markup` aria-current="page"` : ""}>${REGISTRY_TAB_TITLES[tab]}${count}</a>`;
+  });
+  return markup`<nav class="tabs" aria-label="Public registry">${links}</nav>`;
+}
+
 /**
- * `GET /admin/public/default` and `GET /admin/public/repositories/<id>`: one public registry,
- * with the same sections for both.
+ * `GET /admin/public/default` and `GET /admin/public/repositories/<id>`: one public registry in
+ * tabs (`?tab=`): Grants (with the dependency review), Entry points, Settings (a repository's
+ * name and hosts) and Danger zone (not for the default registry while it is off).
  */
 export function publicRegistryPage(ctx: PageContext, data: RegistryPageData): string {
   const { repository } = data;
   const title = repository?.name ?? "Default";
   const href = repository === undefined ? DEFAULT_REGISTRY_HREF : repositoryHref(repository.id);
+  const off = data.grants.length === 0;
+  const tabs = REGISTRY_TABS.filter(
+    (tab) =>
+      (tab !== "settings" || repository !== undefined) &&
+      (tab !== "danger" || repository !== undefined || !off),
+  );
+  const requested = data.tab ?? "grants";
+  const tab = tabs.includes(requested) ? requested : "grants";
   const notice =
     data.notice === undefined ? "" : markup`<p class="notice" role="status">${data.notice}</p>`;
-  const where =
-    repository === undefined
-      ? markup`on this registry's own host, under <code>/public</code>`
-      : markup`on ${repository.hosts.length === 1 ? "a host" : `${repository.hosts.length} hosts`} of its own`;
-  const state =
-    data.grants.length === 0
-      ? markup`Off: nothing is served ${where} until a grant is added.`
-      : markup`On: ${plural(data.grants.length, "grant")} open packages to anyone ${where}.`;
   const target: GrantsTarget =
     repository === undefined
       ? { method: "PUT", url: "/api/v1/public-access", next: href }
       : { method: "PATCH", url: repositoryApi(repository.id), next: href };
   const rows = { ecosystems: data.ecosystems, grants: data.grants };
-  const entries = data.bases.map((base) =>
-    data.bases.length === 1
-      ? entryPoints(data.ecosystems, base)
-      : markup`<h3><code>${base}</code></h3>
-${entryPoints(data.ecosystems, base)}`,
-  );
-  const danger =
-    repository === undefined
-      ? dangerZone({
-          title: "Turn the default registry off",
-          text: "Removes every grant of the default registry: nothing is served under /public any more, and its packages leave the lists of credentials with “Include public packages”. The other public registries stay.",
-          method: "DELETE",
-          url: "/api/v1/public-access",
-          name: "default",
-          button: "Turn off",
-          next: REGISTRIES_HREF,
-        })
-      : dangerZone({
-          title: "Delete this public registry",
-          text: "Its hosts stop serving packages within about a minute; the packages themselves stay. Remove its custom domains from the Worker too.",
-          method: "DELETE",
-          url: repositoryApi(repository.id),
-          name: repository.id,
-          button: "Delete public registry",
-          next: REGISTRIES_HREF,
-        });
-  return layout(
-    ctx,
-    `${title} · Public registries`,
-    markup`<div class="catalog wide">
-${breadcrumbs([{ label: "Public registries", href: REGISTRIES_HREF }, { label: title }])}
-<h1>${title}</h1>
-<p class="consumer-lead">${state}</p>
-${notice}${errorMessage(data.error)}
-${repository === undefined ? "" : settingsForm(repository, href)}
-<section class="section" aria-labelledby="public-grants">
-<h2 id="public-grants">Grants</h2>
-<p class="hint">Like a credential's read grants, but for everyone. A grant opens no dependencies unless its transitive box is ticked: add the dependencies below one by one instead, so that nothing private is opened without being named.</p>
+  let body: SafeHtml;
+  switch (tab) {
+    case "grants":
+      body = markup`${off ? markup`<p class="hint">Off until a grant is added.</p>` : ""}
 ${grantsForm(rows, target)}
 ${grantTemplate(rowEcosystems(rows), false)}
-</section>
-<section class="section" aria-labelledby="public-entry">
-<h2 id="public-entry">Entry points</h2>
-<p class="hint">Anonymous clients configure these URLs without credentials; the package pages show the exact configuration to everyone. A consumer with a token keeps its private URLs and switches on "Include public packages" for its credential instead.</p>
-${entries}
-</section>
-<section class="section" aria-labelledby="public-dependencies">
-<h2 id="public-dependencies">Dependencies</h2>
-${dependencies(data, repository === undefined ? ADD_PUBLIC_ACTION : `${href}/add`)}
-</section>
-${danger}
+${dependencies(data, repository === undefined ? ADD_PUBLIC_ACTION : `${href}/add`)}`;
+      break;
+    case "entry":
+      body = entryPoints(data.ecosystems, data.bases);
+      break;
+    case "settings":
+      body = repository === undefined ? markup`` : settingsForm(repository, href);
+      break;
+    case "danger":
+      body =
+        repository === undefined
+          ? dangerZone({
+              title: "Remove all grants",
+              text: "Turns the default registry off: nothing is served under /public any more, and its packages leave the lists of credentials with “Include public packages” unless another public registry opens them. The other public registries stay.",
+              method: "DELETE",
+              url: "/api/v1/public-access",
+              name: "default",
+              button: "Turn off",
+              next: `${REGISTRIES_HREF}?notice=off`,
+            })
+          : dangerZone({
+              title: "Delete this public registry",
+              text: "Its hosts stop serving packages within about a minute; the packages themselves stay. Remove its custom domains from the Worker too.",
+              method: "DELETE",
+              url: repositoryApi(repository.id),
+              name: repository.id,
+              button: "Delete public registry",
+              next: `${REGISTRIES_HREF}?notice=deleted`,
+            });
+      break;
+  }
+  return layout(
+    ctx,
+    `${title} · ${REGISTRY_TAB_TITLES[tab]}`,
+    markup`<div class="catalog wide">
+${breadcrumbs([{ label: "Public registries", href: REGISTRIES_HREF }, { label: title }])}
+<header class="pkg-header credential-header">
+<h1>${title} ${stateBadge(data.grants.length)}</h1>
+</header>
+${registryTabBar(tabs, href, tab, data.grants.length)}
+<div class="tab-panel">
+${notice}${errorMessage(data.error)}
+${body}
+</div>
 </div>`,
-    { page: "public", section: "public", scripts: [GRANTS_SCRIPT] },
+    { page: "public", section: "public", scripts: tab === "grants" ? [GRANTS_SCRIPT] : [] },
   );
 }

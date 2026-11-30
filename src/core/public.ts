@@ -463,24 +463,39 @@ export function parseRepositoryBody(
 
 /**
  * The package summaries with `public` set on each package a public grant covers in one of its
- * listed versions, for the "public" badge of the panel's lists (a package opened only through
+ * listed versions, and `publicIn` naming the registries that do ("default" for the default
+ * one, a repository's name otherwise), for the "public" badges of the panel's lists (a package opened only through
  * the dependencies of a transitive public grant is not marked). The list unchanged when the
  * public grants cannot be read.
  */
 export async function markPublic<
   T extends { eco: Eco; name: string; versions: readonly { version: string }[] },
->(env: PublicEnv, packages: readonly T[]): Promise<(T & { public?: boolean })[]> {
-  let grants: Grant[];
+>(
+  env: PublicEnv,
+  packages: readonly T[],
+): Promise<(T & { public?: boolean; publicIn?: string[] })[]> {
+  let registries: { label: string; grants: Grant[] }[];
   try {
-    grants = await publicGrantsAnywhere(env);
+    const [main, repositories] = await Promise.all([
+      readPublicGrants(env),
+      readPublicRepositories(env),
+    ]);
+    registries = [
+      { label: "default", grants: main },
+      ...repositories.map((r) => ({ label: r.name, grants: r.grants })),
+    ].filter((r) => r.grants.length > 0);
   } catch {
     return [...packages];
   }
-  if (grants.length === 0) return [...packages];
+  if (registries.length === 0) return [...packages];
   return packages.map((p) => {
     const { satisfies } = ADAPTERS[p.eco];
-    const open = p.versions.some((v) => isAllowed(grants, p.eco, p.name, v.version, satisfies));
-    return open ? { ...p, public: true } : p;
+    const publicIn = registries
+      .filter((r) =>
+        p.versions.some((v) => isAllowed(r.grants, p.eco, p.name, v.version, satisfies)),
+      )
+      .map((r) => r.label);
+    return publicIn.length === 0 ? p : { ...p, public: true, publicIn };
   });
 }
 
