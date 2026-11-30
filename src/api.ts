@@ -116,11 +116,22 @@ const p = (c: ApiContext, name: string): string => c.params[name] ?? "";
  * The public grants with what their versions depend on (docs/api.md 6.24); no dependencies
  * while the bucket is not the installation's own, so the page still works to turn access off.
  */
-async function publicAccessView(env: Env, written?: Grant[]): Promise<PublicAccessView> {
-  const grants = written ?? (await readPublicGrants(env, { fresh: true }));
+async function publicAccessView(env: Env, grants: Grant[]): Promise<PublicAccessView> {
   const dependencies =
     (await bucketProblem(env)) === null ? await publicDependencies(env, grants) : [];
   return { grants, dependencies };
+}
+
+/**
+ * The answer to a `PUT` that has already stored `grants` (docs/api.md 6.25): a failing read of
+ * the dependency graphs gives no dependencies rather than an error after a successful write.
+ */
+async function writtenPublicAccessView(env: Env, grants: Grant[]): Promise<PublicAccessView> {
+  try {
+    return await publicAccessView(env, grants);
+  } catch {
+    return { grants, dependencies: [] };
+  }
 }
 
 /**
@@ -197,14 +208,15 @@ const routes = new Router<ApiRoute>()
   })
   .add("GET", "/api/v1/public-access", {
     auth: ADMIN,
-    handler: async (c) => ok(await publicAccessView(c.env)),
+    handler: async (c) =>
+      ok(await publicAccessView(c.env, await readPublicGrants(c.env, { fresh: true }))),
   })
   .add("PUT", "/api/v1/public-access", {
     auth: ADMIN,
     handler: async (c) => {
       const grants = parsePublicAccessBody(c.body);
       await writePublicGrants(c.env, grants);
-      return ok(await publicAccessView(c.env, grants));
+      return ok(await writtenPublicAccessView(c.env, grants));
     },
   })
   .add("POST", "/api/v1/auth/sessions", {

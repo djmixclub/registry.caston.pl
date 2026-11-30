@@ -33,7 +33,10 @@ export const PUBLIC_PROJECT = "~public";
 /** What a public version depends on (docs/api.md 6.24). */
 export interface PublicDependency {
   eco: Eco;
-  /** A package of this registry that a public version depends on, directly or not. */
+  /**
+   * The stored name (lower case for NuGet and Swift) of a package of this registry that a
+   * public version depends on, directly or not.
+   */
   name: string;
   /** The distinct declared constraints that lead to it, as written. */
   constraints: string[];
@@ -131,10 +134,14 @@ export async function readPublicGrants(
 }
 
 /** Writes the public grants (no TTL) and caches them in this isolate. */
-export async function writePublicGrants(env: PublicEnv, grants: readonly Grant[]): Promise<void> {
+export async function writePublicGrants(
+  env: PublicEnv,
+  grants: readonly Grant[],
+  now: number = Date.now(),
+): Promise<void> {
   const stored = grants.map((g) => ({ ...g, transitive: g.transitive === true }));
   await env.AUTH.put(PUBLIC_ACCESS_KEY, JSON.stringify({ grants: stored }));
-  publicCache.set(PUBLIC_ACCESS_KEY, stored);
+  publicCache.set(PUBLIC_ACCESS_KEY, stored, now);
 }
 
 /** The anonymous identity whose `read` grants are the public grants. */
@@ -158,7 +165,6 @@ function ecosystemDependencies(
   const { adapter } = graph;
   const eco = adapter.eco;
   const own = grants.filter((g) => g.eco === eco);
-  if (own.length === 0) return [];
   const covered = (name: string, version: string) =>
     isAllowed(own, eco, name, version, adapter.satisfies);
   const sources: VersionRef[] = Object.keys(graph.graph).flatMap((name) =>

@@ -93,6 +93,19 @@ describe("GET and PUT /api/v1/public-access", () => {
     expect((await view()).grants).toHaveLength(1);
   });
 
+  it("refuses a transitive that is not a boolean", async () => {
+    for (const transitive of [null, "yes", "true"]) {
+      const res = await put([{ eco: "composer", package: "acme/a", transitive }]);
+      expect(res.status, String(transitive)).toBe(400);
+    }
+  });
+
+  it("reads KV again for a GET, past this isolate's cached copy", async () => {
+    await put([{ eco: "composer", package: "acme/a" }]);
+    await env.AUTH.put(PUBLIC_ACCESS_KEY, JSON.stringify({ grants: [] }));
+    expect((await view()).grants).toEqual([]);
+  });
+
   it("accepts a GET response sent back", async () => {
     await put([{ eco: "composer", package: "acme/a" }]);
     const res = await call("PUT", "/api/v1/public-access", { token: admin, body: await view() });

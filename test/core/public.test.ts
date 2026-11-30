@@ -6,6 +6,7 @@ import {
   PUBLIC_PROJECT,
   normalizePublicGrants,
   parsePublicAccessBody,
+  publicDependencies,
   publicIdentity,
   readPublicGrants,
   validatePublicGrant,
@@ -46,6 +47,7 @@ describe("public grant validation", () => {
     refused(() => validatePublicGrant({ eco: "npm", package: "a*b" }));
     refused(() => validatePublicGrant({ eco: "npm", package: "x", versions: "not a range" }));
     refused(() => validatePublicGrant({ eco: "npm", package: "x", transitive: "yes" }));
+    refused(() => validatePublicGrant({ eco: "npm", package: "x", transitive: null }));
     refused(() => validatePublicGrant("npm:x"));
     expect(refused(() => validatePublicGrants({}))).toContain("array");
   });
@@ -66,6 +68,7 @@ describe("stored public grants", () => {
           { eco: "composer", package: "acme/sdk", versions: "*" },
           { eco: "nope", package: "x" },
           { eco: "npm", package: "@acme/*", versions: "*", transitive: true },
+          { eco: "npm", package: "@acme/open", versions: "*", transitive: "true" },
         ],
       }),
     ).toEqual([
@@ -110,5 +113,60 @@ describe("the PUT body", () => {
     ).toEqual([{ eco: "npm", package: "x", versions: "*", transitive: false }]);
     expect(refused(() => parsePublicAccessBody({}))).toContain("required");
     expect(refused(() => parsePublicAccessBody({ grants: [], extra: 1 }))).toContain("extra");
+  });
+});
+
+describe("the dependencies of the public versions", () => {
+  async function graph(eco: string, value: unknown): Promise<void> {
+    await env.R2_BUCKET.put(`_meta/deps/${eco}.json`, JSON.stringify(value));
+  }
+
+  it("names packages as stored, follows cycles once and orders by ecosystem and name", async () => {
+    await graph("nuget", {
+      "acme.app": { "1.0.0": { "acme.core": "[1.0,2.0)" } },
+      "acme.core": { "1.0.0": {}, "1.5.0": { "acme.app": "1.0.0" } },
+    });
+    await graph("cargo", {
+      "acme-x": { "1.0.0": { "acme-y": "^9", "acme-z": "^1" } },
+      "acme-y": { "1.0.0": {} },
+      "acme-z": { "1.2.0": {} },
+    });
+    const grants = validatePublicGrants([
+      { eco: "nuget", package: "Acme.App" },
+      { eco: "cargo", package: "acme-x" },
+    ]);
+    expect(await publicDependencies(env, grants)).toEqual([
+      // acme-y is left out: its constraint admits no stored version.
+      {
+        eco: "cargo",
+        name: "acme-z",
+        constraints: ["^1"],
+        versions: ["1.2.0"],
+        missing: ["1.2.0"],
+      },
+      // A public source reached back through a cycle is listed as public.
+      { eco: "nuget", name: "acme.app", constraints: ["1.0.0"], versions: ["1.0.0"], missing: [] },
+      {
+        eco: "nuget",
+        name: "acme.core",
+        constraints: ["[1.0,2.0)"],
+        versions: ["1.5.0", "1.0.0"],
+        missing: ["1.5.0", "1.0.0"],
+      },
+    ]);
+  });
+
+  it("leaves out disabled ecosystems", async () => {
+    await graph("cargo", { "acme-x": { "1.0.0": { "acme-z": "^1" } }, "acme-z": { "1.2.0": {} } });
+    await graph("nuget", {
+      "acme.app": { "1.0.0": { "acme.core": "1.0" } },
+      "acme.core": { "1.0.0": {} },
+    });
+    const grants = validatePublicGrants([
+      { eco: "nuget", package: "acme.app" },
+      { eco: "cargo", package: "acme-x" },
+    ]);
+    const deps = await publicDependencies({ ...env, ECOSYSTEMS: "cargo" }, grants);
+    expect(deps.map((d) => `${d.eco}:${d.name}`)).toEqual(["cargo:acme-z"]);
   });
 });
