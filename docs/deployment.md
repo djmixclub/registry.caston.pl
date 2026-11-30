@@ -380,6 +380,36 @@ For the consumer's own CI, add a `gh` secret for its repository and use
 
 <!-- screenshot: the consumer view with packages and configuration snippets -->
 
+### Public packages
+
+The registry is private until you open something. To let anyone install selected packages
+without a token (an open-source library, a public SDK, an installer feed), open **Public** in
+the panel header and add a grant per package, as for a credential (`npm` / `@acme/sdk` / `*`).
+Anonymous clients then use the `/public` entry point of each protocol, for example
+`https://packages.example.com/public/composer` or
+`sparse+https://packages.example.com/public/cargo/index/`; the package pages show the exact configuration to everyone. Your existing URLs and tokens do
+not change.
+
+- A public grant does not open the package's dependencies (its `transitive` box is off). If a
+  public package depends on other packages of this registry, the **Dependencies** section of
+  the page lists them with **Add to public**; until they are public too, anonymous installs of
+  that package fail. Tick `transitive` only if you are sure everything the package depends on
+  may be public.
+- A consumer who installs both private and public packages keeps using its token on the
+  private URLs: switch on **Include public packages** for its credential (on by default for new
+  credentials) and the public packages appear there too.
+- Removing a grant closes the package within about two minutes; download links already handed
+  out stay valid for up to 15 minutes.
+- Remove every public grant to turn public access off; every `/public/…` path then answers
+  `404`.
+
+Anonymous traffic counts against the same daily request limit as everything else (section 8).
+Before you announce public packages, add a rate-limiting rule in the Cloudflare dashboard of
+your zone (**Security** → **WAF** → **Rate limiting rules**), for example: when the URI path
+starts with `/public/`, at most 300 requests per 10 seconds per IP, then block for 10 seconds.
+Adjust the numbers to your traffic; a single `composer install` or `cargo build` can make
+dozens of requests in a few seconds.
+
 ### Logins for people
 
 A `read` or `publish` credential can also hold a **login** secret: a password and, optionally,
@@ -671,8 +701,11 @@ Practical advice:
   Databases** → **KV** (operations). When the daily request limit is used up, Cloudflare
   answers further requests with an error page until the counter resets at 00:00 UTC; installs
   and publishes fail in that time.
-- KV writes come only from credential changes, the hourly cleanup of expired secrets and data
-  migrations. The update check and the 60-second cache of the transitive dependencies of
+- **Public packages** (section 6) are served to anyone, so their installs count here too, and
+  you do not control how often they happen. Protect `/public/*` with a rate-limiting rule and
+  consider Workers Paid if they are popular.
+- KV writes come only from credential and public grant changes, the hourly cleanup of
+  expired secrets and data migrations. The update check and the 60-second cache of the transitive dependencies of
   `read` credentials use the Cache API, and the dependency graph behind that cache is stored in
   R2, so installing and publishing write nothing to KV.
 
