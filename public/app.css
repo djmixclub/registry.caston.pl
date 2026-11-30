@@ -1953,8 +1953,9 @@ table.secrets .inline-form input[type="date"] {
   margin-top: var(--space-5);
 }
 
-/* The tab bar names the section, so its own heading is only for assistive technology. */
-.tab-panel > .section > h2:first-child {
+/* The tab bar names the section, so its own heading is only for assistive technology; the
+   dependencies under the grants keep theirs. */
+.tab-panel > .section:not(.dep-section) > h2:first-child {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -2926,6 +2927,7 @@ table.secrets td.description {
 }
 
 .dep-meta {
+  display: block;
   flex-basis: 100%;
 }
 

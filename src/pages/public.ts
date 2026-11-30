@@ -302,7 +302,7 @@ ${status}
  */
 function dependencies(data: RegistryPageData, action: string): SafeHtml {
   if (!data.dependenciesKnown) {
-    return markup`<section class="section" aria-labelledby="public-dependencies">
+    return markup`<section class="section dep-section" aria-labelledby="public-dependencies">
 <h2 id="public-dependencies">Dependencies</h2>
 <div class="box"><p class="hint">The dependencies cannot be read while the R2 bucket is not the installation's own.</p></div>
 </section>`;
@@ -322,7 +322,7 @@ function dependencies(data: RegistryPageData, action: string): SafeHtml {
 <summary><span class="pkg-group-name">Already public</span> <span class="pkg-group-count">${present.length}</span></summary>
 <ul class="pkg-list dep-list">${present.map((dep) => dependencyRow(dep, action))}</ul>
 </details>`;
-  return markup`<section class="section" aria-labelledby="public-dependencies">
+  return markup`<section class="section dep-section" aria-labelledby="public-dependencies">
 <h2 id="public-dependencies">Dependencies ${missing.length === 0 ? "" : markup`<span class="badge warn">${missing.length} not public</span>`}</h2>
 ${open}
 ${done}
