@@ -42,6 +42,34 @@ describe("credentialForm", () => {
   ];
   const grantRow = rowOf("read");
 
+  it("sends include_public for a credential with read, and only then", () => {
+    const on = credentialForm(
+      form([
+        ["project", "shop"],
+        ["roles", "read"],
+        ["include_public", "1"],
+      ]),
+    );
+    expect(on.body.include_public).toBe(true);
+    expect(on.values.includePublic).toBe(true);
+    const off = credentialForm(
+      form([
+        ["project", "shop"],
+        ["roles", "read"],
+      ]),
+    );
+    expect(off.body.include_public).toBe(false);
+    const ci = credentialForm(
+      form([
+        ["project", "ci"],
+        ["roles", "publish"],
+        ["include_public", "1"],
+      ]),
+    );
+    expect("include_public" in ci.body).toBe(false);
+    expect(ci.values.includePublic).toBe(false);
+  });
+
   it("sends the grants of read and publish credentials, with no secret by default", () => {
     const { body, values } = credentialForm(
       form([
@@ -199,6 +227,7 @@ describe("credentialForm", () => {
     );
     expect(body).toEqual({
       project: "dual",
+      include_public: false,
       roles: ["read", "publish"],
       read_grants: [{ eco: "npm", package: "x", versions: "*", transitive: true }],
       publish_grants: [{ eco: "npm", package: "y", versions: "*", transitive: false }],
@@ -255,6 +284,7 @@ describe("credentialForm", () => {
     );
     expect(body).toEqual({
       project: "ops",
+      include_public: false,
       roles: ["read", "admin"],
       read_grants: [{ eco: "npm", package: "x", versions: "*", transitive: false }],
       secret: { type: "key", scope: ["read", "admin"] },

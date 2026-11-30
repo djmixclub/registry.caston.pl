@@ -17,6 +17,7 @@ import { presignConfig } from "./core/config";
 import { ValidationError } from "./core/errors";
 import { foldCase } from "./core/grants";
 import { allDependencies, getPackage, type PackageView } from "./core/packages";
+import { withPublicGrants } from "./core/public";
 import { presignGet } from "./core/presign";
 import { fileKey, listManifests, readManifest } from "./core/storage";
 import type { Env } from "./env";
@@ -99,7 +100,7 @@ export async function visiblePackage(
     if (!isNotFound(err)) throw err;
   }
   if (!hasRole(identity, "read")) return null;
-  const access = await accessFor(env, identity, adapter.eco, adapter);
+  const access = await accessFor(env, await withPublicGrants(env, identity), adapter.eco, adapter);
   if (!access.listable(stored)) return null;
   const manifests = await listManifests(env, adapter.eco, stored, adapter.compareVersions);
   const visible = manifests.filter((m) => access.allows(m.name, m.version));
@@ -142,7 +143,8 @@ export async function visibleVersion(
   const adapter = getAdapter(env, eco);
   if (adapter === null || !hasRole(identity, "read", "admin") || version.includes("/")) return null;
   const stored = storedName(adapter, name);
-  if (!(await allowsVersion(env, identity, adapter.eco, adapter, stored, version))) return null;
+  const reader = await withPublicGrants(env, identity);
+  if (!(await allowsVersion(env, reader, adapter.eco, adapter, stored, version))) return null;
   const manifest = await readManifest(env, adapter.eco, stored, version);
   if (manifest === null) return null;
   const files: VersionFile[] = manifest.files.map((file) => {
@@ -184,7 +186,8 @@ export async function downloadUrl(
   const adapter = getAdapter(env, eco);
   if (adapter === null || !hasRole(identity, "read", "admin") || version.includes("/")) return null;
   const stored = storedName(adapter, name);
-  if (!(await allowsVersion(env, identity, adapter.eco, adapter, stored, version))) return null;
+  const reader = await withPublicGrants(env, identity);
+  if (!(await allowsVersion(env, reader, adapter.eco, adapter, stored, version))) return null;
   const manifest = await readManifest(env, adapter.eco, stored, version);
   const entry = manifest?.files.find((f) => f.name === file);
   if (manifest === null || entry === undefined) return null;

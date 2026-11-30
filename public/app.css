@@ -261,6 +261,14 @@ fieldset.plain {
   padding: 0;
 }
 
+.include-public {
+  margin: 0.5rem 0 1rem;
+}
+
+.include-public .hint {
+  margin-top: 0;
+}
+
 fieldset label,
 label.inline {
   display: inline-flex;

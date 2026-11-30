@@ -36,7 +36,7 @@ import { ValidationError } from "./core/errors";
 import type { Grant } from "./core/grants";
 import { errorResponse } from "./core/http";
 import { presignGet } from "./core/presign";
-import { publicIdentity, readPublicGrants } from "./core/public";
+import { publicIdentity, readPublicGrants, withPublicGrants } from "./core/public";
 import { readIndex, readManifest, readPackagesMeta, type PackageMetaEntry } from "./core/storage";
 import type { Env } from "./env";
 
@@ -332,7 +332,7 @@ function serveStatic(request: Request, route: StaticRoute): Promise<Response> | 
 
 /**
  * The identity a request reads with: the anonymous one under `/public`, otherwise the verified
- * credential (`401` without one).
+ * credential (`401` without one), with the public grants when it includes them.
  */
 async function identityFor(
   request: Request,
@@ -342,7 +342,7 @@ async function identityFor(
   if (mode.anonymous !== null) return mode.anonymous;
   const auth = await authenticate(request, env, { kindHint: "read" });
   if (auth === null) throw new ValidationError("unauthorized");
-  return auth.identity;
+  return withPublicGrants(env, auth.identity);
 }
 
 async function dispatch(

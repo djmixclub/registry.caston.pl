@@ -20,9 +20,10 @@ import {
 } from "./closure";
 import { ValidationError } from "./errors";
 import { isAllowed, isPackageAllowed, type Grant } from "./grants";
+import { withPublicGrants } from "./public";
 import { listManifests, listVersionNames, readManifest, readPackagesMeta } from "./storage";
 
-export type PackagesEnv = Pick<Env, "R2_BUCKET" | "ECOSYSTEMS">;
+export type PackagesEnv = Pick<Env, "R2_BUCKET" | "ECOSYSTEMS" | "AUTH">;
 
 /** A package that a grant opens transitively (docs/api.md 5.3 and 6.6). */
 export interface PackageDependency {
@@ -179,9 +180,10 @@ async function packageView(
  */
 export async function listPackages(
   env: PackagesEnv,
-  identity: Identity,
+  caller: Identity,
 ): Promise<{ packages: PackageView[] }> {
-  requireRole(identity, "read", "admin", "yank", "delete");
+  requireRole(caller, "read", "admin", "yank", "delete");
+  const identity = await withPublicGrants(env, caller);
   const meta = await readPackagesMeta(env);
   const adapters = enabledAdapters(env).sort((a, b) => byteOrder(a.eco, b.eco));
   const packages: PackageView[] = [];
@@ -206,11 +208,12 @@ export async function listPackages(
  */
 export async function getPackage(
   env: PackagesEnv,
-  identity: Identity,
+  caller: Identity,
   eco: string,
   name: string,
 ): Promise<PackageView> {
-  requireRole(identity, "read", "admin", "yank", "delete");
+  requireRole(caller, "read", "admin", "yank", "delete");
+  const identity = await withPublicGrants(env, caller);
   const notFound = new ValidationError("not_found", "Package not found.");
   const adapter = getAdapter(env, eco);
   if (adapter === null) throw notFound;
@@ -235,9 +238,10 @@ export async function getPackage(
  */
 export async function listPackageSummaries(
   env: PackagesEnv,
-  identity: Identity,
+  caller: Identity,
 ): Promise<PackageSummary[]> {
-  requireRole(identity, "read", "admin", "yank", "delete");
+  requireRole(caller, "read", "admin", "yank", "delete");
+  const identity = await withPublicGrants(env, caller);
   const meta = await readPackagesMeta(env);
   const admin = hasRole(identity, "admin");
   const summaries: PackageSummary[] = [];

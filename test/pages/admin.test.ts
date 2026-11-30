@@ -83,6 +83,7 @@ const shop: Credential = {
   publish_grants: [],
   yank_grants: [],
   delete_grants: [],
+  include_public: false,
 };
 
 const root: Credential = {
@@ -103,6 +104,7 @@ const root: Credential = {
   publish_grants: [],
   yank_grants: [],
   delete_grants: [],
+  include_public: false,
 };
 
 function detail(credential: Credential, extra: Partial<CredentialPageData> = {}): string {
@@ -297,6 +299,7 @@ const publisher: Credential = {
   publish_grants: [{ eco: "composer", package: "acme/*", versions: "*", transitive: true }],
   yank_grants: [],
   delete_grants: [],
+  include_public: false,
 };
 
 const dual: Credential = {
@@ -310,6 +313,7 @@ const dual: Credential = {
   publish_grants: [{ eco: "composer", package: "acme/sdk", versions: "*", transitive: true }],
   yank_grants: [],
   delete_grants: [],
+  include_public: false,
 };
 
 describe("credential list", () => {
@@ -398,6 +402,7 @@ describe("new credential form", () => {
         firstSecret: "login",
         totp: true,
         description: "Ops <team>",
+        includePublic: false,
       },
     });
     expect(admin).toContain('<div data-password="first_secret:login">');
@@ -424,6 +429,7 @@ describe("new credential form", () => {
         firstSecret: "none",
         totp: false,
         description: "",
+        includePublic: false,
       },
     });
     expect(again).toContain('<p class="error" role="alert">This credential already exists.</p>');
@@ -872,6 +878,7 @@ describe("credential with both roles", () => {
         firstSecret: "key",
         totp: false,
         description: "",
+        includePublic: false,
       },
     });
     expect(again).not.toContain("data-scope hidden");
@@ -1282,5 +1289,43 @@ describe("the breadcrumb of a package page and its groups", () => {
     });
     expect(crumbs(page)).toContain("&lt;b&gt;x&lt;/b&gt;");
     expect(crumbs(page)).not.toContain("<b>");
+  });
+});
+
+describe("include public packages", () => {
+  it("is on by default in the new credential form, under the read grants", () => {
+    const page = newCredentialPage(ctx, { ecosystems: ["composer"] });
+    expect(page).toContain(
+      '<input type="checkbox" name="include_public" value="1" checked> Include public packages',
+    );
+    expect(page).toMatch(/<div class="include-public" data-grants-heading data-role="read">/);
+  });
+
+  it("is hidden with the read grants for a credential without read", () => {
+    const page = newCredentialPage(ctx, {
+      ecosystems: ["composer"],
+      values: {
+        project: "ci",
+        roles: ["publish"],
+        grants: { read: [], publish: [], yank: [], delete: [] },
+        scope: [],
+        firstSecret: "none",
+        totp: false,
+        description: "",
+        includePublic: false,
+      },
+    });
+    expect(page).toContain(
+      '<div class="include-public" data-grants-heading data-role="read" hidden>',
+    );
+    expect(page).not.toContain('name="include_public" value="1" checked');
+  });
+
+  it("shows the credential's flag in the read grants form of the Grants tab", () => {
+    const on = detail({ ...shop, include_public: true }, { tab: "grants" });
+    expect(on).toContain('name="include_public" value="1" checked');
+    const off = detail(shop, { tab: "grants" });
+    expect(off).toContain('name="include_public" value="1">');
+    expect(detail(root, { tab: "grants" })).not.toContain('name="include_public"');
   });
 });

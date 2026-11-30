@@ -85,7 +85,9 @@ export function credentialForm(form: URLSearchParams): {
   // A password is sent as typed, without trimming.
   const password = firstSecret === "login" ? (form.get("password") ?? "") : "";
   const repeat = firstSecret === "login" ? (form.get("password_repeat") ?? "") : "";
+  const includePublic = roles.includes("read") && form.has("include_public");
   const body: Record<string, unknown> = { project, roles };
+  if (roles.includes("read")) body.include_public = includePublic;
   // Only the lists of the roles chosen: the fields of the other one may still be filled in.
   for (const role of GRANT_ROLES) if (roles.includes(role)) body[`${role}_grants`] = grants[role];
   // A credential with several roles scopes its first secret; nothing chosen leaves `scope` out,
@@ -104,7 +106,7 @@ export function credentialForm(form: URLSearchParams): {
   }
   return {
     body,
-    values: { project, roles, grants, scope, firstSecret, totp, description },
+    values: { project, roles, grants, scope, firstSecret, totp, description, includePublic },
     password,
     repeat,
   };

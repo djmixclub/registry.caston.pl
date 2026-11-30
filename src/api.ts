@@ -24,6 +24,7 @@ import {
   authenticate,
   emptyGrants,
   hasRole,
+  includesPublicGrants,
   legacyGrants,
   primaryKind,
   sessionIdentity,
@@ -194,6 +195,7 @@ const routes = new Router<ApiRoute>()
           ...(roles.includes("yank") ? { yank: grants.yank } : {}),
           ...(roles.includes("delete") ? { delete: grants.delete } : {}),
         },
+        include_public: roles.includes("read") && includesPublicGrants(c.identity.record),
         ...(scopes === undefined ? {} : { scopes }),
         ...(ops === undefined ? {} : { ops }),
       });

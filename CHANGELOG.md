@@ -19,6 +19,12 @@ out breaking changes and changes that require a data migration in their own sect
   route would answer `401` or `403` (no challenge, so NuGet and Maven treat it as "not here"),
   points URLs under `/public` (cargo's `config.json` there says `auth-required: false`) and
   answers `404` while there is no public grant. The private routes are unchanged.
+- `include_public` on `read` credentials: with it, the public grants count as the
+  credential's own read grants on the private routes, in `/api/v1/packages` and in the panel,
+  so one token installs private and public packages of the same scope. The panel's
+  "Include public packages" switch is on for new credentials and sits under the read grants;
+  the API defaults to `false` and existing credentials keep reading only their own grants.
+  `whoami` reports the flag.
 
 ## [0.4.0] - 2026-11-16
 

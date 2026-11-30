@@ -80,6 +80,8 @@ export interface CredentialFormValues {
   /** `login` only: whether a one-time code is required. */
   totp: boolean;
   description: string;
+  /** With the `read` role: whether it reads with the public grants too (`include_public`). */
+  includePublic: boolean;
 }
 
 /** The values of the "add a secret" form, kept when it is shown again after an error. */
@@ -332,6 +334,7 @@ export function newCredentialPage(ctx: PageContext, data: NewCredentialData): st
     firstSecret: "none",
     totp: false,
     description: "",
+    includePublic: true,
   };
   const grantsOf = (role: GrantRole) => {
     const list = values.grants[role];
@@ -346,7 +349,7 @@ export function newCredentialPage(ctx: PageContext, data: NewCredentialData): st
   const sections = GRANT_ROLES.map((role) => {
     const shown = roles.includes(role);
     return markup`<h2 class="form-heading" id="new-${role}-grants"${attr("hidden", !shown)} data-grants-heading data-role="${role}">${grantsHeading(role)}</h2>
-${grantsFieldset(ecosystems, grantsOf(role), role, `new-${role}-grants`, !shown)}`;
+${grantsFieldset(ecosystems, grantsOf(role), role, `new-${role}-grants`, !shown)}${role === "read" ? includePublicToggle(values.includePublic, !shown) : ""}`;
   });
   return layout(
     ctx,
@@ -525,13 +528,24 @@ ${links.map(([to, title, text]) => markup`<li><a href="${to}"><strong>${title}</
 </section>`;
 }
 
+/**
+ * The "Include public packages" switch (`include_public`, docs/api.md 2.4) under the read
+ * grants; hidden with them while the read role is off.
+ */
+function includePublicToggle(checked: boolean, hidden = false): SafeHtml {
+  return markup`<div class="include-public" data-grants-heading data-role="read"${attr("hidden", hidden)}>
+<label class="inline"><input type="checkbox" name="include_public" value="1"${attr("checked", checked)}> Include public packages</label>
+<p class="hint">The packages an admin opened to anyone (Public) count as read grants of this credential too, so its token installs them from the same URLs as its other packages.</p>
+</div>`;
+}
+
 function grantsSection(credential: Credential, ecosystems: readonly Eco[]): SafeHtml {
   const { project } = credential;
   const url = apiPath("credentials", project);
   const forms = GRANT_ROLES.filter((role) => credential.roles.includes(role)).map(
     (role) => markup`<h3 id="${role}-grants">${grantsHeading(role)}</h3>
 <form class="box" data-api-form="grants" data-api-method="PATCH" data-api-url="${url}" data-grants-field="${role}_grants">
-${grantsFieldset(ecosystems, roleGrantsOf(credential, role), role, `${role}-grants`)}
+${grantsFieldset(ecosystems, roleGrantsOf(credential, role), role, `${role}-grants`)}${role === "read" ? includePublicToggle(credential.include_public) : ""}
 ${FORM_ERROR}
 <div class="form-actions"><button type="submit">Save ${role} grants</button></div>
 </form>`,

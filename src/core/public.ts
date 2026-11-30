@@ -9,7 +9,7 @@
 import { enabledAdapters, validateRange } from "../adapters/index";
 import type { Adapter, Eco } from "../adapters/types";
 import type { Env } from "../env";
-import { emptyGrants } from "./auth";
+import { emptyGrants, hasRole, includesPublicGrants, type CredentialRecord } from "./auth";
 import {
   closureOf,
   DependencyGraph,
@@ -150,6 +150,25 @@ export function publicIdentity(grants: readonly Grant[]): AccessIdentity {
     project: PUBLIC_PROJECT,
     roles: ["read"],
     grants: { ...emptyGrants(), read: [...grants] },
+  };
+}
+
+/**
+ * The identity a request reads with (docs/api.md 2.4): when its credential has
+ * `include_public` and the request may use `read`, its `read` grants followed by the public
+ * grants, as stored; otherwise the identity itself. An `admin` sees everything anyway. Only
+ * reading uses the result: `whoami` and the credentials API show the credential's own grants.
+ */
+export async function withPublicGrants<
+  T extends AccessIdentity & { record: Pick<CredentialRecord, "roles" | "include_public"> },
+>(env: PublicEnv, identity: T): Promise<T> {
+  if (!hasRole(identity, "read") || hasRole(identity, "admin")) return identity;
+  if (!includesPublicGrants(identity.record)) return identity;
+  const grants = await readPublicGrants(env);
+  if (grants.length === 0) return identity;
+  return {
+    ...identity,
+    grants: { ...identity.grants, read: [...identity.grants.read, ...grants] },
   };
 }
 
