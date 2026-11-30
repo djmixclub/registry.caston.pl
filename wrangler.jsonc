@@ -46,6 +46,18 @@
     {
       "pattern": "registry.caston.pl",
       "custom_domain": true
+    },
+    {
+      "pattern": "opensource-registry.duma.dev",
+      "custom_domain": true
+    },
+    {
+      "pattern": "oss-registry.duma.dev",
+      "custom_domain": true
+    },
+    {
+      "pattern": "hal-registry.duma.dev",
+      "custom_domain": true
     }
   ],
 }
