@@ -33,6 +33,9 @@ out breaking changes and changes that require a data migration in their own sect
   point of every enabled ecosystem, and the packages the public versions depend on, with the
   public packages that require each, marked public or with "Add to public" for each
   constraint that opens a version anonymous clients cannot reach yet.
+- Optional `SHOW_VERSION` variable (default `true`). Set to `false` to hide the Worker version
+  in the footer of pages shown without a signed-in user, such as the login page. Signed-in
+  users still see it, and `GET /api/v1/version` is unchanged.
 
 ## [0.4.0] - 2026-11-16
 

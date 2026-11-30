@@ -55,6 +55,8 @@ export interface PageContext {
   host: string;
   /** Version of the Worker (footer). */
   version: string;
+  /** Whether the footer shows the version without a signed-in user; undefined means shown. */
+  showVersion?: boolean;
   /** The signed-in user, if any. */
   user?: SignedIn;
   /** For an admin while a newer release exists: the flag in the header, linking to Settings. */
@@ -151,7 +153,9 @@ ${action}
 }
 
 function footer(ctx: PageContext): SafeHtml {
-  return markup`<footer class="site-footer">Serverless Registry ${ctx.version} · <a href="${DOCS_URL}" rel="noreferrer">Documentation</a></footer>`;
+  const shown = ctx.user !== undefined || ctx.showVersion !== false;
+  const version = shown ? markup` ${ctx.version}` : markup``;
+  return markup`<footer class="site-footer">Serverless Registry${version} · <a href="${DOCS_URL}" rel="noreferrer">Documentation</a></footer>`;
 }
 
 function document(
