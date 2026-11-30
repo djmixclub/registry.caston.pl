@@ -10,7 +10,7 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
   basePath,
-  rebaseUrl,
+  rebaseFields,
   type Adapter,
   type Dependency,
   type IndexContext,
@@ -308,8 +308,8 @@ function route(req: Request, url: URL): NativeRoute | null {
 function rebaseIndex(body: unknown, base: string): unknown {
   if (!isRecord(body) || !isRecord(body.packages)) return body;
   const rebaseEntry = (entry: unknown): unknown =>
-    isRecord(entry) && isRecord(entry.dist) && typeof entry.dist.url === "string"
-      ? { ...entry, dist: { ...entry.dist, url: rebaseUrl(entry.dist.url, base) } }
+    isRecord(entry) && isRecord(entry.dist)
+      ? { ...entry, dist: rebaseFields(entry.dist, ["url"], base) }
       : entry;
   const packages = Object.fromEntries(
     Object.entries(body.packages).map(([name, entries]) => [
@@ -324,8 +324,8 @@ function rebaseIndex(body: unknown, base: string): unknown {
  * `packages.json`. `metadata-url` is root-relative, so under `/public` (docs/api.md 13) it names
  * `/public/composer/p2/…` to keep anonymous clients off the private route.
  */
-function buildListing(packages: string[], ctx?: ListingContext): unknown {
-  const prefix = ctx?.public === true ? basePath(ctx.publicUrl) : "";
+function buildListing(packages: string[], ctx: ListingContext): unknown {
+  const prefix = ctx.public === true ? basePath(ctx.publicUrl) : "";
   return {
     "metadata-url": `${prefix}/composer/p2/%package%.json`,
     "available-packages": [...packages].sort(),

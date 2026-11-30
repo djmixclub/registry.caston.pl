@@ -16,7 +16,7 @@ import {
 import { encodePackageName, fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
-  rebaseUrl,
+  rebaseFields,
   type Adapter,
   type Dependency,
   type IndexContext,
@@ -244,8 +244,8 @@ function rebaseIndex(body: unknown, base: string): unknown {
   const versions = Object.fromEntries(
     Object.entries(body.versions).map(([version, entry]) => [
       version,
-      isRecord(entry) && isRecord(entry.dist) && typeof entry.dist.tarball === "string"
-        ? { ...entry, dist: { ...entry.dist, tarball: rebaseUrl(entry.dist.tarball, base) } }
+      isRecord(entry) && isRecord(entry.dist)
+        ? { ...entry, dist: rebaseFields(entry.dist, ["tarball"], base) }
         : entry,
     ]),
   );

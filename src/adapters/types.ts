@@ -446,7 +446,8 @@ export interface Adapter {
  * A URL of the registry moved under `base` (docs/api.md 13): `https://old.example/npm/x` with
  * the base `https://registry.example/public` becomes `https://registry.example/public/npm/x`.
  * The path, query and fragment are kept; a value that is not an absolute URL is returned as it
- * is.
+ * is. The registry is served from the root of its origin, so the stored path is the route
+ * itself (a `PUBLIC_URL` with a path is not supported: its path would be kept twice).
  */
 export function rebaseUrl(url: string, base: string): string {
   let parsed: URL;
@@ -456,6 +457,22 @@ export function rebaseUrl(url: string, base: string): string {
     return url;
   }
   return `${base}${parsed.pathname}${parsed.search}${parsed.hash}`;
+}
+
+/**
+ * A shallow copy of `value` with each named field that is a string moved under `base` by
+ * {@link rebaseUrl}; `value` itself is never changed. Anything that is not a JSON object is
+ * returned as it is. For the adapters' {@link Adapter.rebaseIndex}.
+ */
+export function rebaseFields(value: unknown, fields: readonly string[], base: string): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const out: Record<string, unknown> = { ...record };
+  for (const field of fields) {
+    const url = record[field];
+    if (typeof url === "string") out[field] = rebaseUrl(url, base);
+  }
+  return out;
 }
 
 /**

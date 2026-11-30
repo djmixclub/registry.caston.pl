@@ -579,10 +579,13 @@ describe("public access", () => {
   const PUBLIC = "https://registry.example/public";
 
   it("moves release URLs under the base, and the Link headers built from them", () => {
-    const body = index(MANIFESTS);
+    const [file] = adapter.buildIndex("acme.networking", MANIFESTS, {
+      publicUrl: "https://old.example",
+    });
+    const body: unknown = JSON.parse(file?.body ?? "null");
     const rebased = adapter.rebaseIndex?.(body, PUBLIC, "k");
     const list = adapter.filterIndex(rebased, all, get("/swift/acme/Networking") as IndexRoute);
-    expect(JSON.stringify(list)).not.toContain(BASE);
+    expect(JSON.stringify(list)).not.toContain("https://old.example");
     expect(JSON.stringify(list)).toContain(`${PUBLIC}/swift/acme/Networking/1.2.0`);
     const meta = adapter.filterIndex(
       rebased,
@@ -592,8 +595,8 @@ describe("public access", () => {
     expect(meta.headers.link).toContain(
       `<${PUBLIC}/swift/acme/Networking/1.2.0>; rel="successor-version"`,
     );
-    expect(meta.headers.link).not.toContain(BASE);
-    expect(JSON.stringify(body)).toContain(`${BASE}/swift/`);
+    expect(meta.headers.link).not.toContain("https://old.example");
+    expect(JSON.stringify(body)).toContain("https://old.example/swift/");
   });
 
   it("points the manifest alternates under the base given to selectFile", () => {

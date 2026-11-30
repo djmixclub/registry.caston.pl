@@ -23,7 +23,7 @@ import type {
   PublishInit,
   Snippet,
 } from "../types";
-import { rebaseUrl } from "../types";
+import { rebaseFields } from "../types";
 
 type Json = Record<string, unknown>;
 
@@ -201,15 +201,11 @@ function buildIndex(name: string, manifests: Manifest[], ctx: IndexContext): Ind
  */
 function rebaseIndex(body: unknown, base: string): unknown {
   if (!isRecord(body) || !isRecord(body.versions)) return body;
-  const rebaseFile = (file: unknown): unknown =>
-    isRecord(file) && typeof file.url === "string"
-      ? { ...file, url: rebaseUrl(file.url, base) }
-      : file;
   const versions = Object.fromEntries(
     Object.entries(body.versions).map(([version, entry]) => [
       version,
       isRecord(entry) && Array.isArray(entry.files)
-        ? { ...entry, files: entry.files.map(rebaseFile) }
+        ? { ...entry, files: entry.files.map((file) => rebaseFields(file, ["url"], base)) }
         : entry,
     ]),
   );

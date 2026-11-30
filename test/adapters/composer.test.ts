@@ -502,6 +502,34 @@ describe("public access", () => {
     expect(JSON.stringify(body)).toContain("https://old.example/composer/dist/");
   });
 
+  it("keeps /public dist URLs once a partial view is filtered and minified again", () => {
+    const versions = ["3.0.0", "2.0.0", "1.0.0"].map((v) => manifest(v, fixture));
+    const [p2] = adapter.buildIndex("acme/x", versions, { publicUrl: BASE });
+    const rebased = adapter.rebaseIndex?.(JSON.parse(p2?.body ?? ""), PUBLIC, "k");
+    const filtered = adapter.filterIndex(rebased, (_n, v) => v !== "2.0.0") as {
+      packages: Record<string, Record<string, unknown>[]>;
+    };
+    const urls = expand(filtered.packages["acme/x"] ?? []).map(
+      (e) => (e.dist as Record<string, unknown>).url,
+    );
+    expect(urls).toEqual([
+      `${PUBLIC}/composer/dist/acme/x/3.0.0.zip`,
+      `${PUBLIC}/composer/dist/acme/x/1.0.0.zip`,
+    ]);
+  });
+
+  it("keeps the private metadata URL root-relative whatever the base", () => {
+    const ctx = {
+      publicUrl: "https://registry.example/some/path",
+      route: { kind: "listing" as const },
+      allowed: () => true,
+      readIndex: () => Promise.resolve(null),
+    };
+    expect(adapter.buildListing?.([], ctx)).toMatchObject({
+      "metadata-url": "/composer/p2/%package%.json",
+    });
+  });
+
   it("leaves bodies it does not know alone", () => {
     expect(adapter.rebaseIndex?.("text", PUBLIC, "k")).toBe("text");
     expect(adapter.rebaseIndex?.({ packages: { "acme/x": "?" } }, PUBLIC, "k")).toEqual({

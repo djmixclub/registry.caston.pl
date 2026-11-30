@@ -572,7 +572,10 @@ describe("public access", () => {
   const PUBLIC = "https://registry.example/public";
 
   it("moves every tarball URL of a stored packument under the base", () => {
-    const body = packument([manifest("1.0.0"), manifest("1.1.0")]);
+    const files = adapter.buildIndex("@acme/x", [manifest("1.0.0"), manifest("1.1.0")], {
+      publicUrl: "https://old.example",
+    });
+    const body: unknown = JSON.parse(files[0]?.body ?? "");
     const rebased = adapter.rebaseIndex?.(body, PUBLIC, "k") as {
       versions: Record<string, { dist: { tarball: string } }>;
     };
@@ -580,7 +583,8 @@ describe("public access", () => {
       `${PUBLIC}/npm/@acme/x/-/x-1.0.0.tgz`,
       `${PUBLIC}/npm/@acme/x/-/x-1.1.0.tgz`,
     ]);
-    expect(JSON.stringify(body)).toContain(`${BASE}/npm/@acme/x/-/x-1.0.0.tgz`);
+    expect(JSON.stringify(rebased)).not.toContain("https://old.example");
+    expect(JSON.stringify(body)).toContain("https://old.example/npm/@acme/x/-/x-1.0.0.tgz");
     const filtered = adapter.filterIndex(rebased, everything) as typeof rebased;
     expect(filtered.versions["1.1.0"]?.dist.tarball).toBe(`${PUBLIC}/npm/@acme/x/-/x-1.1.0.tgz`);
   });

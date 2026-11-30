@@ -15,7 +15,7 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
-  rebaseUrl,
+  rebaseFields,
   type Adapter,
   type Dependency,
   type IndexContext,
@@ -362,35 +362,28 @@ function buildIndex(name: string, manifests: Manifest[], ctx: IndexContext): Ind
   ];
 }
 
-/** A JSON object with its `@id` and `packageContent` moved under `base`, when they are strings. */
-function rebaseUrls(value: Json, base: string): Json {
-  const out: Json = { ...value };
-  for (const field of ["@id", "packageContent"] as const) {
-    const url = value[field];
-    if (typeof url === "string") out[field] = rebaseUrl(url, base);
-  }
-  return out;
-}
+/** The URL fields of registration pages, leaves and catalog entries. */
+const REGISTRATION_URLS = ["@id", "packageContent"] as const;
 
 /**
  * A stored registration index with every URL moved under `base`, for requests under `/public`
  * (docs/api.md 13): the pages' `@id`, the leaves' `@id` and `packageContent` and those of their
  * catalog entries. The flat container and `.nuspec` files hold no URLs.
  */
-function rebaseIndex(body: unknown, base: string): unknown {
-  if (!isRecord(body) || !Array.isArray(body.items)) return body;
-  const rebaseLeaf = (leaf: unknown): unknown => {
-    if (!isRecord(leaf)) return leaf;
-    const out = rebaseUrls(leaf, base);
-    if (isRecord(leaf.catalogEntry)) out.catalogEntry = rebaseUrls(leaf.catalogEntry, base);
-    return out;
-  };
-  const items = body.items.map((page: unknown) => {
-    if (!isRecord(page)) return page;
-    const out = rebaseUrls(page, base);
-    if (Array.isArray(page.items)) out.items = page.items.map(rebaseLeaf);
-    return out;
-  });
+function rebaseIndex(body: unknown, base: string, key: string): unknown {
+  if (!key.endsWith("/registration.json") || !isRecord(body) || !Array.isArray(body.items)) {
+    return body;
+  }
+  const rebase = (value: unknown): unknown => rebaseFields(value, REGISTRATION_URLS, base);
+  const rebaseLeaf = (leaf: unknown): unknown =>
+    isRecord(leaf) && isRecord(leaf.catalogEntry)
+      ? { ...(rebase(leaf) as Json), catalogEntry: rebase(leaf.catalogEntry) }
+      : rebase(leaf);
+  const items = body.items.map((page: unknown) =>
+    isRecord(page) && Array.isArray(page.items)
+      ? { ...(rebase(page) as Json), items: page.items.map(rebaseLeaf) }
+      : rebase(page),
+  );
   return { ...body, items };
 }
 

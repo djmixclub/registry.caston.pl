@@ -26,7 +26,7 @@ import { compareVersionStrings, fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
-  rebaseUrl,
+  rebaseFields,
   type Adapter,
   type ArchiveRoute,
   type Dependency,
@@ -402,9 +402,7 @@ function rebaseIndex(body: unknown, base: string): unknown {
   const releases = Object.fromEntries(
     Object.entries(body.releases).map(([version, release]) => [
       version,
-      isRecord(release) && typeof release.url === "string"
-        ? { ...release, url: rebaseUrl(release.url, base) }
-        : release,
+      rebaseFields(release, ["url"], base),
     ]),
   );
   return { ...body, releases };

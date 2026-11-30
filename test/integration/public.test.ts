@@ -142,14 +142,18 @@ beforeAll(async () => {
     [{ name: "open-1.0.0.tgz", bytes: bytes("@acme/open@1.0.0") }],
   );
   expect(npm.status).toBe(201);
-  for (const id of ["acme.open", "acme.secret"]) {
+  for (const [id, version] of [
+    ["acme.open", "1.0.0"],
+    ["acme.open", "1.1.0"],
+    ["acme.secret", "1.0.0"],
+  ] as const) {
     const name = id.split(".")[1] ?? id;
     const res = await publishFiles(
       ci,
       {
         eco: "swift",
         name: id,
-        version: "1.0.0",
+        version,
         manifest: {
           toolsVersion: "5.9",
           repositoryURL: `https://github.com/acme/${name}.git`,
@@ -157,15 +161,20 @@ beforeAll(async () => {
         },
       },
       [
-        { name: `${name}-1.0.0.zip`, role: "archive", bytes: bytes(`zip of ${id}`) },
+        { name: `${name}-${version}.zip`, role: "archive", bytes: bytes(`zip of ${id}`) },
         {
           name: "Package.swift",
           role: "manifest",
           bytes: bytes(`// swift-tools-version:5.9\nimport PackageDescription\n`),
         },
+        {
+          name: "Package@swift-5.8.swift",
+          role: "manifest",
+          bytes: bytes(`// swift-tools-version:5.8\nimport PackageDescription\n`),
+        },
       ],
     );
-    expect(res.status, id).toBe(201);
+    expect(res.status, `${id}@${version}`).toBe(201);
   }
   await setPublicGrants(admin, GRANTS);
 });
@@ -547,9 +556,14 @@ describe("URLs of the anonymous entry point", () => {
     const release = underPublic(body.releases["1.0.0"]?.url);
     const meta = await anonymous(release);
     expect(meta.status).toBe(200);
-    for (const link of (meta.headers.get("link") ?? "").split(",").filter((l) => l.trim() !== "")) {
-      underPublic(/<([^>]+)>/.exec(link)?.[1]);
-    }
+    const links = (meta.headers.get("link") ?? "").split(",").filter((l) => l.trim() !== "");
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) underPublic(/<([^>]+)>/.exec(link)?.[1]);
     expect((await anonymous(`${release}.zip`)).status).toBe(302);
+    const manifest = await anonymous(`${release}/Package.swift`);
+    expect(manifest.status).toBe(200);
+    const alternates = (manifest.headers.get("link") ?? "").split(",").filter((l) => l.trim());
+    expect(alternates.length).toBeGreaterThan(0);
+    for (const link of alternates) underPublic(/<([^>]+)>/.exec(link)?.[1]);
   });
 });
