@@ -1,6 +1,8 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createSession } from "../../src/core/auth";
+import { handlePublicSitePanel } from "../../src/panel";
+import { VERSION } from "../../src/version";
 import { clearBucketCache, INSTALLATION_ID_KEY } from "../../src/core/bucket";
 import { readPublicRepositories, resetPublicRepositoriesCache } from "../../src/core/public";
 import type { Env } from "../../src/env";
@@ -163,6 +165,32 @@ describe("a public repository on its own host", () => {
     expect(file.status).toBe(302);
     // Static files of the pages are there too.
     expect((await site("/app.css")).status).toBe(200);
+  });
+
+  it("hides the version on its pages with SHOW_VERSION=false", async () => {
+    const hidden: Env = { ...env, SHOW_VERSION: "false" };
+    const repo = (await readPublicRepositories(env, { fresh: true })).find(
+      (r) => r.id === "acme-sdk",
+    );
+    if (repo === undefined) throw new Error("repository not found");
+    for (const path of ["/", "/packages/composer/acme%2Fsecret"]) {
+      const res = await handlePublicSitePanel(
+        new Request(`${SITE}${path}`),
+        hidden,
+        new URL(SITE + path),
+        repo,
+      );
+      const html = await res?.text();
+      expect(html, path).toContain("Serverless Registry · ");
+      expect(html, path).not.toContain(`Serverless Registry ${VERSION} ·`);
+    }
+    const shown = await handlePublicSitePanel(
+      new Request(`${SITE}/`),
+      env,
+      new URL(`${SITE}/`),
+      repo,
+    );
+    expect(await shown?.text()).toContain(`Serverless Registry ${VERSION} ·`);
   });
 
   it("leaves the registry's own host and other hosts as they are", async () => {

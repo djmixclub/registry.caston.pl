@@ -1930,7 +1930,12 @@ export async function handlePublicSitePanel(
   const head = request.method === "HEAD";
   const match = siteRoutes.match(head ? "GET" : request.method, url.pathname);
   if (match === null) return null;
-  const ctx: PageContext = { host: url.host, version: VERSION, site: site.name };
+  const ctx: PageContext = {
+    host: url.host,
+    version: VERSION,
+    showVersion: showVersion(env),
+    site: site.name,
+  };
   try {
     const problem = await bucketProblem(env);
     if (problem !== null) ctx.bucketProblem = problem;
