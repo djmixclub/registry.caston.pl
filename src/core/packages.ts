@@ -6,7 +6,7 @@
  * credentials may not list packages.
  */
 
-import { enabledAdapters, getAdapter } from "../adapters/index";
+import { ADAPTERS, enabledAdapters, getAdapter } from "../adapters/index";
 import type { Adapter, Eco, Manifest } from "../adapters/types";
 import type { Env } from "../env";
 import { toPackageVersion, type PackageVersion } from "./admin";
@@ -55,6 +55,28 @@ export interface PackageSummary {
   versions: { version: string; yanked?: boolean }[];
   /** Whether a public grant covers one of the listed versions: the "public" badge of the lists. */
   public?: boolean;
+  /**
+   * A consumer sees it only through the public grants (`include_public`), not through a grant
+   * of its own: the consumer's list shows it apart, under "Public packages".
+   */
+  publicOnly?: boolean;
+}
+
+/**
+ * The summaries of a consumer's list with `publicOnly` set on each public package (`public`,
+ * see `markPublic`) that none of the identity's own `read` grants covers in a listed version.
+ */
+export function markPublicOnly<T extends PackageSummary>(
+  identity: AccessIdentity,
+  packages: readonly T[],
+): T[] {
+  const own = hasRole(identity, "read") ? identity.grants.read : [];
+  return packages.map((p) => {
+    if (p.public !== true) return p;
+    const { satisfies } = ADAPTERS[p.eco];
+    const mine = p.versions.some((v) => isAllowed(own, p.eco, p.name, v.version, satisfies));
+    return mine ? p : { ...p, publicOnly: true };
+  });
 }
 
 function byteOrder(a: string, b: string): number {

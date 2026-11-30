@@ -44,6 +44,11 @@ export interface PublicDependency {
   versions: string[];
   /** The subset anonymous clients cannot reach, highest first; `[]` = all public. */
   missing: string[];
+  /**
+   * The public packages (as stored) whose public versions lead to it, directly or not, sorted:
+   * what makes the dependency appear here.
+   */
+  requiredBy: string[];
 }
 
 /** `GET /api/v1/public-access`. */
@@ -507,6 +512,17 @@ function ecosystemDependencies(
   const reachable = (name: string, version: string) =>
     covered(name, version) || (closure.get(name)?.has(version) ?? false);
   const highestFirst = (a: string, b: string) => adapter.compareVersions(b, a);
+  // Which public package leads to which dependency: one walk per package of the sources.
+  const requiredBy = new Map<string, Set<string>>();
+  for (const source of new Set(sources.map((s) => s.name))) {
+    const own = sources.filter((s) => s.name === source);
+    for (const [name, entry] of walkDependencies(graph, own)) {
+      if (name === source || entry.versions.size === 0) continue;
+      let by = requiredBy.get(name);
+      if (by === undefined) requiredBy.set(name, (by = new Set()));
+      by.add(source);
+    }
+  }
   return [...walkDependencies(graph, sources).entries()]
     .filter(([, entry]) => entry.versions.size > 0)
     .sort(([a], [b]) => byteOrder(a, b))
@@ -518,6 +534,7 @@ function ecosystemDependencies(
         constraints: entry.constraints,
         versions,
         missing: versions.filter((version) => !reachable(name, version)),
+        requiredBy: [...(requiredBy.get(name) ?? [])].sort(byteOrder),
       };
     });
 }

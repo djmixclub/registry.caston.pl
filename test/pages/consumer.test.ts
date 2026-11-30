@@ -378,4 +378,32 @@ describe("the public badge", () => {
     expect(page.match(/class="badge public-badge"/g)?.length).toBe(1);
     expect(page).toMatch(/@acme\/ui<\/span> <span class="badge public-badge"/);
   });
+
+  it("lists the packages seen only through the public grants apart", () => {
+    const page = consumerPage({ host: "packages.example.com", version: "1.0.0" }, [
+      { eco: "npm", name: "@acme/own", versions: [{ version: "1.0.0" }], public: true },
+      {
+        eco: "npm",
+        name: "@acme/ui",
+        versions: [{ version: "1.0.0" }],
+        public: true,
+        publicOnly: true,
+      },
+      { eco: "npm", name: "@acme/secret", versions: [{ version: "1.0.0" }] },
+    ]);
+    const section = page.slice(page.indexOf('id="public-packages"'));
+    expect(page).toContain("3 packages.");
+    expect(section).toContain("@acme/ui");
+    expect(section).not.toContain("@acme/own");
+    expect(section).not.toContain("@acme/secret");
+    expect(page.indexOf("@acme/own")).toBeLessThan(page.indexOf('id="public-packages"'));
+  });
+
+  it("has no public section without public-only packages", () => {
+    const page = consumerPage({ host: "packages.example.com", version: "1.0.0" }, [
+      { eco: "npm", name: "@acme/secret", versions: [{ version: "1.0.0" }] },
+    ]);
+    expect(page).not.toContain('id="public-packages"');
+    expect(page).toContain('<ul class="pkg-list" data-pkg-list>');
+  });
 });

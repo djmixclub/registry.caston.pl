@@ -30,9 +30,9 @@ out breaking changes and changes that require a data migration in their own sect
   `whoami` reports the flag.
 - The panel's **Public** page (`/admin/public`): the public grants as editable rows (also as
   text, where a line without a suffix leaves the dependencies closed), the `/public` entry
-  point of every enabled ecosystem, and the packages the public versions depend on, marked
-  public or with "Add to public" for each constraint that opens a version anonymous clients
-  cannot reach yet.
+  point of every enabled ecosystem, and the packages the public versions depend on, with the
+  public packages that require each, marked public or with "Add to public" for each
+  constraint that opens a version anonymous clients cannot reach yet.
 - Public package pages: with public access on, the sign-in page lists the public packages,
   and their package and version pages and file downloads are open to anyone, with client
   configuration for `/public` that needs no token (under names of their own, such as the
@@ -40,7 +40,8 @@ out breaking changes and changes that require a data migration in their own sect
   accounts whose own grants do not show a public package see it too. Every other package page
   still sends a visitor to the sign-in, so nothing reveals a private package.
 - The package lists of the panel (a consumer's and the admin's) mark the packages anyone may
-  install with a "public" badge.
+  install with a "public" badge, and a consumer's list shows the packages it sees only through
+  `include_public` apart, under "Public packages".
 - Public repositories on domains of their own: an admin can create several (for example one
   per project), each with a name, hosts such as `public.example.com` (custom domains of the
   Worker) and public grants of its own (`/api/v1/public-repositories`, a page per repository
