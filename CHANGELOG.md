@@ -8,6 +8,13 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+## [0.5.0-beta.2] - 2026-11-30
+
+### Fixed
+
+- `SHOW_VERSION=false` now also hides the version in the footer of the pages of public
+  repositories on their own hosts.
+
 ## [0.5.0-beta.1] - 2026-11-30
 
 ### Added
@@ -728,7 +735,8 @@ out breaking changes and changes that require a data migration in their own sect
   centred pages hang their card from a fixed distance below the top, and on phones the
   segments of the switch keep their text off the edge.
 
-[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0-beta.1...HEAD
+[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0-beta.2...HEAD
+[0.5.0-beta.2]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0-beta.1...v0.5.0-beta.2
 [0.5.0-beta.1]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.4.0...v0.5.0-beta.1
 [0.4.0]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.6...v0.4.0
 [0.3.6]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.5...v0.3.6
