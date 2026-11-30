@@ -53,6 +53,9 @@ out breaking changes and changes that require a data migration in their own sect
   under the panel's Public page). Such a host serves the repository's protocols at its root
   (and under `/public`), a landing page of its packages and their pages, without a token and
   with nothing else; `include_public` adds their grants too.
+- Optional `SHOW_VERSION` variable (default `true`). Set to `false` to hide the Worker version
+  in the footer of pages shown without a signed-in user, such as the login page. Signed-in
+  users still see it, and `GET /api/v1/version` is unchanged.
 
 ## [0.4.0] - 2026-11-16
 
