@@ -193,7 +193,7 @@ stays valid until `exp`, and changing `SESSION_SECRET` ends every session. Witho
 
 The panel calls the same endpoints authenticated by its session cookie instead of an
 `Authorization` header. When both are present, `Authorization` wins. A cookie-authenticated
-`POST`, `PATCH` or `DELETE` must carry a non-empty `X-Requested-With` header, otherwise it is
+`POST`, `PUT`, `PATCH` or `DELETE` must carry a non-empty `X-Requested-With` header, otherwise it is
 rejected with `403 forbidden` (CSRF protection). Requests authenticated with `Authorization`
 do not need that header. The CLI never uses cookies.
 
@@ -585,7 +585,7 @@ interface PublicAccess {
 
 interface PublicDependency {
   eco: Eco;
-  name: string; // a package of this registry that a public version depends on, directly or not
+  name: string; // stored name (nuget, swift: lower case) of a package a public version depends on, directly or not
   constraints: string[]; // the declared constraints that lead to it, distinct, as written (maven: see 5.3)
   versions: string[]; // the versions those constraints admit, highest first; never empty
   missing: string[]; // the subset anonymous clients cannot reach yet, highest first; [] = all public
@@ -1899,7 +1899,8 @@ versions depend on:
 
 The public grants open packages to anyone under `/public/…` (section 13), and to the `read`
 credentials with `include_public` (2.4). An empty list means public access is off: every
-`/public/…` path answers `404`. `dependencies` is computed like the closure of 5.3 from the
+`/public/…` path answers `404`. `dependencies` names packages as the dependency graph stores them (lower case for nuget and
+swift, like `dependencies` in 6.6) and is computed like the closure of 5.3 from the
 versions the public grants cover explicitly, whatever their `transitive` says: every package of
 the registry those versions depend on, directly or indirectly, with the constraints that lead to
 it and the versions they admit, sorted by `eco` and `name`. A package whose constraints admit no
@@ -1907,8 +1908,9 @@ stored version is left out, and so are disabled ecosystems. `missing` lists the 
 anonymous clients cannot reach (not covered by a public grant nor by the closure of a public
 grant with `transitive: true`); an anonymous install of a public package may fail when its
 resolver picks a version in `missing`. While the bucket check fails (6.23), `dependencies` is
-`[]`. The response reflects the stored value at once; anonymous requests and `include_public`
-credentials see a change up to 60 seconds on a warm isolate plus KV propagation (about 60 seconds), and another 60 seconds for versions opened through a grant with `transitive: true`.
+`[]`. The response of a `PUT` (6.25) reflects the new grants at once, while a `GET` reads KV and
+may show an older list for as long as KV takes to propagate a write made elsewhere (about 60
+seconds); anonymous requests and `include_public` credentials see a change up to 60 seconds on a warm isolate plus KV propagation (about 60 seconds), and another 60 seconds for versions opened through a grant with `transitive: true`.
 
 ### 6.25 `PUT /api/v1/public-access`
 
@@ -1922,7 +1924,9 @@ Role `admin`. Replaces the public grants.
 defaults to `false`; the Worker stores it explicitly. `dependencies` is accepted and ignored, so a
 `GET` response can be sent back after editing its grants; any other field is
 `400 invalid_request`. The whole list is replaced: of two concurrent writes, the last one wins.
-It works while the bucket check fails, so an admin can always turn public access off.
+It works while the bucket check fails, so an admin can always turn public access off; when the
+dependency graphs cannot be read after the write, the response has `dependencies: []` rather than
+an error.
 Response `200`: the new `PublicAccess` (6.24). Errors: `400 invalid_request`.
 
 ## 7. Client behaviour

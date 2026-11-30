@@ -551,7 +551,7 @@ The other admin mutations are `fetch` calls to `/api/v1` from `public/app.js`, f
 
 **First run**: no credential at all in KV → the page shows a "create admin" form (name, an optional chosen password and a one-time code box; the admin gets a `login` secret whose password, with a QR code and key for the code, is shown once). Once the first credential with the `admin` role is created, the form disappears permanently. Without this, the user would have to type hashes into KV by hand.
 
-**Panel security**: all mutations via `POST`/`PATCH`/`DELETE` with the `X-Requested-With` header (CSRF protection with a `SameSite=Lax` cookie), `Content-Security-Policy: default-src 'self'`, no inline scripts. The panel's own form posts (login, logout, first run, a new credential, a new secret) carry no such header and are accepted only from the registry's own origin (`Origin`, or `Sec-Fetch-Site: same-origin` when `Origin` is hidden).
+**Panel security**: all mutations via `POST`/`PUT`/`PATCH`/`DELETE` with the `X-Requested-With` header (CSRF protection with a `SameSite=Lax` cookie), `Content-Security-Policy: default-src 'self'`, no inline scripts. The panel's own form posts (login, logout, first run, a new credential, a new secret) carry no such header and are accepted only from the registry's own origin (`Origin`, or `Sec-Fetch-Site: same-origin` when `Origin` is hidden).
 
 ## Rust CLI
 
