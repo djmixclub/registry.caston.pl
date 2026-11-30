@@ -2708,7 +2708,7 @@ least one public grant, 6.24): otherwise every `/public/…` path answers `404 n
   (the `ETag` values differ from the private route's, because the URLs in the body do), made by an anonymous identity whose `read` grants are the public grants (6.24); transitive
   access (5.3) follows only the public grants with `transitive: true`. A disabled ecosystem,
   an unknown one, `/public` and `/public/` answer `404 not_found`. The bucket check of the
-  native routes applies (`503 bucket_mismatch`, 6.23).
+  native routes applies first (`503 bucket_mismatch`, 6.23), even while public access is off.
 - **No authentication**: the Worker does not read `Authorization` (nor the panel cookie) under
   `/public`; a valid, invalid or revoked token is all the same. Clients such as Composer and
   SwiftPM send a host's credentials to every path of the host, so this keeps an anonymous
@@ -2725,8 +2725,9 @@ least one public grant, 6.24): otherwise every `/public/…` path answers `404 n
   release `url`s and `Link` headers. Downloads are `302` redirects to presigned `GET` URLs, as
   on the private routes.
 - **Responses**: `Cache-Control: private, no-store` like every native response.
-- **Listings and selectors** only ever see the public packages: the Composer
-  `available-packages`, NuGet search, Swift `identifiers` and the generic list; the generic
+- **Listings and selectors** only ever see the public packages, and name only packages with at
+  least one public version (a public `acme/*` with `^1` does not name a package that has only
+  2.x): the Composer `available-packages`, NuGet search, Swift `identifiers` and the generic list; the generic
   `?include=yanked`, `?version=`, `latest` and `/-/download` behave as in section 8. Errors that
   are not about credentials keep their status (a Swift `415`, a generic `409 ambiguous`).
 
