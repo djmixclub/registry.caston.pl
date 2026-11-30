@@ -14,6 +14,9 @@ out breaking changes and changes that require a data migration in their own sect
   anyone (`GET`/`PUT /api/v1/public-access`). Unlike credential grants, `transitive` is off
   unless it is set; the `GET` answer also lists what the public versions depend on and which of
   those versions are not public yet. Nothing is public until an admin adds a grant.
+- Stored indexes served under `/public` point every URL there too: Composer `dist.url` and
+  `metadata-url`, npm tarballs, generic file URLs, NuGet registrations and search results,
+  and Swift release URLs and `Link` headers, whatever origin they were published with.
 - The anonymous entry point `/public/<eco>/…`: every read protocol is also served without a
   token to the public grants. It never reads `Authorization`, answers `404` where the private
   route would answer `401` or `403` (no challenge, so NuGet and Maven treat it as "not here"),
