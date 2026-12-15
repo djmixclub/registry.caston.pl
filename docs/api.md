@@ -73,10 +73,10 @@ anything.
 
 Two valid npm names can share their keys: `@a__b/c` and `@a/b__c` both encode to `@a__b__c`.
 `publish/init` (6.4) and `publish/commit` (6.5) refuse a name whose keys already hold the other
-package's manifests. Data stored before this check can hold both: a rebuild, a package delete
-(6.10) and the package list use only the package's own manifests, the index files they share are
-written by the package rebuilt last, and the packument and version document are served only for
-the package they name (`404` otherwise).
+package's manifests. Data stored before this check, or by first publishes of both names at the
+same time, can hold both: a rebuild, a package delete (6.10) and the package list use only the
+package's own manifests, the index files they share are written by the package rebuilt last, and
+the packument and version document are served only for the package they name (`404` otherwise).
 
 ### 1.4 Evaluation order
 
@@ -1119,10 +1119,10 @@ modify `putUrl`. The signature covers both headers, so R2 rejects any other cont
 `200` on success. The files may be uploaded in any order, also in parallel.
 
 Errors: `400 invalid_request` (validation, name or version mismatch with `manifest`, `append`
-for an ecosystem other than generic; a composer, npm or generic name containing `_` whose
-storage keys already hold another package's manifests, 1.3, without naming the other package),
-`403 forbidden` (no `publish` grant covering the name and version), `409 version_exists`,
-`409 version_closed`, `409 file_exists`, `413 payload_too_large`.
+for an ecosystem other than generic; a name whose storage keys already hold another package's
+manifests, 1.3, without naming the other package), `403 forbidden` (no `publish` grant covering
+the name and version), `409 version_exists`, `409 version_closed`, `409 file_exists`,
+`413 payload_too_large`.
 
 A pending `init` reserves neither the version nor the file names: two uploads of the same
 version may coexist, and `commit` checks the rules again (6.5). Uncommitted uploads are deleted
@@ -1242,10 +1242,9 @@ Errors:
 - `400 upload_incomplete`: at least one staged file is missing (its `PUT` never completed).
   Nothing is published and the upload stays as it was: the client may finish the missing
   `PUT`s while the URLs are valid and commit again, or start again from `init`.
-- `400 invalid_request`: the storage keys of a name containing `_` now hold another package's
-  manifests (an upload without `append`, 1.3; nothing is published), or a repeated `commit` that
-  has to finish its rebuild (below) while the ecosystem is not enabled (the result stays
-  unsettled).
+- `400 invalid_request`: the name's storage keys now hold another package's manifests (an upload
+  without `append`, 1.3; nothing is published), or a repeated `commit` that has to finish its
+  rebuild (below) while the ecosystem is not enabled (the result stays unsettled).
 - `403 forbidden`: the credential's `publish` grants or the login token's scopes (2.6) do not cover
   the package and version, also on a repeated `commit` that has to finish its rebuild.
 - `404 not_found`: `uploadId` unknown, expired (cleaned up) or created by another credential.
