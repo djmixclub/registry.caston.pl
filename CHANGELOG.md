@@ -48,17 +48,16 @@ out breaking changes and changes that require a data migration in their own sect
 - A repair that fails after it started writing, or does not settle, leaves a fresh marker of its
   own, because a marker it read may belong to a request that finished and removed it meanwhile.
   The fresh marker replaces the markers it read (it carries their index keys), so a package whose
-  repair keeps failing keeps one marker.
-  The repair rebuilds with the current `PUBLIC_URL`, and uses the URL recorded in the marker only
-  when `PUBLIC_URL` is not set.
+  repair keeps failing keeps one marker. The repair rebuilds with the current `PUBLIC_URL`, and
+  uses the URL recorded in the marker only when `PUBLIC_URL` is not set.
 - The `updated` time of a package entry keeps the removed entry's later time also when another
   request put an identical entry back with an earlier time in between.
 - A `commit` records its result as pending, with the digests it computed, as soon as its files are
   promoted. When writing the digests into the manifest fails it leaves a repair marker (the
   version is indexed without them) and a repeat with the same `uploadId` fills them in where the
-  manifest lacks them, never replacing digests it has, and finishes
-  the rebuild. A failure of the final write of the settled result no longer fails the commit: it
-  answers `201`, and a repeat returns the same body.
+  manifest lacks them, never replacing digests it has, and finishes the rebuild. A failure of the
+  final write of the settled result no longer fails the commit: it answers `201`, and a repeat
+  returns the same body.
 - The documented `whoami` response of a yank, unyank or delete login token now distinguishes an
   admin approval (`roles` `["admin"]`, `kind` `admin`) from a yank or delete role approval
   (that role, its current grants and `access` with that one key).

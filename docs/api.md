@@ -1153,10 +1153,9 @@ manifest (an append adds its entries to `files` with a conditional write, retrie
 copies the files to their final keys (computing the adapter's extra digests on the way, see
 below), records its result as pending, writes the computed digests into the manifest, rebuilds
 the package index (and npm dist-tags), records the result as settled, and deletes the staged
-files. When the
-copy fails, the commit deletes its manifest again (an append removes its file entries again) and
-rebuilds the package, because other requests may have indexed the provisional manifest in the
-meantime.
+files. When the copy fails, the commit deletes its manifest again (an append removes its file
+entries again) and rebuilds the package, because other requests may have indexed the provisional
+manifest in the meantime.
 
 Extra digests: an adapter may declare a static list of algorithms (`digests`, any of `sha1`,
 `md5`, `sha512`) for ecosystems whose clients verify more than SHA-256. `init` records the
@@ -1246,24 +1245,24 @@ Errors:
 - `409 version_closed`, `409 file_exists`: an append upload whose rules (6.4.1) no longer hold.
 
 Commit is idempotent: after a successful commit the Worker keeps a small record of the result
-under the upload's staging prefix until the cron removes it (24 hours), and a repeated
-`commit` with the same `uploadId` returns the same `201` body. A client that lost the response
-to `commit` can therefore simply retry it. The record is written as pending once the files are
+under the upload's staging prefix until the cron removes it (24 hours), and a repeated `commit`
+with the same `uploadId` returns the same `201` body. A client that lost the response to
+`commit` can therefore simply retry it. The record is written as pending once the files are
 promoted, together with the digests computed on the way, before the digests are written into the
 manifest and the index is rebuilt; a failure to write it does not stop the commit. When writing
 the digests into the manifest fails, the commit leaves a repair marker (the hourly cleanup then
 indexes the version, without the digests; if the record could not be written either, a repeat
-answers `409 version_exists` and `backfill-digests` (6.11.1) adds the digests) and answers the error; when the
-rebuild fails (`500 internal_error`), the result stays pending. A repeated `commit` with the same
-`uploadId` then fills the stored digests into the manifest where it lacks them (digests the manifest already has
-win), finishes
-the rebuild and returns the `201` body instead of `409 version_exists`. A repeated `commit` that
-has to finish runs the same checks as a first commit (role, grants, scopes, and
-`400 invalid_request` while the ecosystem is not enabled), and its result stays unsettled until
-the rebuild succeeds; a repeat of a settled commit checks nothing. A failure of the final write
-that marks the result settled does not fail the commit: it answers `201` and the result stays
-pending, so a repeat finishes (again) and returns the same body. The hourly cleanup repairs the
-index in any case (docs/spec.md, Concurrency).
+answers `409 version_exists` and `backfill-digests` (6.11.1) adds the digests) and answers the
+error; when the rebuild fails (`500 internal_error`), the result stays pending. A repeated
+`commit` with the same `uploadId` then fills the stored digests into the manifest where it lacks
+them (digests the manifest already has win), finishes the rebuild and returns the `201` body
+instead of `409 version_exists`. A repeated `commit` that has to finish runs the same checks as
+a first commit (role, grants, scopes, and `400 invalid_request` while the ecosystem is not
+enabled), and its result stays unsettled until the rebuild succeeds; a repeat of a settled
+commit checks nothing. A failure of the final write that marks the result settled does not fail
+the commit: it answers `201` and the result stays pending, so a repeat finishes (again) and
+returns the same body. The hourly cleanup repairs the index in any case (docs/spec.md,
+Concurrency).
 
 ### 6.6 `GET /api/v1/packages`
 
@@ -1499,12 +1498,12 @@ Response `200`:
 ```
 
 `updated` is false if there were no missing digests (including a concurrent backfill that
-finished first). The manifest is updated conditionally, preserving a concurrent yank;
-a deleted manifest is never recreated, and a changed publication or file declaration
-aborts the operation. No partial digests are persisted if any file fails verification.
-Errors: `404 not_found` for an unknown version, a missing artifact or an alias of another
-package (1.3), `409 artifact_mismatch`
-for a size or SHA-256 mismatch, and `409 version_changed` for a changed declaration.
+finished first). The manifest is updated conditionally, preserving a concurrent yank; a deleted
+manifest is never recreated, and a changed publication or file declaration aborts the operation.
+No partial digests are persisted if any file fails verification. Errors: `404 not_found` for an
+unknown version, a missing artifact or an alias of another package (1.3),
+`409 artifact_mismatch` for a size or SHA-256 mismatch, and `409 version_changed` for a changed
+declaration.
 
 This endpoint does not rebuild indexes. After processing a package, call `reindex` (6.11),
 even when every version already has its digests, to recover from an interrupted earlier run.
