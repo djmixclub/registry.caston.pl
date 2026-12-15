@@ -656,12 +656,15 @@ rolling the code back is not enough. Restore the backup of `cred:` keys, `public
 `cred:` key that is not in the backup** (a credential created after the upgrade stays in the
 0.6 format, and 0.5 would read its shared-syntax `versions` as native syntax), delete
 `migrate:5:cursor` and `migrate:lock`, then deploy 0.5. Changes made to credentials after the
-upgrade are lost. If you restore 0.5 records into a 0.6 registry later, that is safe: a record
-without the new format marker is translated every time it is read, never with the new syntax
-read as old. To have 0.6 rewrite them, set `schema_version` to `4` and delete
-`migrate:5:cursor`: the next request runs migration 5 again. Do not delete `schema_version`
-for this, because that runs migrations 1 to 4 again, including the rebuild of every dependency
-graph from R2 (migration 3), which can fail on a large registry (see Troubleshooting).
+upgrade are lost. If `gh` secrets were added, removed or changed after the upgrade, the
+`gh-repo:` index (it is not in the backup) no longer matches the restored records: after
+deploying 0.5, delete `schema_version` so that 0.5 rebuilds it. That runs migrations 1 to 4
+again, including the rebuild of every dependency graph from R2 (migration 3, see
+"Migration 3 on a large registry" in Troubleshooting). If you restore 0.5
+records into a 0.6 registry later, that is safe: a record without the new format marker is
+translated every time it is read, never with the new syntax read as old. To have 0.6 rewrite
+them, follow [Backups](#9-backups) (it says when `schema_version` is set to `4` and when it
+is deleted, because of the `gh-repo:` index).
 
 **After the migration: review inactive and narrowed grants.** Grants that were converted to
 something narrower stay active; grants that could not be converted are inactive and open
@@ -947,14 +950,24 @@ the manifests.
   ```
 
   After restoring `cred:` keys into a namespace, delete the `cred:` keys that are not in the
-  backup and the keys `migrate:5:cursor` and `migrate:lock`. Records from 0.5.0 are safe to
-  restore into a 0.6 registry: a record without the grant syntax marker is translated when it
-  is read and rewritten by migration 5, which never widens access. To have 0.6 rewrite them,
-  set `schema_version` to `4` (and delete `migrate:5:cursor`); deleting `schema_version`
-  instead runs migrations 1 to 4 again, including the rebuild of every dependency graph from
-  R2, which can fail on a large registry. Deleting it is only needed to rebuild the
-  `gh-repo:` index. To go back to a 0.5 Worker, restore the keys you exported before
-  upgrading ([Upgrading to 0.6.0](#upgrading-to-060)).
+  backup and the key `migrate:lock`. Records from 0.5.0 are safe to restore into a 0.6
+  registry: a record without the grant syntax marker is translated when it is read and
+  rewritten by migration 5, which never widens access. The `gh-repo:` index is not in the
+  backup and restoring keys with wrangler does not update it, so a restored `gh` secret whose
+  repository has no index entry cannot sign in with `_:gh.<jwt>`. Then, to have 0.6 rewrite
+  the records:
+
+  - Same namespace, and no `gh` secret was added, removed or changed since the backup: set
+    `schema_version` to `4` and delete `migrate:5:cursor`. The next request runs only
+    migration 5, which rewrites the restored 0.5.0 records (records already in the 0.6
+    format are skipped).
+  - Otherwise (another or an empty namespace, or `gh` secrets changed): delete
+    `schema_version` and `migrate:5:cursor`. All migrations run again, including migration 2
+    (rebuilds the `gh-repo:` index) and migration 3 (rebuilds every dependency graph from R2,
+    see "Migration 3 on a large registry" in Troubleshooting).
+
+  To go back to a 0.5 Worker, restore the keys you exported before upgrading
+  ([Upgrading to 0.6.0](#upgrading-to-060)).
 
 - **Restore** by copying the `<eco>/pkg/` prefixes back into the bucket and running
   **Reindex** for each package (the Packages page, or

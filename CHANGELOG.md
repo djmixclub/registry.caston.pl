@@ -95,8 +95,9 @@ out breaking changes and changes that require a data migration in their own sect
   large namespace can take several days. If the migration fails (for example the write quota is
   used up), the exempt routes are still served and everything else answers
   `500 internal_error` until a later request succeeds. Values without the marker are translated
-  when read, so restoring 0.5.0 records later is safe (set `schema_version` to `4` and delete
-  `migrate:5:cursor` to run the migration again).
+  when read, so restoring 0.5.0 records later is safe (see Backups in docs/deployment.md for how to run
+  the migration again, and when `schema_version` must be deleted because of the `gh-repo:`
+  index).
 - **Back up the `cred:` keys, `public-access`, `public-repositories` and `schema_version`
   before upgrading, and do not serve traffic with 0.5 and 0.6 Workers at the same time.** An
   older Worker cannot read converted records: roll back only by restoring that backup. See
