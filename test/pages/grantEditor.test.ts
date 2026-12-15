@@ -283,13 +283,18 @@ describe("a grant narrowed by the migration", () => {
   it("shows the badge, the reason and the original rule, escaped", () => {
     expect(html).toContain('<span class="badge warn">narrowed by migration</span>');
     expect(html).toContain(
-      "a &quot;tilde&quot; range became 1.2.* &lt;script&gt;alert(1)&lt;/script&gt; Original rule: <code>composer:acme/*:~1.2 || &lt;b&gt;x&lt;/b&gt;</code>",
+      '<span class="grant-narrowed-reason">A &quot;tilde&quot; range became 1.2.* &lt;script&gt;alert(1)&lt;/script&gt;.</span>',
+    );
+    expect(html).toContain(
+      '<span class="grant-narrowed-rule">Original rule: <code>composer:acme/*:~1.2 || &lt;b&gt;x&lt;/b&gt;</code></span>',
     );
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).not.toContain("<b>x</b>");
     // Only the grant that equals the issue's result carries it.
-    expect(html.match(/narrowed by migration/g)).toHaveLength(1);
-    expect(html.indexOf("narrowed by migration")).toBeLessThan(html.indexOf("@acme/ui"));
+    expect(html.match(/<span class="badge warn">narrowed by migration<\/span>/g)).toHaveLength(1);
+    expect(html.indexOf('badge warn">narrowed by migration')).toBeLessThan(
+      html.indexOf("@acme/ui"),
+    );
   });
 
   it("offers Mark as reviewed through a form outside the grants form", () => {
@@ -312,7 +317,7 @@ describe("a grant narrowed by the migration", () => {
         ...shop.read_grants.slice(1),
       ],
     });
-    expect(edited).not.toContain("narrowed by migration");
+    expect(edited).not.toContain('<span class="badge warn">narrowed by migration</span>');
     expect(edited).not.toContain('value="review"');
   });
 
@@ -349,17 +354,19 @@ describe("inactive grants", () => {
     expect(html).toContain(
       "Original rule: <code>npm:@acme/sdk:!=1.0.0 &amp; &lt;i&gt;:false:dependency</code>",
     );
-    expect(html).toContain("it excludes a version &lt;em&gt;x&lt;/em&gt;");
+    expect(html).toContain("It excludes a version &lt;em&gt;x&lt;/em&gt;.");
     expect(html).not.toContain("<em>x</em>");
     expect(html).not.toContain("<i>");
   });
 
-  it("offers Replace with… (a required versions field) and Remove", () => {
+  it("offers Replace (beside a Replace with versions field) and Remove", () => {
     expect(html).toContain(
       '<form class="inline-form grant-issue-actions" method="post" action="/admin/credentials/shop/grant-issues/read-1">',
     );
     expect(html).toContain('name="versions" required placeholder="* or 1.* || 2.0.0-beta.*"');
-    expect(html).toContain('name="action" value="replace" class="small">Replace with…</button>');
+    expect(html).toContain('name="action" value="replace" class="small">Replace</button>');
+    expect(html).toContain("<label>Replace with <input");
+    expect(html).not.toContain("Replace with…");
     expect(html).toContain('name="action" value="remove" class="danger small" formnovalidate>');
     expect(html).toContain("/admin/credentials/shop/grant-issues/publish-0");
   });
@@ -453,5 +460,28 @@ describe("needs attention", () => {
     expect(list.match(/data-needs-attention/g)).toHaveLength(2);
     expect(registry({ migrationIssues: [inactive] })).toContain("data-needs-attention");
     expect(registry()).not.toContain("data-needs-attention");
+  });
+});
+
+describe("hints and badges around the grants", () => {
+  it("renders backtick fragments of a reason as code in the inactive section", () => {
+    const issues = shop.migrationIssues.map((i) => ({
+      ...i,
+      reason: "it uses `!=`, which <b>x</b>",
+    }));
+    const page = grantsTab({ ...shop, migrationIssues: issues });
+    expect(page).toContain("It uses <code>!=</code>, which &lt;b&gt;x&lt;/b&gt;.");
+  });
+
+  it("shows the text-mode hint only when the fieldset has migration notes or summaries", () => {
+    expect(grantsTab(shop)).toContain(
+      "data-grants-text-note>Switch back to rows to see the summaries and migration notes.</p>",
+    );
+  });
+
+  it("shows needs attention beside the Grants tab label and with a space in the list", () => {
+    expect(grantsTab(shop)).toMatch(
+      /Grants <span class="tab-count">\d+<\/span> <span class="badge warn"[^>]*data-needs-attention>/,
+    );
   });
 });

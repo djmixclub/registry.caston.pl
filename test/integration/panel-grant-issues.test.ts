@@ -133,7 +133,7 @@ describe("a credential with migration issues", () => {
     await seed();
     const grants = await html("/admin/credentials/gi-shop?tab=grants");
     expect(grants).toContain('<span class="badge warn">narrowed by migration</span>');
-    expect(grants).toContain("a tilde range became &lt;b&gt;1.2.*&lt;/b&gt;");
+    expect(grants).toContain("A tilde range became &lt;b&gt;1.2.*&lt;/b&gt;.");
     expect(grants).not.toContain("<b>1.2.*</b>");
     expect(grants).toContain("Original rule: <code>composer:acme/*:~1.2</code>");
     expect(grants).toContain("Inactive grants (need attention)");
@@ -223,8 +223,8 @@ describe("a credential with migration issues", () => {
     expect(res?.status).toBe(400);
     expect(count).toBe(0);
     const text = (await res?.text()) ?? "";
-    expect(text).toContain("`read` grant 3 (`npm:foo`)");
-    expect(text).toContain("Grant `versions` is invalid: clause 1 `^1.2`");
+    expect(text).toContain("<code>read</code> grant 3 (<code>npm:foo</code>)");
+    expect(text).toContain("Grant <code>versions</code> is invalid: clause 1 <code>^1.2</code>");
     expect(text).toContain("Example:");
     // The page shows the grants tab again with the issue still there.
     expect(text).toContain("Inactive grants (need attention)");
@@ -469,7 +469,7 @@ describe("the default public registry with migration issues", () => {
     });
     expect(res?.status).toBe(400);
     expect(count).toBe(0);
-    expect(await res?.text()).toContain("Grant `versions` is invalid");
+    expect(await res?.text()).toContain("Grant <code>versions</code> is invalid");
     expect(await readPublicAccess(env, { fresh: true })).toEqual(before);
     const blank = await post("/admin/public/grant-issues/read-1", {
       action: "replace",
@@ -574,7 +574,7 @@ describe("a public repository with migration issues", () => {
     });
     expect(res?.status).toBe(400);
     expect(count).toBe(0);
-    expect(await res?.text()).toContain("Grant `versions` is invalid");
+    expect(await res?.text()).toContain("Grant <code>versions</code> is invalid");
     expect(
       (await post("/admin/public/repositories/gi-repo/grant-issues/read-9", { action: "remove" }))
         .status,

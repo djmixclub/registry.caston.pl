@@ -52,7 +52,7 @@ import {
   grantsHint,
   textHint,
 } from "./grantHelp";
-import { markup, type SafeHtml } from "./html";
+import { inlineCode, markup, reasonSentence, type SafeHtml } from "./html";
 import { layout, type PageContext } from "./layout";
 
 /** Every role in the order the panel lists them; a scope or role set is always written so. */
@@ -206,7 +206,8 @@ ${
 ${narrowed.map(
   (issue) => markup`<div class="grant-narrowed" data-grant-narrowed="${issue.id}">
 <span class="badge warn">narrowed by migration</span>
-<span class="grant-narrowed-text">${issue.reason} Original rule: <code>${grantShorthand(issue.original, opens)}</code></span>
+<span class="grant-narrowed-text"><span class="grant-narrowed-reason">${inlineCode(reasonSentence(issue.reason))}</span>
+<span class="grant-narrowed-rule">Original rule: <code>${grantShorthand(issue.original, opens)}</code></span></span>
 <button type="submit" form="${issueFormId(issue)}" name="action" value="review" class="secondary small">Mark as reviewed</button>
 </div>`,
 )}
@@ -233,6 +234,13 @@ export function grantsFieldset(
   const opens = options.transitiveDefault ?? true;
   const prefix = options.prefix ?? `${role}_`;
   const { stored } = options;
+  const hasNotes =
+    stored !== undefined &&
+    grants.some(
+      (g) =>
+        g.package !== "" &&
+        (grantSummary(g).length > 0 || narrowedIssuesOf(g, stored.issues, role).length > 0),
+    );
   const rows = grants.map((g, i) =>
     grantRow(
       ecosystems,
@@ -252,6 +260,7 @@ ${grantsHint(opens)}
 </div>
 <div data-grants-text-pane hidden>
 <p class="error" role="alert" data-grants-text-error hidden></p>
+<p class="hint grants-text-note" data-grants-text-note${attr("hidden", !hasNotes)}>Switch back to rows to see the summaries and migration notes.</p>
 <textarea class="grants-text" data-grants-text rows="8" aria-label="Grants as text" spellcheck="false" placeholder="${TEXT_PLACEHOLDER}"></textarea>
 ${textHint(opens)}
 </div>
@@ -269,7 +278,7 @@ export function issueForms(role: GrantRole, stored: StoredGrants): SafeHtml {
 
 /**
  * The inactive grants of a role (migration issues that could not be carried over and grant
- * nothing): the original rule, the reason and the actions "Replace with…" (a versions field; the
+ * nothing): the original rule, the reason and the actions "Replace" (a "Replace with" versions field; the
  * original grant with the new versions replaces it) and "Remove".
  */
 export function inactiveGrants(
@@ -288,12 +297,12 @@ export function inactiveGrants(
 ${inactive.map(
   (issue) => markup`<li class="grant-issue" data-grant-issue="${issue.id}">
 <div><span class="badge warn">inactive</span> Original rule: <code>${grantShorthand(issue.original, opens)}</code></div>
-<p class="hint">${issue.reason}</p>
+<p class="hint">${inlineCode(reasonSentence(issue.reason))}</p>
 <form class="inline-form grant-issue-actions" method="post" action="${stored.action(issue.id)}">
 ${
   replaceable
     ? markup`<label>Replace with <input type="text" name="versions" required placeholder="${VERSIONS_PLACEHOLDER}" spellcheck="false" autocomplete="off" aria-label="New versions for ${grantShorthand(issue.original, opens)}"></label>
-<button type="submit" name="action" value="replace" class="small">Replace with…</button>`
+<button type="submit" name="action" value="replace" class="small">Replace</button>`
     : ""
 }
 <button type="submit" name="action" value="remove" class="danger small" formnovalidate>Remove</button>
@@ -404,7 +413,7 @@ function listRow(credential: Credential, now: Date): SafeHtml {
 <td>${roleBadges(credential.roles)}</td>
 <td class="num">${active}</td>
 <td class="nowrap">${expiry}</td>
-<td class="num">${grants}${needsAttention(credential.migrationIssues)}</td>
+<td class="num">${grants}${credential.migrationIssues.length === 0 ? "" : markup` ${needsAttention(credential.migrationIssues)}`}</td>
 </tr>`;
 }
 
@@ -943,7 +952,11 @@ function tabBar(credential: Credential, current: CredentialTab): SafeHtml {
   const links = CREDENTIAL_TABS.map((tab) => {
     const count = counts[tab];
     const badge = count === undefined ? "" : markup` <span class="tab-count">${count}</span>`;
-    return markup`<a href="${href}?tab=${tab}"${tab === current ? markup` aria-current="page"` : ""}>${TAB_TITLES[tab]}${badge}</a>`;
+    const attention =
+      tab === "grants" && credential.migrationIssues.length > 0
+        ? markup` ${needsAttention(credential.migrationIssues)}`
+        : "";
+    return markup`<a href="${href}?tab=${tab}"${tab === current ? markup` aria-current="page"` : ""}>${TAB_TITLES[tab]}${badge}${attention}</a>`;
   });
   return markup`<nav class="tabs" aria-label="Credential">${links}</nav>`;
 }

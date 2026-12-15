@@ -193,6 +193,12 @@ describe("the page of one public registry", () => {
     expect(html).toContain('<input type="hidden" name="package" value="@acme/http">');
     expect(html).toContain('<input type="hidden" name="eco" value="npm">');
     expect(html).toContain(">Add selected</button>");
+    // The proposal form is inside its dependency card, which is a full-width list item.
+    expect(html).toMatch(
+      /<li class="dep-row" data-dependency-row>[\s\S]*?<form class="dep-plan"[\s\S]*?<\/form><\/li>/,
+    );
+    expect(html).not.toContain('class="pkg-link dep-main"');
+    expect(html).toContain("is not proposed: it is not a version requirement");
     expect(html).toMatch(
       /<summary><span class="pkg-group-name">Already public<\/span> <span class="pkg-group-count">1<\/span>/,
     );

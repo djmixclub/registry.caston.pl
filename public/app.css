@@ -457,8 +457,18 @@ th {
 }
 
 .grant-narrowed-text {
+  display: grid;
   flex: 1 1 16rem;
+  gap: var(--space-1);
   overflow-wrap: anywhere;
+}
+
+.grants-text-note {
+  margin: 0 0 var(--space-2);
+}
+
+.grants-text-note[hidden] {
+  display: none;
 }
 
 .grant-narrowed button {
@@ -3047,8 +3057,31 @@ table.secrets td.description {
   margin-top: var(--space-2);
 }
 
-.dep-row .dep-main:hover {
-  border-color: transparent;
+/* One card per dependency: the row and its proposals inside, full width, evenly spaced. */
+.dep-list {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.dep-list li.dep-row {
+  display: block;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.dep-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.dep-row .dep-plan {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
 }
 
 .dep-main .pkg-name {

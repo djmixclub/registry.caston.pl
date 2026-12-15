@@ -116,7 +116,18 @@
   function showError(form, message) {
     const error = form ? form.querySelector("[data-form-error]") : null;
     if (!error) return alert(message);
-    error.textContent = message;
+    // Text between backticks becomes a <code> element (DOM nodes only).
+    error.textContent = "";
+    const parts = String(message).split(/(`[^`]+`)/);
+    parts.forEach(function (part) {
+      if (part.length > 2 && part[0] === "`" && part[part.length - 1] === "`") {
+        const code = document.createElement("code");
+        code.textContent = part.slice(1, -1);
+        error.appendChild(code);
+      } else if (part !== "") {
+        error.appendChild(document.createTextNode(part));
+      }
+    });
     error.hidden = false;
   }
 

@@ -584,9 +584,9 @@ describe("credential forms", () => {
     expect(res.status).toBe(400);
     const page = await res.text();
     // The role, the grant, the clause, the reason and an example.
-    expect(page).toContain("`publish` grant 1 (`composer:acme/sdk`)");
-    expect(page).toContain("clause 2 `^2.0`");
-    expect(page).toContain("native `^`/`~` ranges are not supported");
+    expect(page).toContain("<code>publish</code> grant 1 (<code>composer:acme/sdk</code>)");
+    expect(page).toContain("clause 2 <code>^2.0</code>");
+    expect(page).toContain("native <code>^</code>/<code>~</code> ranges are not supported");
     expect(page).toContain("Example:");
     expect(page).toContain('value="1.* || ^2.0"');
     expect(page).toContain('value="acme/ok"');
@@ -663,7 +663,7 @@ describe("credential forms", () => {
       cookie,
     );
     expect(refused.status).toBe(400);
-    expect(await refused.text()).toContain("`scope` is required");
+    expect(await refused.text()).toContain("<code>scope</code> is required");
 
     const res = await adminPost(
       "/admin/credentials/new",
@@ -1072,7 +1072,9 @@ describe("credential forms", () => {
     );
     expect(res.status).toBe(400);
     const page = await res.text();
-    expect(page).toContain("`repository` must be `owner/repo` or `owner/*`.");
+    expect(page).toContain(
+      "<code>repository</code> must be <code>owner/repo</code> or <code>owner/*</code>.",
+    );
     expect(page).toContain("<h1>form-shop");
     // The tabs of a page answering a post link to the credential, not to the post's path.
     expect(page).toContain('href="/admin/credentials/form-shop?tab=secrets" aria-current="page"');
@@ -1178,7 +1180,9 @@ describe("credential forms", () => {
       ]);
       // The first copy is now an identical active entry, so this one is refused.
       expect(replaced.status).toBe(400);
-      expect(await replaced.text()).toContain("An identical active `gh` entry already exists.");
+      expect(await replaced.text()).toContain(
+        "An identical active <code>gh</code> entry already exists.",
+      );
 
       const changed = await adminPost(
         "/admin/credentials/form-shop/secrets",

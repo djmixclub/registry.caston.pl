@@ -101,7 +101,7 @@ describe("/admin/public", () => {
       ORIGIN,
     );
     expect(bad.status).toBe(400);
-    expect(await bad.text()).toContain("Grant `versions` is invalid");
+    expect(await bad.text()).toContain("Grant <code>versions</code> is invalid");
     const cross = await fetchForm(
       adminCookie,
       { eco: "composer", package: "acme/core", versions: "*" },

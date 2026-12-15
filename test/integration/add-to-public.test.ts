@@ -217,7 +217,7 @@ describe("Add to public: verification", () => {
     const invalid = await add("/admin/public/add", "zeta/core", ["1.*", "not an expression"]);
     expect(invalid.status).toBe(400);
     expect(await (await add("/admin/public/add", "zeta/core", ["1.x"])).text()).toContain(
-      "Grant `versions` is invalid",
+      "Grant <code>versions</code> is invalid",
     );
     expect(await readPublicGrants(env, { fresh: true })).toEqual([APP, OTHER]);
   });
@@ -262,7 +262,9 @@ describe("Add to public: verification", () => {
     await writePublicGrants(env, [APP]);
     const stale = await add("/admin/public/add", "zeta/core", ["1.*", ">=2.0.0"]);
     expect(stale.status).toBe(400);
-    expect(await stale.text()).toContain("`&gt;=2.0.0` is not a current proposal for `zeta/core`");
+    expect(await stale.text()).toContain(
+      "<code>&gt;=2.0.0</code> is not a current proposal for <code>zeta/core</code>",
+    );
     expect(await readPublicGrants(env, { fresh: true })).toEqual([APP]);
     // The proposal that still applies goes through.
     expect((await add("/admin/public/add", "zeta/core", ["1.*"])).status).toBe(303);

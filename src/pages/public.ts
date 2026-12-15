@@ -28,7 +28,7 @@ import {
   type StoredGrants,
 } from "./credentials";
 import { grantSyntaxHelp } from "./grantHelp";
-import { markup, type SafeHtml } from "./html";
+import { inlineCode, markup, type SafeHtml } from "./html";
 import { layout, type PageContext } from "./layout";
 
 /** The list of public registries. */
@@ -321,7 +321,7 @@ function proposalsForm(dep: PublicDependencyRow, action: string): SafeHtml {
   });
   const untranslatable = plan.untranslatable.map(
     (u) => markup`<li class="dep-untranslatable">
-<code>${u.constraint === "" ? "(empty)" : u.constraint}</code> <span class="hint">is not proposed: ${u.reason}</span>
+<code>${u.constraint === "" ? "(empty)" : u.constraint}</code> <span class="hint">is not proposed: ${inlineCode(u.reason)}</span>
 </li>`,
   );
   const all = stillUnavailable(dep, () => true);
@@ -359,8 +359,8 @@ function dependencyRow(dep: PublicDependencyRow, action: string): SafeHtml {
   const status = missing
     ? markup`<span class="badge warn" title="${dep.missing.join(", ")}">not public: ${versions}</span>`
     : markup`<span class="badge">public</span>`;
-  return markup`<li class="pkg-row dep-row" data-dependency-row>
-<div class="pkg-link dep-main">
+  return markup`<li class="dep-row" data-dependency-row>
+<div class="dep-main">
 ${ecoBadge(dep.eco)}
 <span class="pkg-name"><a href="${packageHref(dep.eco, dep.name)}">${dep.name}</a></span>
 ${status}
@@ -425,9 +425,13 @@ function registryTabBar(
   href: string,
   current: RegistryTab,
   grants: number,
+  issues: readonly MigrationIssue[] = [],
 ): SafeHtml {
   const links = tabs.map((tab) => {
-    const count = tab === "grants" ? markup` <span class="tab-count">${grants}</span>` : "";
+    const count =
+      tab === "grants"
+        ? markup` <span class="tab-count">${grants}</span>${issues.length === 0 ? "" : markup` ${needsAttention(issues)}`}`
+        : "";
     return markup`<a href="${href}?tab=${tab}"${tab === current ? markup` aria-current="page"` : ""}>${REGISTRY_TAB_TITLES[tab]}${count}</a>`;
   });
   return markup`<nav class="tabs" aria-label="Public registry">${links}</nav>`;
@@ -509,7 +513,7 @@ ${breadcrumbs([{ label: "Public registries", href: REGISTRIES_HREF }, { label: t
 <header class="pkg-header credential-header">
 <h1>${title} ${stateBadge(data.grants.length)}${data.migrationIssues.length === 0 ? "" : markup` ${needsAttention(data.migrationIssues)}`}</h1>
 </header>
-${registryTabBar(tabs, href, tab, data.grants.length)}
+${registryTabBar(tabs, href, tab, data.grants.length, data.migrationIssues)}
 <div class="tab-panel">
 ${notice}${errorMessage(data.error)}
 ${body}

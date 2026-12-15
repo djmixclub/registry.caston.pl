@@ -665,7 +665,9 @@ describe("credential page", () => {
         expires: "2027-01-01",
       },
     });
-    expect(out).toContain('<p class="error" role="alert">`repository` must be owner/repo.</p>');
+    expect(out).toContain(
+      '<p class="error" role="alert"><code>repository</code> must be owner/repo.</p>',
+    );
     // The refused form is shown on the secrets tab, unfolded.
     expect(out).toContain('href="/admin/credentials/shop?tab=secrets" aria-current="page"');
     expect(out).toContain('<details class="add-secret" id="add-secret" open>');
