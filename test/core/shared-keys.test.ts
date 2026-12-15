@@ -270,3 +270,21 @@ describe("init for a name whose shared keys hold legacy data", () => {
     await expect(initOf(a, "2.0.0", bucket)).rejects.toThrow("body");
   });
 });
+
+describe("deleting the last-settled one of three packages that share keys", () => {
+  it("(h) hands the packument to the first remaining name in sorted order", async () => {
+    const names = ["@x8/b__c__d", "@x8__b/c__d", "@x8__b__c/d"];
+    const versions = ["1.0.0", "2.0.0", "3.0.0"];
+    for (const [i, n] of names.entries()) await seed(n, versions[i] ?? "");
+    for (const n of names) await reindex(env, "npm", n, T0, BASE);
+    expect(await served(names[2] ?? "")).toEqual(["3.0.0"]);
+
+    await deleteVersion(env, "npm", names[2] ?? "", "3.0.0", T1, BASE);
+
+    const sorted = [names[0] ?? "", names[1] ?? ""].sort();
+    expect(await served(names[2] ?? "")).toBe(404);
+    const first = names.indexOf(sorted[0] ?? "");
+    expect(await served(sorted[0] ?? "")).toEqual([versions[first]]);
+    expect(await served(sorted[1] ?? "")).toBe(404);
+  });
+});

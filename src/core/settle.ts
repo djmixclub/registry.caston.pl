@@ -223,20 +223,19 @@ export async function settlePackage(
         wrote = true;
         await writeIndexFiles(env, files, { skipUnchanged: true });
       } else if (foreign) {
-        // No manifest of ours, so the files are not ours to delete. With exactly one other
-        // package under the prefix, hand the files to it at once, built from its manifests (the
-        // survivor of a deletion serves its own packument without waiting for a settle). With
-        // several others there is no owner to choose: leave the files alone.
-        const others = new Set(
-          listed.manifests
-            .filter((m) => !manifests.includes(m))
-            .map((m) => adapter.storedName?.(m.name) ?? m.name),
-        );
-        const [other] = others;
-        if (others.size === 1 && other !== undefined) {
+        // No manifest of ours, so the files are not ours to delete. Hand them to one of the
+        // other packages under the prefix at once, built from its own manifests (a survivor of
+        // a deletion serves its own packument without waiting for a settle). Which one is
+        // arbitrary but deterministic: the first of the names in sorted order. Leaving the files
+        // alone would keep serving a packument that names the deleted package.
+        const foreignManifests = listed.manifests.filter((m) => !manifests.includes(m));
+        const [other] = [
+          ...new Set(foreignManifests.map((m) => adapter.storedName?.(m.name) ?? m.name)),
+        ].sort();
+        if (other !== undefined) {
           const files = adapter.buildIndex(
             other,
-            listed.manifests.filter((m) => !manifests.includes(m)),
+            foreignManifests.filter((m) => ownsManifest(adapter, other, m)),
             ctx,
           );
           wrote = true;
