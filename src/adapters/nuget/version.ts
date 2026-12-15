@@ -95,10 +95,18 @@ export function normalizeNuGetVersion(version: string): string {
   return format(v);
 }
 
+/** Exact comparison of two digit strings of any length (no Number precision loss). */
+function compareDigits(a: string, b: string): number {
+  const x = a.replace(/^0+(?=\d)/, "");
+  const y = b.replace(/^0+(?=\d)/, "");
+  if (x.length !== y.length) return x.length < y.length ? -1 : 1;
+  return x === y ? 0 : x < y ? -1 : 1;
+}
+
 function compareIds(a: string, b: string): number {
   const na = /^\d+$/.test(a);
   const nb = /^\d+$/.test(b);
-  if (na && nb) return Math.sign(Number(a) - Number(b));
+  if (na && nb) return compareDigits(a, b);
   if (na !== nb) return na ? -1 : 1;
   const x = a.toLowerCase();
   const y = b.toLowerCase();

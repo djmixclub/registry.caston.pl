@@ -166,8 +166,9 @@ function composerPrerelease(pre: PrereleaseId[]): PrereleaseId[] {
     if (typeof id === "number") return [id];
     const lower = id.toLowerCase();
     const m = /^([a-z]+)(\d+)$/.exec(lower);
-    const n = Number(m?.[2]);
-    return m && Number.isSafeInteger(n) ? [m[1] ?? "", n] : [lower];
+    if (!m) return [lower];
+    // Like every other number: one beyond the safe integers is refused, never compared inexactly.
+    return [m[1] ?? "", toNumber(m[2] ?? "")];
   });
 }
 
@@ -406,8 +407,13 @@ function testSet(set: Comparator[], v: SemVer): boolean {
 export function satisfiesRange(version: string, range: Range, dialect: Dialect): boolean {
   const parsed = parseVersion(version);
   if (!parsed) return false;
-  const v = normalise(parsed, dialect);
-  return range.some((set) => testSet(set, v));
+  try {
+    const v = normalise(parsed, dialect);
+    return range.some((set) => testSet(set, v));
+  } catch (error) {
+    if (error instanceof RangeSyntaxError) return false;
+    throw error;
+  }
 }
 
 /**
