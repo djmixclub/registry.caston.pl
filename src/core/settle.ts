@@ -211,15 +211,39 @@ export async function settlePackage(
       }
 
       // The index keys come from the encoded name, so with another package's manifests under
-      // the prefix they are that package's: they are neither written nor deleted.
-      if (foreign) {
-        // Nothing to do for the index files.
-      } else if (manifests.length > 0) {
+      // the prefix the files are shared with it, and there is room for one packument only.
+      if (manifests.length > 0) {
+        // This package has manifests: it writes its own files even when another package's are
+        // present (legacy data written before such names were refused). The last package
+        // settled wins the shared key; its readers get the current state, a yank takes effect,
+        // and the adapter answers 404 for the other package until that one is settled again.
+        // Leaving the files alone would keep both stale, and nothing would rebuild them.
         const files = adapter.buildIndex(name, manifests, ctx);
         for (const f of files) known.add(f.key);
         wrote = true;
         await writeIndexFiles(env, files, { skipUnchanged: true });
+      } else if (foreign) {
+        // No manifest of ours, so the files are not ours to delete. With exactly one other
+        // package under the prefix, hand the files to it at once, built from its manifests (the
+        // survivor of a deletion serves its own packument without waiting for a settle). With
+        // several others there is no owner to choose: leave the files alone.
+        const others = new Set(
+          listed.manifests
+            .filter((m) => !manifests.includes(m))
+            .map((m) => adapter.storedName?.(m.name) ?? m.name),
+        );
+        const [other] = others;
+        if (others.size === 1 && other !== undefined) {
+          const files = adapter.buildIndex(
+            other,
+            listed.manifests.filter((m) => !manifests.includes(m)),
+            ctx,
+          );
+          wrote = true;
+          await writeIndexFiles(env, files, { skipUnchanged: true });
+        }
       } else if (keys.length === 0 && known.size > 0) {
+        // Index files are never deleted while a foreign manifest is present (handled above).
         wrote = true;
         await deleteIndexFiles(env, [...known]);
       }

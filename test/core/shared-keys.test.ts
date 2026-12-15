@@ -1,0 +1,89 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import type { Manifest } from "../../src/adapters/types";
+import { deleteVersion, reindex, yank } from "../../src/core/admin";
+import { fileKey, writeManifest } from "../../src/core/storage";
+import { call, credential } from "../integration/helpers";
+
+// The valid npm names `@x/b__c` and `@x__b/c` encode to the same R2 keys, so they share the
+// manifest prefix and the packument. These tests cover the legacy state in which both already
+// have versions under those keys (written before such names were refused).
+
+const T0 = new Date("2026-11-01T10:00:00Z");
+const T1 = new Date("2026-11-02T10:00:00Z");
+const T2 = new Date("2026-11-03T10:00:00Z");
+const BASE = "https://registry.test";
+
+/** A pair of names with the same keys; each test uses its own, as the bucket is shared. */
+function pair(n: number): { a: string; b: string } {
+  return { a: `@x${n}/b__c`, b: `@x${n}__b/c` };
+}
+
+function manifestOf(name: string, version: string): Manifest {
+  const file = `${name.slice(name.indexOf("/") + 1)}-${version}.tgz`;
+  return {
+    eco: "npm",
+    name,
+    version,
+    files: [{ name: file, size: 3, sha256: "a".repeat(64), role: "archive" }],
+    published: "2026-10-01T00:00:00Z",
+    publishedBy: "ci",
+    yanked: false,
+    native: { name, version },
+  };
+}
+
+async function seed(name: string, version: string): Promise<void> {
+  const m = manifestOf(name, version);
+  await writeManifest(env, m);
+  await env.R2_BUCKET.put(fileKey("npm", name, version, m.files[0]?.name ?? ""), "tgz");
+}
+
+/** Both packages with versions, settled so that `last` holds the shared packument. */
+async function coexist(
+  a: string,
+  b: string,
+  versionsOfA: string[],
+  versionsOfB: string[],
+): Promise<void> {
+  for (const v of versionsOfA) await seed(a, v);
+  for (const v of versionsOfB) await seed(b, v);
+  await reindex(env, "npm", a, T0, BASE);
+  await reindex(env, "npm", b, T0, BASE);
+}
+
+/** The versions the packument route serves for a name, or the status when it is not served. */
+async function served(name: string): Promise<string[] | number> {
+  const token = await credential("wide", "read", [{ eco: "npm", package: "*", versions: "*" }]);
+  const res = await call("GET", `/npm/${encodeURIComponent(name)}`, { token });
+  if (res.status !== 200) return res.status;
+  const body = await res.json<{ versions: Record<string, unknown> }>();
+  return Object.keys(body.versions).sort();
+}
+
+describe("a package settled while another one shares its keys", () => {
+  it("(a) keeps its packument current: a yank and a new version take effect", async () => {
+    const { a, b } = pair(1);
+    await coexist(a, b, ["1.0.0", "2.0.0"], ["4.0.0"]);
+    expect(await served(a)).toBe(404);
+
+    await yank(env, "npm", a, "1.0.0", T1, BASE);
+    expect(await served(a)).toEqual(["2.0.0"]);
+    expect(await served(b)).toBe(404);
+
+    await seed(a, "3.0.0");
+    await reindex(env, "npm", a, T2, BASE);
+    expect(await served(a)).toEqual(["2.0.0", "3.0.0"]);
+  });
+
+  it("(b) hands the packument to the survivor when the other deletes its last version", async () => {
+    const { a, b } = pair(2);
+    await coexist(a, b, ["1.0.0"], ["2.0.0"]);
+    expect(await served(b)).toEqual(["2.0.0"]);
+
+    await deleteVersion(env, "npm", b, "2.0.0", T1, BASE);
+
+    expect(await served(a)).toEqual(["1.0.0"]);
+    expect(await served(b)).toBe(404);
+  });
+});
