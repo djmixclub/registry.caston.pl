@@ -302,8 +302,8 @@ export async function reindex(
 ): Promise<{ eco: Eco; name: string; manifests: number }> {
   const adapter = requireAdapter(env, eco);
   const name = storedName(adapter, rawName);
-  const listed = await listManifests(env, adapter.eco, name, adapter.compareVersions);
-  if (!listed.every((m) => ownsManifest(adapter, name, m))) throw notFound("Package not found.");
+  // settlePackage leaves out the manifests of another package under the same keys; a name that
+  // owns none of them is not found (and nothing was written for it).
   const { manifests } = await settlePackage(env, adapter, name, { publicUrl }, now, {
     deps: "all",
     touch: true,
