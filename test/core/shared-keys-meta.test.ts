@@ -105,3 +105,39 @@ describe("listPackageSummaries when a manifest cannot be read", () => {
     expect(mine[0]?.versions).toEqual([{ version: "1.0.0", yanked: false }]);
   });
 });
+
+describe("listPackageSummaries with an old entry whose manifest cannot be read", () => {
+  it("still lists the other packages, and this one with its fallback data", async () => {
+    const shared = "@y6/b__c";
+    await writeManifest(env, manifestOf("npm", shared, "1.0.0"));
+    await writeManifest(env, manifestOf("composer", "y6/ok", "1.0.0"));
+    await addPackageToMeta(env, "npm", shared, { versions: 1, updated: "2026-10-01T00:00:00Z" });
+    await addPackageToMeta(env, "composer", "y6/ok", {
+      versions: 1,
+      updated: "2026-10-01T00:00:00Z",
+    });
+    const broken = manifestKey("npm", shared, "1.0.0");
+    const bucket = new Proxy(env.R2_BUCKET, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          const result: unknown = await (value as (...a: unknown[]) => unknown).apply(target, args);
+          if (prop === "get" && args[0] === broken && result !== null) {
+            return { ...(result as object), text: () => Promise.reject(new Error("body")) };
+          }
+          return result;
+        };
+      },
+    });
+    const list = await listPackageSummaries(
+      { ...env, R2_BUCKET: bucket },
+      identityOf("someone", "admin"),
+    );
+    const mine = list.filter((p) => p.name.startsWith("@y6/") || p.name.startsWith("y6/"));
+    expect(mine.map((p) => p.name)).toEqual(["y6/ok", "@y6/b__c"]);
+    expect(mine.find((p) => p.name === shared)?.versions).toEqual([
+      { version: "1.0.0", yanked: false },
+    ]);
+  });
+});

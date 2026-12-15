@@ -384,10 +384,15 @@ export async function listPackageSummaries(
         let owned: Manifest[] | undefined;
         let all = stored;
         if (all === undefined && mayShare(adapter, name)) {
-          owned = (await listManifests(env, adapter.eco, name, adapter.compareVersions)).filter(
-            (m) => ownsManifest(adapter, name, m),
-          );
-          all = owned.map((m) => m.version);
+          try {
+            const listed = await listManifests(env, adapter.eco, name, adapter.compareVersions);
+            owned = listed.filter((m) => ownsManifest(adapter, name, m));
+            all = owned.map((m) => m.version);
+          } catch {
+            // A display path: a manifest whose body cannot be read must not fail the whole
+            // list. Fall back to the version names and the guarded read of the top manifest.
+            owned = undefined;
+          }
         }
         all ??= await listVersionNames(env, adapter.eco, name, adapter.compareVersions);
         const versions = admin
