@@ -132,6 +132,15 @@ async function markBestEffort(
   }
 }
 
+/** Removes a marker whose work is done; a leftover is settled and removed by the hourly repair. */
+async function deleteMarkerBestEffort(env: PackageAdminEnv, markerKey: string): Promise<void> {
+  try {
+    await deleteRepairMarker(env, markerKey);
+  } catch {
+    // Best effort: the delete itself has succeeded.
+  }
+}
+
 /** Sets `manifest.yanked` of a version and rebuilds everything derived from the manifests. */
 async function setYanked(
   env: PackageAdminEnv,
@@ -233,7 +242,7 @@ export async function deleteVersion(
     indexKeys,
     marker: "always",
   });
-  await deleteRepairMarker(env, markerKey);
+  await deleteMarkerBestEffort(env, markerKey);
   return { eco: adapter.eco, name, version, deleted: true };
 }
 
@@ -272,7 +281,7 @@ export async function deletePackage(
     indexKeys,
     ...(markerKey !== undefined ? { marker: "always" as const } : {}),
   });
-  if (markerKey !== undefined) await deleteRepairMarker(env, markerKey);
+  if (markerKey !== undefined) await deleteMarkerBestEffort(env, markerKey);
   return {
     eco: adapter.eco,
     name,
