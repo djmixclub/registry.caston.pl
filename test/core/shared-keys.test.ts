@@ -2,8 +2,11 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Manifest } from "../../src/adapters/types";
 import { deleteVersion, reindex, yank } from "../../src/core/admin";
-import { fileKey, writeManifest } from "../../src/core/storage";
-import { call, credential } from "../integration/helpers";
+import { ValidationError } from "../../src/core/errors";
+import { commit, init } from "../../src/core/publish";
+import { fileKey, manifestKey, stagingKey, writeManifest } from "../../src/core/storage";
+import { call, credential, sha256Hex } from "../integration/helpers";
+import { identityOf } from "../records";
 
 // The valid npm names `@x/b__c` and `@x__b/c` encode to the same R2 keys, so they share the
 // manifest prefix and the packument. These tests cover the legacy state in which both already
@@ -85,5 +88,41 @@ describe("a package settled while another one shares its keys", () => {
 
     expect(await served(a)).toEqual(["1.0.0"]);
     expect(await served(b)).toBe(404);
+  });
+});
+
+describe("commit with keys that another package took after init", () => {
+  const publisher = identityOf("ci", "publish", [{ eco: "npm", package: "*", versions: "*" }]);
+
+  it("(c) refuses the name and writes nothing", async () => {
+    const { a, b } = pair(3);
+    const bytes = new TextEncoder().encode("tgz");
+    const sha = await sha256Hex(bytes);
+    const started = await init(
+      env,
+      publisher,
+      {
+        eco: "npm",
+        name: b,
+        version: "2.0.0",
+        files: [{ name: "c-2.0.0.tgz", size: bytes.length, sha256: sha }],
+        manifest: { name: b, version: "2.0.0" },
+      },
+      T0,
+    );
+    await env.R2_BUCKET.put(stagingKey(started.uploadId, "c-2.0.0.tgz"), bytes, { sha256: sha });
+    // The other package arrives between init and commit.
+    await seed(a, "1.0.0");
+
+    let code = "";
+    try {
+      await commit(env, publisher, { uploadId: started.uploadId }, T1, BASE);
+    } catch (err) {
+      if (!(err instanceof ValidationError)) throw err;
+      code = err.code;
+    }
+    expect(code).toBe("invalid_request");
+    expect(await env.R2_BUCKET.head(manifestKey("npm", b, "2.0.0"))).toBeNull();
+    expect(await env.R2_BUCKET.head(fileKey("npm", b, "2.0.0", "c-2.0.0.tgz"))).toBeNull();
   });
 });

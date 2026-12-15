@@ -696,6 +696,11 @@ export async function commit(
       publishedBy: identity.project,
       yanked: false,
     };
+    // `init` checked this too, but another package may have taken the shared keys since (or
+    // the upload outlived the check). Like the check at `init`, this looks at the first
+    // manifest only: a mix of owned and foreign manifests exists only as legacy data, and the
+    // owner's rebuild writes its index regardless, so its publish is served either way.
+    if (!meta.append) await checkKeysUnshared(env, parsed);
     try {
       await writeManifest(env, fresh);
       manifest = fresh;
