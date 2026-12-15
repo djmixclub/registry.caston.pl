@@ -433,7 +433,9 @@ export async function writeIndexFiles(
   files: readonly IndexFile[],
   options: { skipUnchanged?: boolean } = {},
 ): Promise<number> {
-  const written = await Promise.all(
+  // Every file is settled before a failure is reported: a write still in flight must not land
+  // after the caller has treated the round as over (a repair marker consumed or written).
+  const results = await Promise.allSettled(
     files.map(async (f) => {
       if (options.skipUnchanged === true) {
         const stored = await readIndex(env, f.key);
@@ -445,7 +447,12 @@ export async function writeIndexFiles(
       return 1;
     }),
   );
-  return written.reduce<number>((a, b) => a + b, 0);
+  let written = 0;
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+    written += result.value;
+  }
+  return written;
 }
 
 /**
