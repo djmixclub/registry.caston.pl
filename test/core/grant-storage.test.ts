@@ -37,6 +37,7 @@ import {
   writePublicGrants,
   writePublicRepositories,
 } from "../../src/core/public";
+import { reconcileMigrationIssues } from "../../src/core/grantStorage";
 import { recordOf } from "../records";
 
 let counter = 0;
@@ -507,5 +508,30 @@ describe("public-repositories", () => {
     expect(upgradePublicRepositoriesValue(stored)).toBeNull();
     expect(upgradePublicRepositoriesValue("x")).toBeNull();
     expect(parsePublicRepositories(stored)).toEqual(parsePublicRepositories(legacyRepos));
+  });
+});
+
+describe("reconcileMigrationIssues", () => {
+  const result = { eco: "npm", package: "x", versions: ">=1.0", transitive: true } as Grant;
+  const narrowed: MigrationIssue = {
+    id: "publish-0",
+    role: "publish",
+    status: "narrowed",
+    original: { eco: "npm", package: "x", versions: "^1.0" },
+    result,
+    reason: "narrowed",
+  };
+
+  it("keeps a narrowed issue of a role absent from the active lists", () => {
+    expect(reconcileMigrationIssues([narrowed], { read: [] })).toEqual([narrowed]);
+  });
+
+  it("drops a narrowed issue whose result is missing from a present role", () => {
+    expect(reconcileMigrationIssues([narrowed], { publish: [] })).toEqual([]);
+    expect(reconcileMigrationIssues([narrowed], { publish: [result] })).toEqual([narrowed]);
+  });
+
+  it("drops the issue of an absent role when it is resolved", () => {
+    expect(reconcileMigrationIssues([narrowed], { read: [] }, ["publish-0"])).toEqual([]);
   });
 });

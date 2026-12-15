@@ -113,9 +113,11 @@ export function sameGrant(a: Grant, b: Grant): boolean {
 /**
  * The migration issues that survive a write (docs/api.md 5.4), the one place this is decided for
  * credentials, public access and public repositories. `active` holds the role lists after the
- * write; `resolved` the ids the request named (unknown ids are ignored). An issue the request did
- * not name stays, except a `narrowed` one whose `result` grant is no longer in its role's list
- * (the admin changed or removed it); an `unsupported` issue leaves only through `resolved`.
+ * write, for the roles the holder has; `resolved` the ids the request named (unknown ids are
+ * ignored). An issue the request did not name stays, except a `narrowed` one whose `result` grant
+ * is no longer in its role's list (the admin changed or removed it); an `unsupported` issue leaves
+ * only through `resolved`. A role missing from `active` is not held: its issues stay untouched
+ * (its stored grants are not edited, and they come back when the role is added) until `resolved`.
  */
 export function reconcileMigrationIssues(
   issues: readonly MigrationIssue[],
@@ -126,7 +128,8 @@ export function reconcileMigrationIssues(
     if (resolved.includes(issue.id)) return false;
     if (issue.status === "unsupported" || issue.result === null) return true;
     const result = issue.result;
-    return (active[issue.role] ?? []).some((grant) => sameGrant(grant, result));
+    const list = active[issue.role];
+    return list === undefined || list.some((grant) => sameGrant(grant, result));
   });
 }
 

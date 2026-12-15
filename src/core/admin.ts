@@ -741,7 +741,12 @@ export async function updateGrants(
   const includePublic = parseIncludePublic(roles, body, record.include_public === true);
   const migrationIssues = reconcileMigrationIssues(
     record.migrationIssues,
-    Object.fromEntries(GRANT_ROLES.map((role) => [role, grantsFor(roles, grants, role)])),
+    Object.fromEntries(
+      GRANT_ROLES.filter((role) => roles.includes(role)).map((role) => [
+        role,
+        grantsFor(roles, grants, role),
+      ]),
+    ),
     resolved,
   );
   const updated = withIncludePublic(

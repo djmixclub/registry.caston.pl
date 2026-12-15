@@ -328,6 +328,28 @@ describe("credentials", () => {
     expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["read-2"]);
   });
 
+  it("keeps the narrowed issue of a role the credential does not hold", async () => {
+    const { project } = await seedLegacy();
+    const raw = JSON.parse(await rawText(`cred:${project}`)) as Record<string, unknown>;
+    raw.grants = {
+      read: [],
+      publish: [{ eco: "nuget", package: "Acme.Core", versions: "[1.0,2.0)" }],
+      yank: [],
+      delete: [],
+    };
+    await env.AUTH.put(`cred:${project}`, JSON.stringify(raw));
+    clearCredentialCache();
+    expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["publish-0"]);
+
+    const res = await patchCredential(project, { include_public: true });
+    expect(res.status).toBe(200);
+    expect(ids((await res.json<CredentialView>()).migrationIssues)).toEqual(["publish-0"]);
+    expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["publish-0"]);
+
+    const resolved = await patchCredential(project, { resolveMigrationIssues: ["publish-0"] });
+    expect((await resolved.json<CredentialView>()).migrationIssues).toEqual([]);
+  });
+
   it("discards an inactive issue with only its id", async () => {
     const { project } = await seedLegacy();
     const view = await (
@@ -431,13 +453,13 @@ describe("credentials", () => {
     expect(ids(changed.migrationIssues)).toEqual(["read-2"]);
   });
 
-  it("drops narrowed issues of a role the credential no longer holds", async () => {
+  it("keeps the issues of a role the credential no longer holds", async () => {
     const { project } = await seedLegacy(["read", "publish"]);
     const view = await (
       await patchCredential(project, { roles: ["publish"] })
     ).json<CredentialView>();
     expect(view.read_grants).toEqual([]);
-    expect(ids(view.migrationIssues)).toEqual(["read-2"]);
+    expect(ids(view.migrationIssues)).toEqual(["read-1", "read-2"]);
   });
 
   it("rejects the whole request for an invalid grant and reports role and position", async () => {

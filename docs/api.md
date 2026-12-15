@@ -1174,10 +1174,12 @@ Administrators resolve issues through the write operations of `/api/v2` (6.13, 6
   (case-folded per ecosystem), canonical `versions` text, `transitive` and `dependency`. The
   canonical text is compared literally, so grants that mean the same but are written
   differently are different: for NuGet `>=1.0.0 <2.0.0` and `>=1.0 <2.0` are two grants, and
-  an issue whose `result` is the first is dropped when the list holds only the second. A write
-  that removes a role (`PATCH` of the credential's `roles`) drops that role's `narrowed`
-  issues, because its grants are gone, and keeps its `unsupported` ones: a view can list an
-  `unsupported` issue for a role the credential no longer holds.
+  an issue whose `result` is the first is dropped when the list holds only the second. This
+  applies only to the roles the credential holds after the write. A write that removes a role
+  (`PATCH` of the credential's `roles`) keeps that role's grants stored and its issues, both
+  `narrowed` and `unsupported`, untouched until `resolveMigrationIssues` names them, and
+  they apply again when the role is added back: a view can list an issue for a role the
+  credential no longer holds.
 - A grant list with an invalid grant is rejected as a whole (section 4); nothing is
   stored, and issues are unchanged.
 
@@ -2122,9 +2124,9 @@ with a corrected grant in the role's list, replaces an inactive grant in one wri
 are ignored, but the field must be an array of strings (`400` otherwise, even when no issue
 exists). Issues the request does not mention stay, and a `narrowed` issue whose `result`
 grant is no longer in its role's active list after the request is dropped automatically (5.4:
-how grants are compared). When the request removes a role, that role's `narrowed` issues drop
-with its grants and its `unsupported` ones stay, so a view can list an `unsupported` issue for a
-role the credential no longer holds. A request that only has `resolveMigrationIssues` is valid.
+how grants are compared). The automatic drop covers only the roles the credential holds after the
+request: the issues of a role it does not hold stay until `resolveMigrationIssues` names them, so
+a view can list an issue for a role the credential no longer holds. A request that only has `resolveMigrationIssues` is valid.
 
 Response `200`: the updated `Credential`. Errors: `400 invalid_request`, `404 not_found`.
 
