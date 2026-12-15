@@ -293,6 +293,39 @@ async function readRepairCursor(
 }
 
 /**
+ * Soft limit of R2 operations a repair run starts new packages under. Workers Free allows 1000
+ * subrequests per invocation and the other cleanup tasks share them, so this leaves room. A
+ * package that is being rebuilt is never cut off by it.
+ */
+export const REPAIR_BUDGET = 500;
+
+/**
+ * The bucket with a count of the operations called on it (any method: get, head, put, delete,
+ * list, ...). The cast is needed because a Proxy over an `R2Bucket` is typed as `unknown`
+ * members; the wrapper only forwards each call to the real bucket (bound to it, as the native
+ * binding requires) so the type is unchanged.
+ */
+function countingBucket(bucket: R2Bucket): { bucket: R2Bucket; count: () => number } {
+  let count = 0;
+  const proxy = new Proxy(bucket, {
+    get(target, prop) {
+      const value: unknown = Reflect.get(target, prop, target);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        count += 1;
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  });
+  return { bucket: proxy, count: () => count };
+}
+
+/** The markers of one package (one key prefix) are stored next to each other. */
+function markerPrefixOf(key: string): string {
+  return key.slice(0, key.lastIndexOf("/") + 1);
+}
+
+/**
  * Settles the packages that have repair markers (left by rebuilds that may be stale), at most
  * `limit` markers per call, and deletes the markers of a package once it settled. A package
  * whose repair fails keeps its markers for a later run, except that a repair that fails
@@ -302,52 +335,93 @@ async function readRepairCursor(
  * index keys of all the markers read, so they are deleted as after a success and a package
  * whose repair keeps failing keeps one marker. When no fresh marker was stored (the repair
  * failed before writing, or storing it failed) the markers read are kept. Markers of disabled
- * ecosystems are kept. Retained markers would fill the first page for good, so a run that
- * leaves more markers behind stores a cursor (`_meta/repair-cursor.json`) and the next run
- * continues after it; the run that reaches the end starts over. Packages are rebuilt with the
- * current `PUBLIC_URL` (the URL recorded in the newest marker only when it is not set). Returns
- * how many packages were repaired.
+ * ecosystems are kept.
+ *
+ * Retained markers would fill the first page for good, so a cursor
+ * (`_meta/repair-cursor.json`) records where the run is and the next run continues after it;
+ * the run that reaches the end starts over. The page is handled package by package (markers
+ * under one key prefix), and the cursor is stored before a package's markers are read and its
+ * rebuild starts: a package that exhausts the invocation (a large one, or the subrequest limit)
+ * is skipped by the next run instead of blocking the queue, and gets its turn again after the
+ * queue wraps around. The run counts its R2 operations and starts no further package once
+ * `budget` were used and a package was handled (a soft limit; the cursor then points after the
+ * last package handled). Packages are rebuilt with the current `PUBLIC_URL` (the URL recorded in
+ * the newest marker only when it is not set). Returns how many packages were repaired.
  */
 export async function repairPackages(
   env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS" | "PUBLIC_URL">,
   now: Date,
   limit = 50,
+  budget = REPAIR_BUDGET,
 ): Promise<number> {
-  const { present, after } = await readRepairCursor(env);
-  let page = await env.R2_BUCKET.list({
+  const counted = countingBucket(env.R2_BUCKET);
+  const run = { ...env, R2_BUCKET: counted.bucket };
+  const { present, after } = await readRepairCursor(run);
+  let page = await run.R2_BUCKET.list({
     prefix: REPAIR_PREFIX,
     limit,
     ...(after === undefined ? {} : { startAfter: after }),
   });
   if (page.objects.length === 0 && after !== undefined) {
-    page = await env.R2_BUCKET.list({ prefix: REPAIR_PREFIX, limit });
+    page = await run.R2_BUCKET.list({ prefix: REPAIR_PREFIX, limit });
   }
-  const last = page.objects[page.objects.length - 1]?.key;
-  try {
-    return await repairPage(env, page.objects, now);
-  } finally {
+  const keys = page.objects.map((o) => o.key);
+  const groups: string[][] = [];
+  for (const key of keys) {
+    const previous = groups[groups.length - 1];
+    if (previous !== undefined && markerPrefixOf(previous[0] ?? "") === markerPrefixOf(key)) {
+      previous.push(key);
+    } else {
+      groups.push([key]);
+    }
+  }
+
+  // What the cursor object holds: undefined when none exists, "" when its content is unknown.
+  let stored: string | undefined = present ? (after ?? "") : undefined;
+  const store = async (wanted: string | undefined): Promise<void> => {
+    if (wanted === stored) return;
     // Best effort: a cursor that cannot be stored only means the next run starts over.
     try {
-      if (page.truncated && last !== undefined) {
-        await env.R2_BUCKET.put(REPAIR_CURSOR_KEY, JSON.stringify({ after: last }), {
+      if (wanted !== undefined) {
+        await run.R2_BUCKET.put(REPAIR_CURSOR_KEY, JSON.stringify({ after: wanted }), {
           httpMetadata: { contentType: "application/json" },
         });
-      } else if (present) {
-        await env.R2_BUCKET.delete(REPAIR_CURSOR_KEY);
+      } else {
+        await run.R2_BUCKET.delete(REPAIR_CURSOR_KEY);
       }
+      stored = wanted;
     } catch {
       // Ignored.
     }
+  };
+
+  let repaired = 0;
+  let handledTo: string | undefined;
+  let stopped = false;
+  for (const group of groups) {
+    if (handledTo !== undefined && counted.count() >= budget) {
+      stopped = true;
+      break;
+    }
+    const lastKey = group[group.length - 1] ?? "";
+    // Before the work: an invocation that dies inside the rebuild must not meet it again first.
+    await store(lastKey);
+    handledTo = lastKey;
+    repaired += await repairPage(run, group, now);
   }
+  // Truncated page or budget stop: continue after what was handled; otherwise start over.
+  await store(stopped || page.truncated ? handledTo : undefined);
+  return repaired;
 }
 
+/** Repairs the packages whose markers are the given keys (one key prefix). */
 async function repairPage(
   env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS" | "PUBLIC_URL">,
-  objects: readonly { key: string }[],
+  objects: readonly string[],
   now: Date,
 ): Promise<number> {
   const groups = new Map<string, { keys: string[]; markers: RepairMarker[] }>();
-  for (const { key } of objects) {
+  for (const key of objects) {
     // A marker that cannot be read is kept for the next run; only text that does not parse is
     // not a marker and is removed below.
     let text: string;
