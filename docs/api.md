@@ -40,7 +40,9 @@ to `/api/v2` in Worker 0.6.0 answer `410 gone` on `/api/v1` immediately (1.1).
 - **Exception to the one-minor-release rule.** The moved operations do not stay available on
   `/api/v1`: since 0.6.0 the same methods and paths under `/api/v1` keep their routes and
   authentication (`401` and `403` as before) but answer `410 gone`, because answering them
-  would return or accept grants in two syntaxes. The error carries the replacement:
+  would return or accept grants in two syntaxes. The body of such a request is never read, so a
+  malformed or oversized body still gives `410`, not `400` or `413` (1.4). The error carries
+  the replacement:
 
   ```json
   {
@@ -100,19 +102,25 @@ separately, so `%2F` inside `<name>` never splits the segment.
 The Worker processes an `/api/v1` or `/api/v2` request in this order and answers with the
 first failure:
 
-0. Migration gate: while a data migration has not finished, every request except the ones
+0. Bucket check, only for the package and publish endpoints (`/api/v1/packages…`,
+   `/api/v1/publish/…`) and the native protocols → `503 bucket_mismatch` (6.23). It comes
+   before the migration gate: while the bucket has a problem no migration runs, so these routes
+   answer `bucket_mismatch`, never `migration_in_progress`.
+1. Migration gate: while a data migration has not finished, every request except the ones
    listed in section 4 → `503 migration_in_progress`.
-1. Bucket check, only for the package and publish endpoints (`/api/v1/packages…`,
-   `/api/v1/publish/…`) → `503 bucket_mismatch` (6.23).
 2. Version check (`X-Client-Version`, section 3) → `400 invalid_request` or
    `426 client_too_old`.
 3. Routing → `404 not_found` for an unknown path or an unsupported method on a known path.
-4. Body parsing and size → `400 invalid_request`, `413 payload_too_large`.
+4. Body parsing and size → `400 invalid_request`, `413 payload_too_large`. The retired
+   `/api/v1` routes of 1.1 skip this step: their body is never read.
 5. Authentication → `401 unauthorized`, `503 provider_unavailable`.
 6. Role check → `403 forbidden`.
 7. Field validation → `400 invalid_request`, `413 payload_too_large`.
 8. Grant check and endpoint logic → `400 upload_incomplete`, `403 forbidden`, `404 not_found`,
-   `409 …`.
+   `409 …`. A retired `/api/v1` route answers `410 gone` here, after the role check.
+
+On a retired route a malformed or oversized body therefore gives `410`, not `400` or `413`.
+On `/api/v2` the body is parsed before authentication, as on every other route.
 
 ### 1.5 Installation variables
 
@@ -474,33 +482,34 @@ Every non-2xx response has this body:
 
 `error` is stable and meant for programs; `message` is for humans and may change. Messages
 never contain secrets (tokens, hashes, presigned URLs). Clients must treat an unknown `error`
-value according to its HTTP status. A few codes add fields after these two (`ambiguous`,
-8.7; `reason` of `bucket_mismatch`; `details` of `gone` and of an invalid grant, below);
-clients ignore fields they do not know.
+value according to its HTTP status. A few codes add fields after these two. `ambiguous` (8.7)
+and `bucket_mismatch` (`reason`) keep them flat, next to `error` and `message`, as in 0.5.0.
+`gone` and `invalid_request` for an invalid grant nest theirs under one `details` object
+(1.1, and below). Clients ignore fields they do not know.
 
-| Code                    | Status | Meaning                                                                                                                      |
-| ----------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_request`       | 400    | Malformed JSON, missing or invalid field, malformed header, grant `versions` that cannot be parsed (5.1.4), and similar.     |
-| `upload_incomplete`     | 400    | On `commit`: at least one declared file is missing from staging (its `PUT` never completed).                                 |
-| `unauthorized`          | 401    | No credential, or the credential could not be verified (unknown project, wrong secret, expired, bad JWT).                    |
-| `forbidden`             | 403    | Valid credential, but without the role, no matching grant, missing `X-Requested-With`, or a protected operation.             |
-| `not_found`             | 404    | Unknown path or method, unknown or disabled ecosystem, unknown package, version, file, credential, auth entry or `uploadId`. |
-| `version_exists`        | 409    | The version is already published (on `init` without `append`, and on `commit`).                                              |
-| `version_closed`        | 409    | `append` to a version whose append window (`APPEND_WINDOW_HOURS`) has passed, or that is yanked.                             |
-| `file_exists`           | 409    | `append` with a file name that already exists in the version.                                                                |
-| `upload_mismatch`       | 409    | On `commit`: the size or SHA-256 of a staged file differs from the `init` declaration.                                       |
-| `artifact_mismatch`     | 409    | On digest backfill: the stored artifact differs from its declared size or SHA-256.                                           |
-| `version_changed`       | 409    | The publication or file declaration changed while backfill was computing digests; retry.                                     |
-| `credential_exists`     | 409    | `POST /api/v2/credentials` for a project that already exists.                                                                |
-| `ambiguous`             | 409    | Generic label-selected download (8.7): more than one file matches; the body also lists `version` and the candidate `files`.  |
-| `gone`                  | 410    | The operation moved to `/api/v2` (1.1). `details.replacement` is the path to use. Not related to yanked Swift releases (10). |
-| `payload_too_large`     | 413    | Request body over 4 MiB, or the `size` of a file in `init` above `MAX_UPLOAD_BYTES`.                                         |
-| `client_too_old`        | 426    | `X-Client-Version` is lower than `X-Min-Client-Version`.                                                                     |
-| `rate_limited`          | 429    | Reserved; not emitted in `v1`. If received, wait for `Retry-After` seconds (default 10) and retry.                           |
-| `internal_error`        | 500    | Unexpected failure in the Worker.                                                                                            |
-| `provider_unavailable`  | 503    | The external credential provider of the token's source did not answer. Never falls back to no auth.                          |
-| `bucket_mismatch`       | 503    | The R2 bucket is not the one this installation used before (6.23). The body also has `reason`: `empty` or `other`.           |
-| `migration_in_progress` | 503    | A data migration is running (schema 5, the first request after the upgrade to 0.6.0). Has `Retry-After: 5`; retry later.     |
+| Code                    | Status | Meaning                                                                                                                                                                                                                                 |
+| ----------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_request`       | 400    | Malformed JSON, missing or invalid field, malformed header, grant `versions` that cannot be parsed (5.1.4), and similar.                                                                                                                |
+| `upload_incomplete`     | 400    | On `commit`: at least one declared file is missing from staging (its `PUT` never completed).                                                                                                                                            |
+| `unauthorized`          | 401    | No credential, or the credential could not be verified (unknown project, wrong secret, expired, bad JWT).                                                                                                                               |
+| `forbidden`             | 403    | Valid credential, but without the role, no matching grant, missing `X-Requested-With`, or a protected operation.                                                                                                                        |
+| `not_found`             | 404    | Unknown path or method, unknown or disabled ecosystem, unknown package, version, file, credential, auth entry or `uploadId`.                                                                                                            |
+| `version_exists`        | 409    | The version is already published (on `init` without `append`, and on `commit`).                                                                                                                                                         |
+| `version_closed`        | 409    | `append` to a version whose append window (`APPEND_WINDOW_HOURS`) has passed, or that is yanked.                                                                                                                                        |
+| `file_exists`           | 409    | `append` with a file name that already exists in the version.                                                                                                                                                                           |
+| `upload_mismatch`       | 409    | On `commit`: the size or SHA-256 of a staged file differs from the `init` declaration.                                                                                                                                                  |
+| `artifact_mismatch`     | 409    | On digest backfill: the stored artifact differs from its declared size or SHA-256.                                                                                                                                                      |
+| `version_changed`       | 409    | The publication or file declaration changed while backfill was computing digests; retry.                                                                                                                                                |
+| `credential_exists`     | 409    | `POST /api/v2/credentials` for a project that already exists.                                                                                                                                                                           |
+| `ambiguous`             | 409    | Generic label-selected download (8.7): more than one file matches; the body also lists `version` and the candidate `files`.                                                                                                             |
+| `gone`                  | 410    | The operation moved to `/api/v2` (1.1). `details.replacement` is the path to use; the message names the moved operation (the default is "This operation has moved to a newer API version."). Not related to yanked Swift releases (10). |
+| `payload_too_large`     | 413    | Request body over 4 MiB, or the `size` of a file in `init` above `MAX_UPLOAD_BYTES`.                                                                                                                                                    |
+| `client_too_old`        | 426    | `X-Client-Version` is lower than `X-Min-Client-Version`.                                                                                                                                                                                |
+| `rate_limited`          | 429    | Reserved; not emitted in `v1`. If received, wait for `Retry-After` seconds (default 10) and retry.                                                                                                                                      |
+| `internal_error`        | 500    | Unexpected failure in the Worker.                                                                                                                                                                                                       |
+| `provider_unavailable`  | 503    | The external credential provider of the token's source did not answer. Never falls back to no auth.                                                                                                                                     |
+| `bucket_mismatch`       | 503    | The R2 bucket is not the one this installation used before (6.23). The body also has `reason`: `empty` or `other`.                                                                                                                      |
+| `migration_in_progress` | 503    | A data migration is running (schema 5, the first request after the upgrade to 0.6.0). Has `Retry-After: 5`; retry later. Default message: "The registry is migrating its data; try again in a moment."                                  |
 
 To avoid leaking the existence of packages, a `read` credential asking for a package it has
 no grant for receives `404 not_found`, not `403`.
@@ -523,17 +532,32 @@ the clause (5.1.4) and the body adds the fields of the failure:
 }
 ```
 
-`grant` is the 1-based position in the list of `role`; `clause` is `null` and `example` may be
-`null` when they do not apply.
+`role` is the role of the list the grant is in (for public access and public repositories it
+is `read`), and `grant` is the 1-based position in that list. `clause` and `example` are
+`null` when they do not apply, for instance for an expression that is too long. The message
+always starts with the role in backticks, `` `read` grant 2 (`npm:@acme/sdk`): ``; the one
+exception is the flat `grants` list of an admin credential (6.13, 6.15), which has no role: the
+message then starts with ``Grant 2 (`npm:@acme/sdk`): `` and `details` has no `role`.
 
 **Migration gate.** While the data migration of an upgrade is not finished (deployment guide,
 "Upgrading to 0.6.0"), the Worker answers every request with
 `503 migration_in_progress` and the header `Retry-After: 5`, the native protocols and the panel
-included (a non-JSON client gets the status). Exempt are `GET /api/v1/version`, the bucket
-repair (`POST /api/v1/bucket/accept`, 6.23, and the panel's equivalent), the panel's sign-in
-and sign-out and the page that shows the bucket banner, and the static assets. The
-condition is temporary: retry. A migration that really fails is `500 internal_error`, not this
-code.
+included (a non-JSON client gets the status); API responses also carry `X-Min-Client-Version`.
+`/api/v2` and the retired `/api/v1` paths are not exempt. The exempt requests are exactly:
+
+- `GET /api/v1/version` (the API has no `HEAD` routes, so a `HEAD` there is the usual
+  `404 not_found`);
+- `POST /api/v1/bucket/accept` (6.23) and `POST /admin/bucket/accept`, the panel's equivalent;
+- `POST /login`, `GET` and `POST /login/code` (the one-time-code step of sign-in) and
+  `POST /logout`;
+- `GET /` and `GET /admin/packages`, only while a bucket problem exists (they show the bucket
+  banner);
+- `GET` and `HEAD` of a single-segment static file (`/app.css`, `/favicon.svg`, …), also on a
+  public repository's host.
+
+While the bucket has a problem no migration runs, and the routes that use the bucket answer
+`bucket_mismatch` first (1.4). The condition is temporary: retry. A migration that really
+fails is `500 internal_error`, not this code.
 
 ## 5. Common types
 
@@ -685,11 +709,11 @@ the generic feed (section 8) are derived from it. Clients must treat an absent `
 
 - `eco`: one of the seven ecosystems. A grant may name an ecosystem that is disabled in
   `ECOSYSTEMS`; it takes effect once the ecosystem is enabled.
-- `package`: an exact package name, or a pattern whose only `*` is its last character and
-  starts a segment or ends one (`acme/*`, `@acme/*`, `acme-*`). `*` matches any sequence of
-  characters that does not contain `/`. The pattern `*` alone matches every package of the
-  ecosystem. For nuget and swift, package names and patterns are compared case-insensitively;
-  for maven, `*` may also follow the `:` (`com.acme:*`).
+- `package`: an exact package name, or a pattern whose only `*` is its last character
+  (`acme/*`, `@acme/*`, `acme-*`), without whitespace and at most 214 characters. `*` matches
+  any sequence of characters that does not contain `/`. The pattern `*` alone matches every
+  package of the ecosystem. For npm, composer, nuget and swift, package names and patterns are
+  compared case-insensitively; for maven, `*` may also follow the `:` (`com.acme:*`).
 - `versions`: a version expression in the **shared grant syntax** (5.1.1), identical in all
   seven ecosystems: `*` for every version, or one or more clauses separated by `||`, for
   example `1.*`, `1.2.* || 1.5.* @pre`, `>=2.0.0-rc.2 <3.0.0` or `=1.2.3`. The Worker parses it
@@ -920,9 +944,9 @@ Grant `versions` is invalid: clause <n> `<clause text>`: <reason>. Example: `<ex
 
 (`<n>` is the 1-based clause number; the clause and example parts are left out when they do
 not apply, for instance for an expression that is too long.) In a credential or public-access
-request the message is prefixed with the grant, for example
-``read grant 2 (`npm:@acme/sdk`): Grant `versions` is invalid: clause 1 `^1.2`: …``, and the
-error body carries `details` (section 4).
+request the message is prefixed with the role and the grant, for example
+`` `read` grant 2 (`npm:@acme/sdk`): Grant `versions` is invalid: clause 1 `^1.2`: … ``, and
+the error body carries `details` (`role`, `grant`, `clause`, `reason`, `example`; section 4).
 
 | Input                                            | Reason                                                        | Example                            |
 | ------------------------------------------------ | ------------------------------------------------------------- | ---------------------------------- |
@@ -1097,8 +1121,12 @@ packages depend on, as long as they are in this registry:
   public grants too, 2.4; for the anonymous identity of section 13, the public grants alone)
   and cached per credential, and once for the anonymous identity (under a key outside the
   project namespace, so no credential can share it), in the
-  Cache API for 60 seconds, with no invalidation and nothing stored in KV, so grant changes and
-  new publications take up to 60 seconds to show in transitive access.
+  Cache API for 60 seconds, with no invalidation and nothing stored in KV. The cache key is
+  `https://cache.internal/closure/v<schema>/<eco>/<project>/<hash>`, where `<hash>` is the first
+  32 hex characters of the SHA-256 of the canonical JSON of the transitive `read` grants of that
+  ecosystem the closure is computed from (the `package` and `versions` of each, sorted, without
+  repeats): a changed grant starts a new entry and never reads another grant's closure, while new
+  publications, yanks and deletions take up to 60 seconds to show in transitive access.
 
 ### 5.4 Migration issues
 
@@ -1121,8 +1149,9 @@ later. A conversion has one of three outcomes:
 `migrationIssues` is returned by every `/api/v2` view of a credential, of the public access
 and of a public repository, always present and `[]` when there is nothing to review. Grant
 lists in those views hold the active grants only. An issue's `id` is stable within its
-container (`<role>-<position>`, the position of the grant in the 0.5.0 list of that role, for
-example `read-3`; the public grants use the role `read`); treat it as opaque. `migrationIssues` is
+container (`<role>-<index>`, the zero-based index of the grant in the stored 0.5.0 list of that
+role, for example `read-3` for the fourth `read` grant; the public grants use the role `read`);
+treat it as opaque. `migrationIssues` is
 not part of `whoami` or of any `/api/v1` response.
 
 Administrators resolve issues through the write operations of `/api/v2` (6.13, 6.15, 6.25,
@@ -1132,11 +1161,20 @@ Administrators resolve issues through the write operations of `/api/v2` (6.13, 6
 - **Fix an inactive grant**: send the corrected grant in the role's list together with the
   issue id, in one request (the grant becomes active and the issue disappears in one write).
   Sending only the id discards the inactive rule.
-- Ids that do not exist are ignored.
+- Ids that do not exist are ignored; a value that is not an array of strings is
+  `400 invalid_request` ("`resolveMigrationIssues` must be an array of strings"), also where
+  there are no issues to resolve (`POST` of a credential, a new public repository).
 - A write that does not mention an issue keeps it, whatever else it changes. A `narrowed` issue
-  whose `result` grant is no longer in its role's list after the write is dropped
+  whose `result` grant is not in its role's active list after the write is dropped
   automatically (the administrator changed or removed that grant); an `unsupported` issue
-  is dropped only by `resolveMigrationIssues`.
+  is dropped only by `resolveMigrationIssues`. Grants are compared by ecosystem, package
+  (case-folded per ecosystem), canonical `versions` text, `transitive` and `dependency`. The
+  canonical text is compared literally, so grants that mean the same but are written
+  differently are different: for NuGet `>=1.0.0 <2.0.0` and `>=1.0 <2.0` are two grants, and
+  an issue whose `result` is the first is dropped when the list holds only the second. A write
+  that removes a role (`PATCH` of the credential's `roles`) drops that role's `narrowed`
+  issues, because its grants are gone, and keeps its `unsupported` ones: a view can list an
+  `unsupported` issue for a role the credential no longer holds.
 - A grant list with an invalid grant is rejected as a whole (section 4); nothing is
   stored, and issues are unchanged.
 
@@ -1869,7 +1907,8 @@ Role `admin`. Lists credentials stored in KV (provider-backed projects are not l
 sorted by `project`.
 
 Sections 6.12 to 6.16 are served under `/api/v2`. The same methods and paths under `/api/v1`
-answer `410 gone` with `details.replacement` (1.1), after the usual `401` and `403` checks.
+answer `410 gone` with `details.replacement` (1.1), after the version check, routing and the usual
+`401` and `403` checks; their body is never read.
 The shapes are those of 0.5.0 with these differences: `versions` of every grant is in the
 shared syntax (5.1), every `Credential` carries `migrationIssues` (5.4, always present,
 possibly `[]`; its grant lists hold active grants only), and writes accept
@@ -1975,7 +2014,7 @@ Request:
 | `delete_grants`          | Grant[]  | no       | default `[]`; must be empty or absent without the `delete` role                                                                                                                                                                                   |
 | `publish_grants`         | Grant[]  | no       | default `[]`; must be empty or absent without the `publish` role                                                                                                                                                                                  |
 | `include_public`         | boolean  | no       | default `false`; read with the public grants too (2.4); must be `false` or absent without the `read` role                                                                                                                                         |
-| `resolveMigrationIssues` | string[] | no       | issue ids to drop (5.4); a new credential has none, so ids are ignored                                                                                                                                                                            |
+| `resolveMigrationIssues` | string[] | no       | issue ids to drop (5.4); a new credential has none, so valid ids are ignored, but the type is checked: anything but an array of strings is `400` "`resolveMigrationIssues` must be an array of strings"                                           |
 | `grants`                 | Grant[]  | no       | legacy form: the grants of a credential with one role; `400` for two roles, and not together with any of the `<role>_grants`; empty or absent for `admin`                                                                                         |
 | `secret`                 | object   | no       | the first auth entry, same shape as the body of 6.17 (`scope` required with several roles); default `{ "type": "key" }`; `null` creates the credential **without** a secret (not for a credential that holds `admin`, which needs one to sign in) |
 
@@ -2077,9 +2116,12 @@ Grants are validated like those of 6.13, and one invalid grant rejects the whole
 `versions` is stored in canonical form. `resolveMigrationIssues` is an array of issue ids to
 drop (5.4): it acknowledges a `narrowed` grant, discards an `unsupported` one, or, together
 with a corrected grant in the role's list, replaces an inactive grant in one write. Unknown ids
-are ignored. Issues the request does not mention stay, and a `narrowed` issue whose `result`
-grant is no longer in its role's list after the request is dropped automatically. A request that only has
-`resolveMigrationIssues` is valid.
+are ignored, but the field must be an array of strings (`400` otherwise, even when no issue
+exists). Issues the request does not mention stay, and a `narrowed` issue whose `result`
+grant is no longer in its role's active list after the request is dropped automatically (5.4:
+how grants are compared). When the request removes a role, that role's `narrowed` issues drop
+with its grants and its `unsupported` ones stay, so a view can list an `unsupported` issue for a
+role the credential no longer holds. A request that only has `resolveMigrationIssues` is valid.
 
 Response `200`: the updated `Credential`. Errors: `400 invalid_request`, `404 not_found`.
 
@@ -2378,8 +2420,8 @@ answers `200 { "accepted": true }`. Errors: `401 unauthorized`, `403 forbidden`.
 ### 6.24 `GET /api/v2/public-access`
 
 Role `admin`. Sections 6.24 to 6.30 are served under `/api/v2`; the same methods and paths
-under `/api/v1` answer `410 gone` with `details.replacement` (1.1), after the usual `401` and
-`403` checks. Their shapes are those of 0.5.0 with `versions` in the shared syntax (5.1) and
+under `/api/v1` answer `410 gone` with `details.replacement` (1.1), after the version check,
+routing and the usual `401` and `403` checks; their body is never read. Their shapes are those of 0.5.0 with `versions` in the shared syntax (5.1) and
 `migrationIssues` (5.4) in every view.
 
 Response `200`: a `PublicAccess` object (5), the public grants and what the public
@@ -2418,7 +2460,7 @@ grant with `transitive: true`); an anonymous install of a public package may fai
 resolver picks a version in `missing`. While the bucket check fails (6.23), `dependencies` is
 `[]`. The response of a `PUT` (6.25) reflects the new grants at once, while a `GET` reads KV and
 may show an older list for as long as KV takes to propagate a write made elsewhere (about 60
-seconds); anonymous requests and `include_public` credentials see a change up to 60 seconds on a warm isolate plus KV propagation (about 60 seconds), and another 60 seconds for versions opened through a grant with `transitive: true`.
+seconds); anonymous requests and `include_public` credentials see a change up to 60 seconds on a warm isolate plus KV propagation (about 60 seconds). A changed grant opens or closes the versions it reaches through `transitive: true` at the same moment (the closure cache key follows the grants, 5.3); only new publications reach them up to 60 seconds later.
 
 ### 6.25 `PUT /api/v2/public-access`
 
@@ -2436,8 +2478,10 @@ defaults to `false`; the Worker stores it explicitly. One invalid grant rejects 
 request (section 4; the `role` of the error is `read`). `dependencies` and `migrationIssues`
 are accepted and ignored, so a `GET` response can be sent back after editing its grants;
 `resolveMigrationIssues` drops issues by id (5.4), and a `narrowed` issue whose `result` grant
-is no longer in `grants` is dropped automatically; any other field is
-`400 invalid_request`. The whole list is replaced: of two concurrent writes, the last one wins.
+is not in `grants` after the write is dropped automatically; the type of
+`resolveMigrationIssues` is always checked (anything but an array of strings is `400`,
+"`resolveMigrationIssues` must be an array of strings"), also when there are no issues; any
+other field is `400 invalid_request`. The whole list is replaced: of two concurrent writes, the last one wins.
 It works while the bucket check fails, so an admin can always turn public access off; when the
 dependency graphs cannot be read after the write, the response has `dependencies: []` rather than
 an error.
@@ -2449,7 +2493,8 @@ Role `admin`. No body. Removes every public grant, which turns the default publi
 every `/public/…` path of this host answers `404`. The public repositories (6.26) are not
 affected. It is idempotent: when the default registry is off already it answers the same.
 Response `200`: the resulting `PublicAccess` (`grants: []`, `dependencies: []`, and
-`migrationIssues` as in any view).
+`migrationIssues`: the `narrowed` issues drop with their grants, the `unsupported` ones stay,
+5.4).
 
 ### 6.26 `GET /api/v2/public-repositories`
 
@@ -2483,8 +2528,9 @@ interface PublicRepository {
 
 Role `admin`. Creates a public repository: `id` and `hosts` are required, `name` and `grants`
 optional (default the id and `[]`; the grants are validated as in 6.25, an invalid one rejects
-the request); `dependencies`, `migrationIssues` and `resolveMigrationIssues` are accepted and
-ignored (a new repository has no issues). A host is a bare
+the request); `dependencies` and `migrationIssues` are accepted and ignored, and so are the
+ids in `resolveMigrationIssues` (a new repository has no issues), but its type is checked:
+anything but an array of strings is `400`. A host is a bare
 host name with an optional port, stored the way it appears in request URLs: trimmed, lower
 case, an international name in punycode, without a trailing dot and without the default port
 (`:443`); a scheme, path or credentials is `400`. It must not be the host of `PUBLIC_URL` (or of
@@ -2503,8 +2549,8 @@ Role `admin`. Response `200`: `{ "repository", "dependencies" }` as in 6.27. Err
 Role `admin`. Replaces the fields given of `name`, `hosts` and `grants` (validated as in
 6.27, an invalid grant rejects the whole request); `id` cannot change, `dependencies` and an
 echoed `migrationIssues` are ignored, `resolveMigrationIssues` drops issues of this repository
-by id (5.4; a `narrowed` issue whose `result` grant is no longer in `grants` is dropped
-automatically), any other field is `400 invalid_request`. Response `200` as in 6.28. Errors: `400 invalid_request`,
+by id (5.4; a `narrowed` issue whose `result` grant is not in the repository's `grants` after the
+write is dropped automatically; the field must be an array of strings), any other field is `400 invalid_request`. Response `200` as in 6.28. Errors: `400 invalid_request`,
 `404 not_found`.
 
 ### 6.30 `DELETE /api/v2/public-repositories/<id>`

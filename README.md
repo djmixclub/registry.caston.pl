@@ -120,8 +120,7 @@ without any framework or external resource.
     (delete it); a "New credential" form that shows the new token once.
   - _Public_: the grants that open packages to anyone under `/public`, the entry point of
     each ecosystem, and what the public packages depend on, with "Add to public" for what is
-    not public yet (it proposes grants in the shared syntax and can add them partly after a
-    warning).
+    not public yet (it proposes grants in the shared syntax and adds them in one write).
   - _Settings_: the version, the variables and, unless `CHECK_UPDATES` is `false`, whether a
     newer release exists.
 

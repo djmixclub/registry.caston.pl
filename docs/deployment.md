@@ -438,12 +438,11 @@ not change.
   public package depends on other packages of this registry, the **Dependencies** section of
   the page lists them with **Add to public**; until they are public too, anonymous installs of
   that package fail. **Add to public** turns the constraint each dependency declares (in its
-  ecosystem's own syntax, for example `^1.1`) into a proposed grant in the shared syntax, and
-  shows the original constraints, the proposals and the versions a proposal would still leave
-  unreachable. If some versions stay uncovered the page warns, and you may still add the
-  proposals you have selected; the grants are added with `transitive` off and the
-  **dependency** flag on, and nothing is added when nothing is selected. Tick `transitive` only
-  if you are sure everything the package depends on may be public.
+  ecosystem's own syntax, for example `^1.1`) into a proposed grant in the shared syntax
+  (a constraint that cannot be translated is not proposed) and lists the constraints the
+  packages require. The grants are added in one write with `transitive` off and the
+  **dependency** flag on; selecting nothing is an error and adds nothing. Tick `transitive`
+  only if you are sure everything the package depends on may be public.
 - A consumer who installs both private and public packages keeps using its token on the
   private URLs: switch on **Include public packages** for its credential (on by default for
   credentials created in the panel, off for those created through the API) and the public
@@ -607,19 +606,29 @@ rather than just merging it:
    cannot convert safely are kept as inactive rules for you to decide on (see below).
 3. **Expect `503` while it runs.** Until the migration has finished, the Worker answers
    `503 migration_in_progress` with `Retry-After: 5` to everything (installs, publishes, the
-   API, the panel) except `GET /api/v1/version`, signing in and out of the panel and the
-   bucket repair. Package managers and CI see those requests fail until it is done, and the
-   hourly cleanup skips its run. Choose a quiet moment.
+   API including `/api/v2`, the panel) except `GET /api/v1/version`, the bucket repair
+   (`POST /api/v1/bucket/accept` and `POST /admin/bucket/accept`), signing in and out of the
+   panel (`POST /login`, `GET` and `POST /login/code`, `POST /logout`), the pages with the
+   bucket banner (`GET /` and `GET /admin/packages`, only while there is a bucket problem) and
+   the static files such as `/app.css`. Package managers and CI see those requests fail until
+   it is done, and the hourly cleanup skips its run. Choose a quiet moment.
 4. **Do not run 0.5 and 0.6 side by side.** Between the first request to 0.6 and the end of the
    migration, a 0.5 Worker (a second deployment, a preview, a stale route) must not serve
    traffic: it cannot read converted records, and a write by it could be lost or restore an
    old-syntax grant. KV has no transactions, so there is a small window you can only avoid by
    upgrading everything at once.
-5. **Mind the KV write quota.** The migration writes each credential record once, plus a few
-   more keys (the public settings and its progress marker). On the free plan, which allows
-   1,000 KV writes a day ([free plan limits](#8-cloudflare-free-plan-limits)), a large
-   namespace can need several days, and the registry answers `503` until the migration
-   finishes. If that is not acceptable, switch to Workers Paid for the upgrade.
+5. **Mind the request count and the KV write quota.** The migration lists the credentials 10
+   keys at a time and converts at most 10 records per request (one read and one write for each,
+   which fits the 50 subrequests of a free-plan invocation), then reports that it is
+   incomplete. Every request that arrives while it is unfinished advances it (one at a time
+   per isolate, with a lock across isolates), so a namespace with many credentials needs
+   that many requests; a client that retries after `Retry-After: 5` keeps it going. It writes
+   each credential record once, plus a few more keys (the public settings and its progress
+   marker). On the free plan, which allows 1,000 KV writes a day
+   ([free plan limits](#8-cloudflare-free-plan-limits)), a large namespace can need several
+   days, and the registry answers `503` until the migration finishes. If KV rejects the saved
+   listing position, the migration drops it and restarts the listing once (converted records
+   are skipped). If the wait is not acceptable, switch to Workers Paid for the upgrade.
 6. **Update `sreg` clients that manage grants.** Credential and public-access operations are
    only on `/api/v2` now; the same paths on `/api/v1` answer `410 gone` and name the
    replacement. This is an exception to the usual one-minor-release rule for the old API
@@ -1078,8 +1087,11 @@ and lists the error of each attempt. Set
 - `503 migration_in_progress` (with `Retry-After: 5`): a migration, in 0.6.0 the grant conversion
   of [Upgrading to 0.6.0](#upgrading-to-060), has not finished. This is expected after an
   upgrade and ends on its own; on the free plan a large registry may wait for the KV write quota
-  to reset. Only `GET /api/v1/version`, the sign-in of the panel and the bucket repair are
-  answered meanwhile. If it never ends, check the logs for the `500` above.
+  to reset. Only `GET /api/v1/version`, the sign-in and sign-out of the panel, the bucket repair,
+  the bucket banner pages (while there is a bucket problem) and static files are answered
+  meanwhile. While the R2 bucket has a problem (`bucket_mismatch`) no migration runs at all, and
+  the routes that use the bucket answer `bucket_mismatch` first: confirm or fix the bucket,
+  then the migration starts. If it never ends, check the logs for the `500` above.
 - `410 gone` from `/api/v1/credentials`, `/api/v1/public-access` or
   `/api/v1/public-repositories`: use the `/api/v2` path in `details.replacement`; an older
   `sreg` or script that managed credentials through `/api/v1` needs updating.

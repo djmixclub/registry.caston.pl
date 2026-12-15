@@ -31,8 +31,11 @@ out breaking changes and changes that require a data migration in their own sect
   attention)" section, a syntax cheat sheet and a plain-English summary of each grant.
 - The error codes `gone` (`410`, with `details.replacement`) and `migration_in_progress`
   (`503`, `Retry-After: 5`): while a data migration has not finished, every request except
-  `GET /api/v1/version`, the bucket repair, the panel's sign-in and the static assets is
-  answered with it, and the hourly cleanup skips its run.
+  `GET /api/v1/version`, the bucket repair (`POST /api/v1/bucket/accept` and
+  `POST /admin/bucket/accept`), the panel's sign-in and sign-out (`POST /login`,
+  `GET` and `POST /login/code`, `POST /logout`), `GET /` and `GET /admin/packages` while
+  a bucket problem exists, and the static files is answered with it, and the hourly cleanup
+  skips its run.
 
 ### Changed
 
@@ -42,10 +45,10 @@ out breaking changes and changes that require a data migration in their own sect
   dependency constraints (transitive access, "Add to public" analysis) and generic `version=`
   selectors, and is no longer used for grants. Deleting a whole package still needs a grant
   that is exactly `*`.
-- "Add to public" translates the dependency constraints into grants of the shared syntax,
-  shows what each proposal covers and which versions stay unreachable, and adds the selected
-  proposals after a warning (`transitive: false`, `dependency: true`); an empty selection
-  adds nothing, never a `*` grant.
+- "Add to public" translates the dependency constraints into grants of the shared syntax with
+  the adapter, validates the selected proposals again and adds them in one write
+  (`transitive: false`, `dependency: true`); an empty selection is an error and writes
+  nothing, never a `*` grant.
 - A yank or delete approved with a login token re-checks the credential's current grants when
   it runs; an admin still passes.
 - The transitive closure cache key includes the schema version and a hash of the transitive
@@ -67,10 +70,12 @@ out breaking changes and changes that require a data migration in their own sect
   The migration never widens access: a converted grant allows only versions the old one
   allowed, including future ones. Grants that are narrowed stay active with a `migrationIssues`
   entry; grants without a safe equivalent become inactive and are listed for an admin. It runs
-  in batches (100 keys a page, 200 records per request, progress in `migrate:5:cursor`) and
-  can be interrupted; until it finishes the Worker answers `503 migration_in_progress`. It
-  writes each credential record once plus a few keys, so on the free plan (1,000 KV writes a
-  day) a large namespace can take several days. Values without the marker are translated when
+  in batches (10 keys a page, at most 10 records per request, progress in
+  `migrate:5:cursor`) and can be interrupted; every request while it is unfinished advances
+  it, so a large namespace needs many requests, and until it finishes the Worker answers
+  `503 migration_in_progress`. If KV rejects a saved cursor, the migration drops it and
+  restarts the listing once. It writes each credential record once plus a few keys, so on the
+  free plan (1,000 KV writes a day) a large namespace can take several days. Values without the marker are translated when
   read, so restoring 0.5.0 records later is safe (delete `schema_version` to run the migration
   again).
 - **Back up the `cred:` keys, `public-access`, `public-repositories` and `schema_version`
