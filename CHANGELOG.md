@@ -18,8 +18,31 @@ out breaking changes and changes that require a data migration in their own sect
   `sreg login --unyank`) whose token allows only the listed unyanks; a yank token does not allow
   an unyank, nor the other way round. Existing credentials need no migration.
 
+### Changed
+
+- Reindex reads each manifest once instead of listing and checking them first; the ownership
+  check runs on the rebuild's own snapshot.
+
 ### Fixed
 
+- npm names with `_` can share R2 keys (`@a__b/c` and `@a/b__c` both encode to `@a__b__c`).
+  `publish/init` now refuses such a name when the keys already hold another package's
+  manifests (`400 invalid_request`, without naming the other package). A rebuild uses only the
+  package's own manifests and, while another package's are present, neither writes nor deletes
+  the index files. An npm packument and version document are served only for the package they
+  name (`404` otherwise).
+- A stored JSON object whose body cannot be read is an error (`500`), no longer a missing
+  object, so a repeated commit answers `500` and keeps its result pending; only a body that is
+  not JSON counts as missing or invalid.
+- A rebuild round waits for all its index writes before it reports a failure, so no write lands
+  after its repair marker is written.
+- The hourly repair handles the queue package by package and stores its cursor before each
+  rebuild, so a package that exhausts an invocation (such as the 1000 subrequests of Workers
+  Free) is skipped by the next run instead of blocking the queue. It stops starting packages
+  after a soft budget of 500 R2 operations.
+- A repair marker carries the time of a request that meant to move the `updated` of a package's
+  entry (commit, yank or unyank that changed the flag, delete, reindex). The repair never
+  leaves the entry earlier than that, even when the rebuilt entry is otherwise identical.
 - Overlapping publish, yank, unyank, delete and reindex requests on one package can no longer
   leave its index, dependency graph or `_meta/packages.json` entry out of date. Each request
   checks after its writes that the manifests it built from are still the stored ones (by their

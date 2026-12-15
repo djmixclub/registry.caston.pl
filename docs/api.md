@@ -71,6 +71,11 @@ that read or change a package check that the stored manifest names the requested
 stored form, and the version) and answer `404 not_found` for an alias, before they change
 anything.
 
+Two valid npm names can share their keys: `@a__b/c` and `@a/b__c` both encode to `@a__b__c`.
+`publish/init` refuses a name whose keys already hold the other package's manifests (6.4), a
+rebuild of a package ignores the other's manifests, and the packument and version document are
+served only for the package they name (`404` otherwise).
+
 ### 1.4 Evaluation order
 
 The Worker processes an `/api/v1` request in this order and answers with the first failure:
@@ -1112,7 +1117,9 @@ modify `putUrl`. The signature covers both headers, so R2 rejects any other cont
 `200` on success. The files may be uploaded in any order, also in parallel.
 
 Errors: `400 invalid_request` (validation, name or version mismatch with `manifest`, `append`
-for an ecosystem other than generic), `403 forbidden` (no `publish` grant covering the name and
+for an ecosystem other than generic; a composer, npm or generic name containing `_` whose
+storage keys already hold another package's manifests, 1.3, without naming the other package),
+`403 forbidden` (no `publish` grant covering the name and
 version), `409 version_exists`, `409 version_closed`, `409 file_exists`,
 `413 payload_too_large`.
 
