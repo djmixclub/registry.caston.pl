@@ -141,3 +141,25 @@ describe("listPackageSummaries with an old entry whose manifest cannot be read",
     ]);
   });
 });
+
+describe("rebuildPackagesMeta with an ambiguous manifest that cannot be read", () => {
+  it("rejects instead of recording the decoded name", async () => {
+    const name = "@y7__b/c";
+    await writeManifest(env, manifestOf("npm", name, "1.0.0"));
+    const broken = manifestKey("npm", name, "1.0.0");
+    const bucket = new Proxy(env.R2_BUCKET, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          const result: unknown = await (value as (...a: unknown[]) => unknown).apply(target, args);
+          if (prop === "get" && args[0] === broken && result !== null) {
+            return { ...(result as object), text: () => Promise.reject(new Error("body")) };
+          }
+          return result;
+        };
+      },
+    });
+    await expect(rebuildPackagesMeta({ ...env, R2_BUCKET: bucket }, "npm")).rejects.toThrow("body");
+  });
+});

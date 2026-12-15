@@ -790,17 +790,15 @@ function rfc3339(date: Date): string {
 
 /**
  * The name a manifest under an ambiguous prefix says it has (its keys may decode to another
- * package's name), or the decoded name when it is unreadable, invalid or not of this prefix.
+ * package's name), or the decoded name when the manifest is missing, not JSON, invalid or not of
+ * this prefix. A body that cannot be read throws, like every other read of the scan: the
+ * decoded name may be another package's, and a rebuild must not record it.
  */
 async function ownName(env: StorageEnv, key: string, encoded: string, eco: Eco): Promise<string> {
   const decoded = decodePackageName(encoded, eco);
-  try {
-    const value = await readJson(env, key);
-    // Non-flat ecosystems have no `storedName`: the manifest's name is the stored name.
-    if (isManifest(value) && encodePackageName(value.name) === encoded) return value.name;
-  } catch {
-    // Unreadable: the decoded name is the best guess left.
-  }
+  const value = await readJson(env, key);
+  // Non-flat ecosystems have no `storedName`: the manifest's name is the stored name.
+  if (isManifest(value) && encodePackageName(value.name) === encoded) return value.name;
   return decoded;
 }
 
