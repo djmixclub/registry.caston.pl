@@ -1028,6 +1028,11 @@ export interface StagingResult {
    * absent means settled.
    */
   settled?: boolean;
+  /**
+   * Digests computed while promoting that the manifest may not hold yet (only on a pending
+   * result): by file name, then algorithm.
+   */
+  digests?: Record<string, Record<string, string>>;
 }
 
 function isStagingMeta(value: unknown): value is StagingMeta {
@@ -1055,7 +1060,12 @@ function isStagingResult(value: unknown): value is StagingResult {
     typeof value.publishedBy === "string" &&
     typeof value.committedAt === "string" &&
     isRecord(value.response) &&
-    (value.settled === undefined || typeof value.settled === "boolean")
+    (value.settled === undefined || typeof value.settled === "boolean") &&
+    (value.digests === undefined ||
+      (isRecord(value.digests) &&
+        Object.values(value.digests).every(
+          (d) => isRecord(d) && Object.values(d).every((h) => typeof h === "string"),
+        )))
   );
 }
 
