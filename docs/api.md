@@ -1250,19 +1250,24 @@ with the same `uploadId` returns the same `201` body. A client that lost the res
 `commit` can therefore simply retry it. The record is written as pending once the files are
 promoted, together with the digests computed on the way, before the digests are written into the
 manifest and the index is rebuilt; a failure to write it does not stop the commit. When writing
-the digests into the manifest fails, the commit leaves a repair marker (the hourly cleanup then
-indexes the version, without the digests; if the record could not be written either, a repeat
-answers `409 version_exists` and `backfill-digests` (6.11.1) adds the digests) and answers the
-error; when the rebuild fails (`500 internal_error`), the result stays pending. A repeated
-`commit` with the same `uploadId` then fills the stored digests into the manifest where it lacks
-them (digests the manifest already has win), finishes the rebuild and returns the `201` body
-instead of `409 version_exists`. A repeated `commit` that has to finish runs the same checks as
-a first commit (role, grants, scopes, and `400 invalid_request` while the ecosystem is not
-enabled), and its result stays unsettled until the rebuild succeeds; a repeat of a settled
-commit checks nothing. A failure of the final write that marks the result settled does not fail
-the commit: it answers `201` and the result stays pending, so a repeat finishes (again) and
-returns the same body. The hourly cleanup repairs the index in any case (docs/spec.md,
-Concurrency).
+the digests into the manifest fails, the commit tries to leave a repair marker (the hourly
+cleanup then indexes the version, without the digests) and answers the error; when the rebuild
+fails (`500 internal_error`), the result stays pending. If the first write of the record failed
+and a later step fails too, the commit tries once more to record it before it answers the error;
+only when that fails as well does a repeat answer `409 version_exists` (`409 file_exists` or
+`version_closed` for an append) although the version is stored, and `backfill-digests` (6.11.1)
+adds the digests. A repeated `commit` with the same `uploadId` otherwise fills the stored digests
+into the manifest (only into files whose bytes, by SHA-256, are the ones the digests were
+computed from, and only where the manifest lacks them: digests the manifest already has win, so a
+version deleted and republished meanwhile keeps its own), finishes the rebuild and returns the
+`201` body instead of `409 version_exists`. A version deleted between the copy and the digest
+write is settled as deleted, and the commit answers `201`. A repeated `commit` that has to finish
+runs the same checks as a first commit (role, grants, scopes, and `400 invalid_request` while the
+ecosystem is not enabled), and its result stays unsettled until the rebuild succeeds; a repeat of
+a settled commit checks nothing. A failure of the final write that marks the result settled,
+on a first commit or a repeat, does not fail the commit: it answers `201` and the result stays
+pending, so a repeat finishes (again) and returns the same body. The hourly cleanup repairs the
+index in any case (docs/spec.md, Concurrency).
 
 ### 6.6 `GET /api/v1/packages`
 

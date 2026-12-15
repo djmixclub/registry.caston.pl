@@ -1030,9 +1030,17 @@ export interface StagingResult {
   settled?: boolean;
   /**
    * Digests computed while promoting that the manifest may not hold yet (only on a pending
-   * result): by file name, then algorithm.
+   * result), by file name. Each carries the SHA-256 of the bytes it was computed from, so a
+   * resume applies it only to a file with the same bytes.
    */
-  digests?: Record<string, Record<string, string>>;
+  digests?: Record<string, StagedDigests>;
+}
+
+/** The extra digests of one promoted file and the SHA-256 of the bytes they belong to. */
+export interface StagedDigests {
+  sha256: string;
+  /** Lower-case hex by algorithm. */
+  digests: Record<string, string>;
 }
 
 function isStagingMeta(value: unknown): value is StagingMeta {
@@ -1064,7 +1072,11 @@ function isStagingResult(value: unknown): value is StagingResult {
     (value.digests === undefined ||
       (isRecord(value.digests) &&
         Object.values(value.digests).every(
-          (d) => isRecord(d) && Object.values(d).every((h) => typeof h === "string"),
+          (d) =>
+            isRecord(d) &&
+            typeof d.sha256 === "string" &&
+            isRecord(d.digests) &&
+            Object.values(d.digests).every((h) => typeof h === "string"),
         )))
   );
 }

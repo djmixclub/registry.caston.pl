@@ -125,7 +125,9 @@ describe("recording a commit once its files are stored", () => {
     await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
     const pending = await readStagingResult(env, uploadId);
     expect(pending?.settled).toBe(false);
-    expect(pending?.digests).toEqual({ "lib.zip": expect.objectContaining({ sha1 }) });
+    expect(pending?.digests).toEqual({
+      "lib.zip": { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), digests: { sha1 } },
+    });
 
     // A repair marker covers a client that never retries.
     expect(await repairKeys(name)).toHaveLength(1);
@@ -150,7 +152,7 @@ describe("recording a commit once its files are stored", () => {
     });
     await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
     const pending = await readStagingResult(env, uploadId);
-    expect(pending?.digests).toEqual({ "lib.zip": expect.objectContaining({ sha1 }) });
+    expect(pending?.digests?.["lib.zip"]?.digests).toEqual({ sha1 });
 
     // The version was deleted and republished with other bytes meanwhile.
     const stored = await readManifest(env, "composer", name, "1.0.0");
@@ -211,7 +213,10 @@ describe("recording a commit once its files are stored", () => {
     const name = unique();
     const { uploadId } = await prepare(name, "1.0.0");
     const manifestPut = failing((k) => k === manifestKey("composer", name, "1.0.0"), 1);
-    const resultPut = failing((k) => k === resultKey(uploadId));
+    // Every write of the result fails, the retry of the pending write included.
+    const resultPut = async (key: string): Promise<void> => {
+      if (key === resultKey(uploadId)) throw new Error("R2 down");
+    };
     const flaky = hooked({
       put: async (key) => {
         await resultPut(key);
@@ -241,5 +246,112 @@ describe("recording a commit once its files are stored", () => {
     expect(stored?.settled).toBe(false);
     expect(await commit(env, publisher(), { uploadId }, T1, BASE)).toEqual(res);
     expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
+  });
+
+  it("a resume fills digests only into files with the bytes they were computed from", async () => {
+    const name = unique();
+    const { uploadId } = await prepare(name, "1.0.0");
+    const flaky = hooked({
+      put: failing((k) => k === manifestKey("composer", name, "1.0.0"), 1),
+    });
+    await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
+    const pending = await readStagingResult(env, uploadId);
+    const stored = await readManifest(env, "composer", name, "1.0.0");
+    if (stored === null || pending?.digests === undefined) throw new Error("setup");
+
+    // Republished with other bytes: the digests of the old upload do not belong to them.
+    const other = "b".repeat(64);
+    await env.R2_BUCKET.put(
+      manifestKey("composer", name, "1.0.0"),
+      JSON.stringify({ ...stored, files: stored.files.map((f) => ({ ...f, sha256: other })) }),
+    );
+    expect(await commit(env, publisher(), { uploadId }, T1, BASE)).toEqual(pending.response);
+    const foreign = await readManifest(env, "composer", name, "1.0.0");
+    expect(foreign?.files[0]?.digests).toBeUndefined();
+    expect(await offered(name)).toEqual([{ version: "1.0.0" }]);
+  });
+
+  it("a resume fills the digests into a file with unchanged bytes", async () => {
+    const name = unique();
+    const { uploadId, sha1 } = await prepare(name, "1.0.0");
+    const flaky = hooked({
+      put: failing((k) => k === manifestKey("composer", name, "1.0.0"), 1),
+    });
+    await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
+    const stored = await readManifest(env, "composer", name, "1.0.0");
+    expect(stored?.files[0]?.digests).toBeUndefined();
+    await commit(env, publisher(), { uploadId }, T1, BASE);
+    const manifest = await readManifest(env, "composer", name, "1.0.0");
+    expect(manifest?.files[0]?.digests).toEqual({ sha1 });
+    expect(await offered(name)).toEqual([{ version: "1.0.0", shasum: sha1 }]);
+  });
+
+  it("records the pending result again when the settle fails after a failed first write", async () => {
+    const name = unique();
+    const { uploadId } = await prepare(name, "1.0.0");
+    const indexKey = `composer/index/p2/${name}.json`;
+    const resultFail = failing((k) => k === resultKey(uploadId));
+    const settleFail = failing((k) => k === indexKey);
+    const flaky = hooked({
+      put: async (key) => {
+        await resultFail(key);
+        await settleFail(key);
+      },
+    });
+    await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
+    const pending = await readStagingResult(env, uploadId);
+    expect(pending?.settled).toBe(false);
+
+    const retry = await commit(env, publisher(), { uploadId }, T1, BASE);
+    expect(retry).toEqual(pending?.response);
+    expect(retry.version).toBe("1.0.0");
+    expect((await offered(name)).map((v) => v.version)).toEqual(["1.0.0"]);
+    expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
+  });
+
+  it("a resume answers even when its final result write fails", async () => {
+    const name = unique();
+    const { uploadId } = await prepare(name, "1.0.0");
+    const flaky = hooked({
+      put: failing((k) => k === manifestKey("composer", name, "1.0.0"), 1),
+    });
+    await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
+    const pending = await readStagingResult(env, uploadId);
+    const resumeFlaky = hooked({ put: failing((k) => k === resultKey(uploadId)) });
+    expect(await commit(resumeFlaky, publisher(), { uploadId }, T1, BASE)).toEqual(
+      pending?.response,
+    );
+    expect((await readStagingResult(env, uploadId))?.settled).toBe(false);
+    expect((await offered(name)).map((v) => v.version)).toEqual(["1.0.0"]);
+    expect(await commit(env, publisher(), { uploadId }, T1, BASE)).toEqual(pending?.response);
+    expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
+  });
+
+  it("settles as deleted when the version vanishes before the digests are written", async () => {
+    const name = unique();
+    const { uploadId } = await prepare(name, "1.0.0");
+    const key = manifestKey("composer", name, "1.0.0");
+    // The first put of the manifest creates it; the next one is the digest write.
+    let puts = 0;
+    let dropped = false;
+    const racing = hooked({
+      put: async (k) => {
+        if (k !== key) return;
+        puts += 1;
+        if (puts === 2) {
+          dropped = true;
+          await env.R2_BUCKET.delete(key);
+        }
+      },
+    });
+    const res = await commit(racing, publisher(), { uploadId }, NOW, BASE);
+    expect(dropped).toBe(true);
+    expect(res.version).toBe("1.0.0");
+    expect(await readManifest(env, "composer", name, "1.0.0")).toBeNull();
+    expect(await offered(name)).toEqual([]);
+    expect(await repairKeys(name)).toEqual([]);
+    const stored = await readStagingResult(env, uploadId);
+    expect(stored?.settled).toBeUndefined();
+    expect(stored?.response).toEqual({ ...res });
   });
 });

@@ -37,6 +37,7 @@ import {
   writeManifest,
   writeStagingMeta,
   writeStagingResult,
+  type StagedDigests,
   type StagingMeta,
   type StagingResult,
 } from "./storage";
@@ -353,8 +354,8 @@ async function promoteFiles(
   m: Manifest,
   files: readonly ManifestFile[],
   digests: readonly DigestAlgorithm[],
-): Promise<Map<string, Record<string, string>>> {
-  const computed = new Map<string, Record<string, string>>();
+): Promise<Map<string, StagedDigests>> {
+  const computed = new Map<string, StagedDigests>();
   for (const file of files) {
     let promoted: Awaited<ReturnType<typeof promoteStagedWithDigests>>;
     try {
@@ -374,21 +375,22 @@ async function promoteFiles(
     if (promoted === null) {
       throw new ValidationError("upload_incomplete", `File ${file.name} has not been uploaded.`);
     }
-    if (Object.keys(promoted.digests).length > 0) computed.set(file.name, promoted.digests);
+    if (Object.keys(promoted.digests).length > 0)
+      computed.set(file.name, { sha256: file.sha256, digests: promoted.digests });
   }
   return computed;
 }
 
 /**
- * Stores the digests computed while promoting in the version manifest; returns it. With
- * `fillOnly` (a resume, where the manifest may have changed since the digests were computed)
- * the digests the manifest already has win and only missing ones are added; nothing is written
- * when none is missing.
+ * Stores the digests computed while promoting in the version manifest; returns it. A file gets
+ * its digests only when its SHA-256 is the one they were computed from: a resume may meet a
+ * manifest of a republished version. With `fillOnly` (a resume) the digests the manifest
+ * already has win and only missing ones are added.
  */
 async function recordDigests(
   env: PublishEnv,
   m: Manifest,
-  computed: ReadonlyMap<string, Record<string, string>>,
+  computed: ReadonlyMap<string, StagedDigests>,
   fillOnly = false,
 ): Promise<Manifest> {
   if (computed.size === 0) return m;
@@ -398,8 +400,9 @@ async function recordDigests(
     (current) => {
       if (current === null) throw new ValidationError("not_found");
       const files = current.files.map((f) => {
-        const digests = computed.get(f.name);
-        if (digests === undefined) return f;
+        const staged = computed.get(f.name);
+        if (staged === undefined || staged.sha256 !== f.sha256) return f;
+        const digests = staged.digests;
         if (!fillOnly) return { ...f, digests };
         const missing = Object.keys(digests).some((a) => f.digests?.[a] === undefined);
         return missing ? { ...f, digests: { ...digests, ...f.digests } } : f;
@@ -410,12 +413,14 @@ async function recordDigests(
   );
 }
 
-/** Runs a best-effort write: a failure is ignored. */
-async function tryWrite(write: () => Promise<unknown>): Promise<void> {
+/** Runs a best-effort write: a failure is ignored; tells whether it succeeded. */
+async function tryWrite(write: () => Promise<unknown>): Promise<boolean> {
   try {
     await write();
+    return true;
   } catch {
     // Best effort: the caller has another way to finish the job.
+    return false;
   }
 }
 
@@ -491,49 +496,69 @@ async function rollbackAndSettle(
 }
 
 /**
- * Finishes the rebuild of a commit whose settle failed, then marks its result settled. The
- * result is only rewritten after the rebuild succeeded; an error leaves it pending.
+ * The tail of a commit whose files are promoted and whose pending result is `pending`: records
+ * the digests in the manifest, rebuilds the derived state and marks the result settled
+ * (best effort: a failure leaves it pending and a retry replays it). `manifest` is `null` when
+ * the version is gone, which is also what a delete racing the digest write amounts to: the
+ * settle then removes what is derived from it. A failed digest write leaves a repair marker
+ * with `markOnDigestFailure`, so the version is indexed (without the digests) even when no
+ * retry comes.
  */
-async function resumeSettle(
+async function finishCommit(
   env: PublishEnv,
-  uploadId: string,
-  done: StagingResult,
   adapter: Adapter,
-  name: string,
-  version: string,
+  uploadId: string,
+  pending: StagingResult,
+  manifest: Manifest | null,
+  where: { name: string; version: string },
+  computed: ReadonlyMap<string, StagedDigests>,
+  mode: { fillOnly: boolean; markOnDigestFailure: boolean },
   now: Date,
   publicUrl: string,
 ): Promise<void> {
-  let manifest = await readManifest(env, adapter.eco, name, version);
-  if (manifest !== null && done.digests !== undefined) {
-    // A commit that failed while recording its digests still carries them. They only fill in
-    // what the manifest lacks: it may have been deleted and republished, or had digests merged
-    // by `backfill-digests`, since.
+  if (manifest !== null) {
+    const stored = manifest;
     try {
-      manifest = await recordDigests(env, manifest, new Map(Object.entries(done.digests)), true);
+      manifest = await recordDigests(env, stored, computed, mode.fillOnly);
     } catch (err) {
-      // Deleted between the read and the update: handled as deleted meanwhile.
-      if (!(err instanceof ValidationError && err.code === "not_found")) throw err;
-      manifest = null;
+      if (err instanceof ValidationError && err.code === "not_found") {
+        // Deleted between the promotion (or the read) and the update: handled as deleted.
+        manifest = null;
+      } else {
+        if (mode.markOnDigestFailure) {
+          await tryWrite(() =>
+            writeRepairMarker(
+              env,
+              stored.eco,
+              stored.name,
+              publicUrl,
+              indexKeysOf(adapter, stored, publicUrl),
+              now,
+            ),
+          );
+        }
+        throw err;
+      }
     }
   }
   if (manifest !== null) {
     await settleCommitted(env, adapter, manifest, publicUrl, now);
   } else {
-    // Deleted meanwhile: the settle removes what is derived from it.
-    await settlePackage(env, adapter, name, { publicUrl }, now, {
-      target: { version },
+    await settlePackage(env, adapter, where.name, { publicUrl }, now, {
+      target: { version: where.version },
       deps: "target",
       // The delete advanced `updated`; removing what is left of it must not bump it again.
       touch: false,
       marker: "always",
     });
   }
-  await writeStagingResult(env, uploadId, {
-    publishedBy: done.publishedBy,
-    committedAt: done.committedAt,
-    response: done.response,
-  });
+  await tryWrite(() =>
+    writeStagingResult(env, uploadId, {
+      publishedBy: pending.publishedBy,
+      committedAt: pending.committedAt,
+      response: pending.response,
+    }),
+  );
 }
 
 /**
@@ -578,7 +603,20 @@ export async function commit(
     if (done.publishedBy !== identity.project) throw unknown();
     if (done.settled === false) {
       const { adapter, name, version } = checkResume(env, identity, done);
-      await resumeSettle(env, uploadId, done, adapter, name, version, now, publicUrl);
+      // The digests only fill in what the manifest lacks: it may have been deleted and
+      // republished, or had digests merged by `backfill-digests`, since.
+      await finishCommit(
+        env,
+        adapter,
+        uploadId,
+        done,
+        await readManifest(env, adapter.eco, name, version),
+        { name, version },
+        new Map(Object.entries(done.digests ?? {})),
+        { fillOnly: true, markOnDigestFailure: false },
+        now,
+        publicUrl,
+      );
     }
     return done.response as unknown as CommitResponse;
   }
@@ -605,7 +643,7 @@ export async function commit(
 
   const digests = meta.digests ?? [];
   let manifest: Manifest | null = null;
-  let computed = new Map<string, Record<string, string>>();
+  let computed = new Map<string, StagedDigests>();
   if (existing === null) {
     const fresh = {
       ...parsed,
@@ -677,37 +715,34 @@ export async function commit(
   };
   // The result is stored before the derived state is rebuilt, marked unsettled and carrying the
   // digests not yet in the manifest: a retry finds the manifest stored and finishes the job
-  // instead of answering `version_exists`. Success even when the version is deleted concurrently.
-  const result = { publishedBy: identity.project, committedAt: rfc3339(now) };
-  await tryWrite(() =>
-    writeStagingResult(env, uploadId, {
-      ...result,
-      response: { ...response },
-      settled: false,
-      ...(computed.size > 0 ? { digests: Object.fromEntries(computed) } : {}),
-    }),
-  );
+  // instead of answering `version_exists`.
+  const pending: StagingResult = {
+    publishedBy: identity.project,
+    committedAt: rfc3339(now),
+    response: { ...response },
+    settled: false,
+    ...(computed.size > 0 ? { digests: Object.fromEntries(computed) } : {}),
+  };
+  const recorded = await tryWrite(() => writeStagingResult(env, uploadId, pending));
   try {
-    manifest = await recordDigests(env, promoted, computed);
-  } catch (err) {
-    // The pending result only helps a client that retries: always leave a repair marker too, so
-    // the version gets indexed (without the digests) even when no retry comes; a later retry
-    // still records the digests.
-    await tryWrite(() =>
-      writeRepairMarker(
-        env,
-        promoted.eco,
-        promoted.name,
-        publicUrl,
-        indexKeysOf(adapter, promoted, publicUrl),
-        now,
-      ),
+    await finishCommit(
+      env,
+      adapter,
+      uploadId,
+      pending,
+      promoted,
+      { name: promoted.name, version: promoted.version },
+      computed,
+      { fillOnly: false, markOnDigestFailure: true },
+      now,
+      publicUrl,
     );
+  } catch (err) {
+    // Nothing recorded yet: a retry would be refused (`version_exists`, `file_exists`,
+    // `version_closed`) although the version is stored, so try once more, when a transient
+    // error has usually passed.
+    if (!recorded) await tryWrite(() => writeStagingResult(env, uploadId, pending));
     throw err;
   }
-  await settleCommitted(env, adapter, manifest, publicUrl, now);
-  // The rebuild succeeded: everything is done, so a failing write only leaves the result pending
-  // (a retry then replays it).
-  await tryWrite(() => writeStagingResult(env, uploadId, { ...result, response: { ...response } }));
   return response;
 }

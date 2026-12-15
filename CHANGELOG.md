@@ -30,7 +30,10 @@ out breaking changes and changes that require a data migration in their own sect
   settles the marked packages, up to 50 markers a run, continuing where the previous run stopped
   and keeping the markers it cannot handle yet. A `commit` that answered `500` finishes its
   rebuild when repeated with the same `uploadId`, after the same grant and scope checks as a
-  first commit, instead of answering `409 version_exists`.
+  first commit, instead of answering `409 version_exists`; a repeat fills the stored digests only
+  into files with the same SHA-256, a commit retries recording its pending result before it
+  fails, a version deleted before the digest write is settled as deleted (`201`), and the final
+  write is best effort on a repeat too.
 - A commit whose file copy fails removes its manifest and rebuilds the package, so a version that
   never finished publishing does not stay in an index another request built meanwhile.
 - A yank, unyank or delete login token is checked against the credential's current grants on
