@@ -700,7 +700,13 @@ export function addPackageToMeta(
     if (options.touch !== undefined && current !== undefined) {
       const same =
         JSON.stringify({ ...current, updated: "" }) === JSON.stringify({ ...next, updated: "" });
-      if (same && !options.touch && (floor === undefined || current.updated >= floor)) return;
+      if (same && !options.touch) {
+        if (floor === undefined || current.updated >= floor) return;
+        // Nothing but the floor differs: the entry takes the floor, not the time of the rebuild.
+        next.updated = floor;
+        meta[eco][name] = next;
+        return;
+      }
       if (current.updated > next.updated) next.updated = current.updated;
     }
     meta[eco][name] = next;

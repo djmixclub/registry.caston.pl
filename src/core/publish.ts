@@ -584,6 +584,7 @@ async function finishCommit(
               publicUrl,
               indexKeysOf(adapter, stored, publicUrl),
               now,
+              { updated: rfc3339(now) },
             ),
           );
         }

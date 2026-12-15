@@ -39,6 +39,11 @@ export interface SettleOptions {
    */
   indexKeys?: readonly string[] | undefined;
   /**
+   * A floor (RFC 3339) for `updated` of the meta entry: the time of a mutation whose rebuild
+   * failed earlier, carried by its repair marker. The entry is never left with an earlier one.
+   */
+  notBefore?: string | undefined;
+  /**
    * When to leave a repair marker for a rebuild that fails. `written` (default): on a failure
    * once this call has started writing derived state in any round. `always`: also on a failure
    * before any write, for a caller that changed a manifest before the rebuild.
@@ -76,6 +81,8 @@ interface RepairMarker {
   publicUrl: string;
   indexKeys: string[];
   at: string;
+  /** The time the meta entry of the package should have at least (RFC 3339); absent in older markers. */
+  updated?: string;
 }
 
 function isRepairMarker(value: unknown): value is RepairMarker {
@@ -87,7 +94,8 @@ function isRepairMarker(value: unknown): value is RepairMarker {
     typeof v.publicUrl === "string" &&
     Array.isArray(v.indexKeys) &&
     v.indexKeys.every((k) => typeof k === "string") &&
-    typeof v.at === "string"
+    typeof v.at === "string" &&
+    (v.updated === undefined || typeof v.updated === "string")
   );
 }
 
@@ -96,7 +104,9 @@ class InvalidManifestError extends ValidationError {}
 
 /**
  * Stores a repair marker for a package and returns its key. A marker says that the derived
- * state of the package may be stale and must be rebuilt by {@link repairPackages}.
+ * state of the package may be stale and must be rebuilt by {@link repairPackages}. `updated`
+ * is the time a request that moved `updated` of the meta entry had; the repair keeps the entry
+ * at or after it.
  */
 export async function writeRepairMarker(
   env: Pick<Env, "R2_BUCKET">,
@@ -105,6 +115,7 @@ export async function writeRepairMarker(
   publicUrl: string,
   indexKeys: readonly string[],
   now: Date,
+  options: { updated?: string | undefined } = {},
 ): Promise<string> {
   const marker: RepairMarker = {
     eco,
@@ -112,6 +123,7 @@ export async function writeRepairMarker(
     publicUrl,
     indexKeys: [...indexKeys],
     at: rfc3339(now),
+    ...(options.updated === undefined ? {} : { updated: options.updated }),
   };
   const key = `${REPAIR_PREFIX}${eco}/${encodePackageName(name)}/${crypto.randomUUID()}.json`;
   await env.R2_BUCKET.put(key, JSON.stringify(marker), {
@@ -158,7 +170,14 @@ export async function settlePackage(
   // Sticky across rounds: a write of an earlier round may be stale whatever a later one does.
   let wrote = false;
   // The newest `updated` of a meta entry removed by an earlier round.
-  let floor: string | undefined;
+  let floor: string | undefined = options.notBefore;
+  // The time a repair must restore: that of this request when it means to move `updated`, and
+  // whatever an earlier failed mutation or a removed entry had.
+  const markerUpdated = (): string | undefined =>
+    [options.touch ? rfc3339(now) : undefined, options.notBefore, floor]
+      .filter((t) => t !== undefined)
+      .sort()
+      .pop();
   try {
     for (let round = 0; round < ROUNDS; round++) {
       const listed = await listManifestsWithFingerprint(env, eco, name, adapter.compareVersions);
@@ -248,7 +267,9 @@ export async function settlePackage(
     const useless = err instanceof InvalidManifestError;
     if (wrote || (mode === "always" && !useless)) {
       try {
-        const key = await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now);
+        const key = await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now, {
+          updated: markerUpdated(),
+        });
         options.onMarker?.(key);
       } catch {
         // Best effort: the original error is the one to report.
@@ -257,7 +278,9 @@ export async function settlePackage(
     throw err;
   }
   try {
-    const key = await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now);
+    const key = await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now, {
+      updated: markerUpdated(),
+    });
     options.onMarker?.(key);
   } catch {
     // Best effort, as for any other failure.
@@ -462,6 +485,12 @@ async function repairPage(
         deps: "all",
         touch: false,
         indexKeys: [...new Set(markers.flatMap((m) => m.indexKeys))],
+        // A failed mutation's time, carried by the markers, is a floor for `updated`.
+        notBefore: markers
+          .map((m) => m.updated)
+          .filter((t) => t !== undefined)
+          .sort()
+          .pop(),
         onMarker: () => {
           fresh = true;
         },

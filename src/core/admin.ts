@@ -126,7 +126,9 @@ async function markBestEffort(
   now: Date,
 ): Promise<void> {
   try {
-    await writeRepairMarker(env, eco, name, publicUrl, indexKeys, now);
+    await writeRepairMarker(env, eco, name, publicUrl, indexKeys, now, {
+      updated: rfc3339(now),
+    });
   } catch {
     // Best effort.
   }
@@ -228,7 +230,10 @@ export async function deleteVersion(
   // that dies mid-request; the hourly repair may consume it while this request still runs, so
   // a failure leaves a fresh marker as well (duplicates are harmless).
   const indexKeys = indexKeysOf(adapter, name, manifest, publicUrl);
-  const markerKey = await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now);
+  // The request moves `updated` of the meta entry, so the marker carries that time.
+  const markerKey = await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now, {
+    updated: rfc3339(now),
+  });
   try {
     await deleteVersionObjects(env, adapter.eco, name, version);
   } catch (err) {
@@ -264,7 +269,9 @@ export async function deletePackage(
   // As in deleteVersion: the marker precedes the destructive step, and a failure adds one.
   const markerKey =
     manifests.length > 0
-      ? await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now)
+      ? await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now, {
+          updated: rfc3339(now),
+        })
       : undefined;
   try {
     for (const m of manifests) await deleteVersionObjects(env, adapter.eco, name, m.version);
