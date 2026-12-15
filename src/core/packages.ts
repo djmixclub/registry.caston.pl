@@ -21,10 +21,13 @@ import {
 } from "./closure";
 import { ValidationError } from "./errors";
 import { compileGrants, type CompiledGrants, type Grant } from "./grants";
+import { ownsManifest } from "./identity";
 import { withPublicGrants } from "./public";
 import {
   listManifests,
+  encodePackageName,
   listVersionNames,
+  mayShareKeys,
   readManifest,
   readPackagesMeta,
   type DepsGraph,
@@ -270,7 +273,10 @@ async function packageView(
   identity: AccessIdentity,
   name: string,
 ): Promise<PackageView> {
-  const manifests = await listManifests(env, adapter.eco, name, adapter.compareVersions);
+  // Manifests under the same R2 keys that belong to another package (an alias) are not its own.
+  const manifests = (await listManifests(env, adapter.eco, name, adapter.compareVersions)).filter(
+    (m) => ownsManifest(adapter, name, m),
+  );
   const listing = compileListing(identity, adapter);
   const visible = visibleManifests(identity, listing, manifests);
   const view: PackageView = {
@@ -340,6 +346,11 @@ export async function getPackage(
   return view;
 }
 
+/** Whether another package's keys may be this package's (see `mayShareKeys`). */
+function mayShare(adapter: Adapter, name: string): boolean {
+  return mayShareKeys(adapter.eco, encodePackageName(name));
+}
+
 /**
  * The packages of the home page and the admin's list, without their manifests: `admin` sees
  * every package, `read` those with a version its explicit grants cover. A package whose entry in
@@ -370,8 +381,23 @@ export async function listPackageSummaries(
         const entry = meta[adapter.eco][name];
         const stored = entry?.names;
         // An entry from an older release has no version numbers: read them from the bucket.
-        const all =
-          stored ?? (await listVersionNames(env, adapter.eco, name, adapter.compareVersions));
+        // Keys encode `/` as `__`, so in a slash-named ecosystem a name with `_` can share its
+        // prefix with another package: only the manifests that name this package count, which
+        // costs reading them. Any other prefix belongs to one package, and listing it is enough.
+        let owned: Manifest[] | undefined;
+        let all = stored;
+        if (all === undefined && mayShare(adapter, name)) {
+          try {
+            const listed = await listManifests(env, adapter.eco, name, adapter.compareVersions);
+            owned = listed.filter((m) => ownsManifest(adapter, name, m));
+            all = owned.map((m) => m.version);
+          } catch {
+            // A display path: a manifest whose body cannot be read must not fail the whole
+            // list. Fall back to the version names and the guarded read of the top manifest.
+            owned = undefined;
+          }
+        }
+        all ??= await listVersionNames(env, adapter.eco, name, adapter.compareVersions);
         const versions = admin ? [...all] : all.filter((version) => listing.allows(name, version));
         const top = versions[versions.length - 1];
         if (top === undefined) return null;
@@ -381,7 +407,18 @@ export async function listPackageSummaries(
           listed = entry.display ?? name;
           yanked = entry.latestYanked ?? false;
         } else {
-          const manifest = await readManifest(env, adapter.eco, name, top);
+          let manifest = owned?.find((m) => m.version === top) ?? null;
+          if (owned === undefined) {
+            try {
+              manifest = await readManifest(env, adapter.eco, name, top);
+            } catch {
+              // A display path: a body that cannot be read leaves the package listed with its
+              // fallback data, as a missing manifest does, instead of failing the whole list.
+              manifest = null;
+            }
+            // A manifest of another package under a shared prefix is as good as missing.
+            if (manifest !== null && !ownsManifest(adapter, name, manifest, top)) manifest = null;
+          }
           if (manifest !== null) listed = listedName(adapter, name, [manifest]);
           yanked = manifest?.yanked ?? false;
         }

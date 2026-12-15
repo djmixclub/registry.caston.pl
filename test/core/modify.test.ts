@@ -9,7 +9,7 @@ const grant = (versions: string, name = "acme/*"): Grant => ({
   package: name,
   versions,
 });
-const op = (kind: "yank" | "delete", version?: string, name = "acme/sdk") => ({
+const op = (kind: "yank" | "unyank" | "delete", version?: string, name = "acme/sdk") => ({
   op: kind,
   eco: "composer" as const,
   package: name,
@@ -32,6 +32,17 @@ describe("mayModify", () => {
     expect(mayModify(env, ["delete"], g, op("yank", "1.0.0"))).toBe(false);
     expect(mayModify(env, ["delete"], g, op("delete", "1.0.0", "acme/sdk"))).toBe(false);
     expect(mayModify(env, ["delete"], g, op("delete", "1.0.0", "other/x"))).toBe(true);
+  });
+
+  it("lets the yank role and its grants unyank, and nothing else", () => {
+    const g = grants({ yank: [grant("1.*")], delete: [grant("*")] });
+    expect(mayModify(env, ["yank"], g, op("unyank", "1.2.0"))).toBe(true);
+    expect(mayModify(env, ["yank"], g, op("unyank", "2.0.0"))).toBe(false);
+    expect(mayModify(env, ["yank"], g, op("unyank", "1.2.0", "other/x"))).toBe(false);
+    // Only the delete role: no unyank, whatever its grants say.
+    expect(mayModify(env, ["delete"], g, op("unyank", "1.2.0"))).toBe(false);
+    expect(mayModify(env, ["read"], g, op("unyank", "1.2.0"))).toBe(false);
+    expect(mayModify(env, ["admin"], emptyGrants(), op("unyank", "1.2.0"))).toBe(true);
   });
 
   it("ignores the grants of a role the secret may not use", () => {
@@ -119,5 +130,38 @@ describe("identityMayModify", () => {
         op("yank", "1.0.0"),
       ),
     ).toBe(true);
+  });
+
+  const unyank = {
+    op: "unyank" as const,
+    eco: "composer" as const,
+    package: "acme/lib",
+    version: "2.0.0",
+  };
+
+  it("checks the current grants of an unyank login token, not only its approved operation", () => {
+    const identity = (versions: string) => ({
+      roles: ["yank"] as Kind[],
+      grants: grants({ yank: [grant(versions)] }),
+      ops: [unyank],
+    });
+    expect(identityMayModify(env, identity("1.*"), unyank)).toBe(false);
+    expect(identityMayModify(env, identity("2.*"), unyank)).toBe(true);
+  });
+
+  it("checks a whole-package delete token against grants for all versions", () => {
+    const identity = (versions: string) => ({
+      roles: ["delete"] as Kind[],
+      grants: grants({ delete: [grant(versions)] }),
+      ops: [{ op: "delete" as const, eco: "composer" as const, package: "acme/lib" }],
+    });
+    const target = { op: "delete" as const, eco: "composer" as const, package: "acme/lib" };
+    expect(identityMayModify(env, identity("1.*"), target)).toBe(false);
+    expect(identityMayModify(env, identity("*"), target)).toBe(true);
+  });
+
+  it("lets a token carrying admin do anything", () => {
+    const identity = { roles: ["admin"] as Kind[], grants: emptyGrants(), ops: [unyank] };
+    expect(identityMayModify(env, identity, unyank)).toBe(true);
   });
 });
