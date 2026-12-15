@@ -269,7 +269,12 @@ async function checkAppend(env: PublishEnv, m: Manifest, now: Date): Promise<Man
  * key, so `@a/b__c` and `@a__b/c` share theirs. Only an encoded name in which `__` occurs at
  * more than one position can be decoded in more than one way (see `mayShareKeys`); every
  * other name owns its keys, and ecosystems whose names have no `/` are not encoded at all,
- * so only the names that can collide pay for the listing and the read.
+ * so only the names that can collide pay for the listing and the reads.
+ *
+ * Every manifest under the prefix is looked at, and a single one that does not belong to the
+ * name refuses it: legacy data may hold both packages, and the outcome must not depend on which
+ * version key sorts first. A body that is not JSON is skipped; one that cannot be read fails the
+ * check (like `readJson`) instead of letting it pass.
  */
 async function checkKeysUnshared(env: PublishEnv, m: Manifest): Promise<void> {
   if (!mayShareKeys(m.eco, encodePackageName(m.name))) return;
@@ -282,9 +287,10 @@ async function checkKeysUnshared(env: PublishEnv, m: Manifest): Promise<void> {
       if (rest.length !== 2 || rest[1] !== "manifest.json") continue;
       const object = await env.R2_BUCKET.get(key);
       if (object === null) continue;
+      const text = await object.text();
       let value: unknown;
       try {
-        value = JSON.parse(await object.text());
+        value = JSON.parse(text);
       } catch {
         continue;
       }
@@ -294,7 +300,6 @@ async function checkKeysUnshared(env: PublishEnv, m: Manifest): Promise<void> {
           "This name shares its storage keys with another package; publish under another name.",
         );
       }
-      return;
     }
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor !== undefined);
@@ -697,9 +702,8 @@ export async function commit(
       yanked: false,
     };
     // `init` checked this too, but another package may have taken the shared keys since (or
-    // the upload outlived the check). Like the check at `init`, this looks at the first
-    // manifest only: a mix of owned and foreign manifests exists only as legacy data, and the
-    // owner's rebuild writes its index regardless, so its publish is served either way.
+    // the upload outlived the check). Like the check at `init`, it refuses the name as soon as
+    // any manifest under the prefix belongs to another package.
     if (!meta.append) await checkKeysUnshared(env, parsed);
     try {
       await writeManifest(env, fresh);

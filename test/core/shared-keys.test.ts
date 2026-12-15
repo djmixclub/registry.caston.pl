@@ -223,3 +223,50 @@ describe("init for a name that cannot share its keys", () => {
     expect(calls).toEqual([]);
   });
 });
+
+describe("init for a name whose shared keys hold legacy data", () => {
+  const publisher = identityOf("ci", "publish", [{ eco: "npm", package: "*", versions: "*" }]);
+
+  function initOf(name: string, version: string, bucket?: R2Bucket): Promise<unknown> {
+    return init(
+      bucket === undefined ? env : { ...env, R2_BUCKET: bucket },
+      publisher,
+      {
+        eco: "npm",
+        name,
+        version,
+        files: [{ name: "c.tgz", size: 3, sha256: "a".repeat(64) }],
+        manifest: { name, version },
+      },
+      T0,
+    );
+  }
+
+  it("(f) refuses even when its own manifest sorts first", async () => {
+    const { a, b } = pair(6);
+    await seed(a, "1.0.0");
+    await seed(b, "2.0.0");
+    await expect(initOf(a, "3.0.0")).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(initOf(b, "3.0.0")).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("(g) fails instead of passing when a manifest body cannot be read", async () => {
+    const { a } = pair(7);
+    await seed(a, "1.0.0");
+    const broken = manifestKey("npm", a, "1.0.0");
+    const bucket = new Proxy(env.R2_BUCKET, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          const result: unknown = await (value as (...a: unknown[]) => unknown).apply(target, args);
+          if (prop === "get" && args[0] === broken && result !== null) {
+            return { ...(result as object), text: () => Promise.reject(new Error("body")) };
+          }
+          return result;
+        };
+      },
+    });
+    await expect(initOf(a, "2.0.0", bucket)).rejects.toThrow("body");
+  });
+});
