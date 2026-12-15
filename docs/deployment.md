@@ -864,13 +864,14 @@ node scripts/bump-version.mjs --current           # the current version
 The registry is designed to run on the free plan for a small team. These are the limits that
 matter (as of this release; check Cloudflare's current pricing pages):
 
-| Resource              | Free plan                                            | What uses it                                                                     |
-| --------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
-| **Worker requests**   | **100,000 a day**                                    | every request that reaches the Worker (below); this is the limit you reach first |
-| KV reads              | 100,000 a day                                        | credential lookups, mostly absorbed by a 60-second cache in each Worker isolate  |
-| KV writes and deletes | 1,000 a day each                                     | credential changes in the panel, the hourly cleanup and migrations (below)       |
-| R2                    | 10 GB, 1 million writes and 10 million reads a month | uploads, downloads and index rebuilds; egress is free                            |
-| CPU time              | 10 ms per request                                    | signature checks and index building; ample for metadata requests                 |
+| Resource              | Free plan                                            | What uses it                                                                                         |
+| --------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **Worker requests**   | **100,000 a day**                                    | every request that reaches the Worker (below); this is the limit you reach first                     |
+| KV reads              | 100,000 a day                                        | credential lookups, mostly absorbed by a 60-second cache in each Worker isolate                      |
+| KV writes and deletes | 1,000 a day each                                     | credential changes in the panel, the hourly cleanup and migrations (below)                           |
+| KV list operations    | 1,000 a day                                          | listing credentials (panel, API, last-admin checks, hourly cleanup, migrations), the first-run check |
+| R2                    | 10 GB, 1 million writes and 10 million reads a month | uploads, downloads and index rebuilds; egress is free                                                |
+| CPU time              | 10 ms per request                                    | signature checks and index building; ample for metadata requests                                     |
 
 **What counts against the 100,000 requests a day.** Every metadata request of a package
 manager (Composer's `packages.json` and one `p2` file per package, npm's packument per package,

@@ -45,7 +45,7 @@ out breaking changes and changes that require a data migration in their own sect
   (`503`, `Retry-After: 5`): while a data migration has not finished, every request except
   `GET /api/v1/version`, the bucket repair (`POST /api/v1/bucket/accept` and
   `POST /admin/bucket/accept`), the panel's sign-out (`POST /logout`), its sign-in
-  (`POST /login`, `GET` and `POST /login/code`) and `GET /` and `GET /admin/packages`, both
+  (`POST /login`, `GET` and `POST /login/code`) and `GET /` and `GET /admin/packages`, all five
   only while a bucket problem exists, and the static files is answered with it, and the hourly cleanup
   skips its run.
 
