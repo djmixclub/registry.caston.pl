@@ -65,6 +65,12 @@ Worker.
 The Worker matches paths on the raw (still percent-encoded) path and decodes each segment
 separately, so `%2F` inside `<name>` never splits the segment.
 
+R2 keys encode `/` in a name as `__`, so a name taken from a path can reach the stored
+manifests of another package (an alias: the generic `acme__x` reaches those of `acme/x`, and the
+npm names `@a__b/c` and `@a/b__c` reach each other's). The endpoints that read or change a package
+check that the stored manifest names the requested package (in its stored form, and the
+version) and answer `404 not_found` for an alias, before they change anything.
+
 ### 1.4 Evaluation order
 
 The Worker processes an `/api/v1` request in this order and answers with the first failure:
@@ -820,9 +826,13 @@ token may administer, otherwise `read` and its grants when it may read, otherwis
 
 A publish login token (2.6) adds `"scopes": [{ "eco", "package", "version" }]`, the only
 versions it may publish. A yank, unyank or delete login token adds `"ops": [{ "op", "eco", "package",
-"version"? }]`, the only operations it may perform; its `roles` are `["admin"]` (or the `yank` /
-`delete` roles of a credential without `admin`), `access` is `{}` and the legacy `kind` is
-`admin` with `grants` `[]`.
+"version"? }]`, the only operations it may perform. Its roles depend on the credential's login
+scope. When the scope includes `admin` (an admin approval), `roles` is `["admin"]`, `access` is
+`{}`, the legacy `kind` is `admin` and `grants` is `[]`. Otherwise (a yank or delete role
+approval) `roles` holds the role its operations need (`["yank"]` for yank and unyank,
+`["delete"]` for delete), `kind` is that role, `grants` are the credential's current grants for
+it, and `access` has that one key, e.g. `{ "yank": [ … ] }`. A client tells the two apart by
+`roles` (or `kind`): `admin` against `yank` / `delete`.
 
 `project` is `[<source>.]<project>` (e.g. `okta.shop-frontend` for a provider-backed
 credential); for an `_:gh.<jwt>` token it is the resolved project name, never `_` (2.5). Grants are returned as stored, with `transitive`; they are `[]` for `admin`.
@@ -1141,7 +1151,9 @@ The Worker runs `head()` on every staged file and compares it with the declarati
 immutability again (for an upload with `append: true`, the rules of 6.4.1), writes the version
 manifest (an append adds its entries to `files` with a conditional write, retried on conflict),
 copies the files to their final keys (computing the adapter's extra digests on the way, see
-below), rebuilds the package index (and npm dist-tags), and deletes the staged files. When the
+below), records its result as pending, writes the computed digests into the manifest, rebuilds
+the package index (and npm dist-tags), records the result as settled, and deletes the staged
+files. When the
 copy fails, the commit deletes its manifest again (an append removes its file entries again) and
 rebuilds the package, because other requests may have indexed the provisional manifest in the
 meantime.
@@ -1236,14 +1248,20 @@ Errors:
 Commit is idempotent: after a successful commit the Worker keeps a small record of the result
 under the upload's staging prefix until the cron removes it (24 hours), and a repeated
 `commit` with the same `uploadId` returns the same `201` body. A client that lost the response
-to `commit` can therefore simply retry it. The record is written once the manifest and the
-files are stored, before the index is rebuilt; when the rebuild fails (`500 internal_error`),
-a repeated `commit` with the same `uploadId` finishes the rebuild and returns the `201` body
-instead of `409 version_exists`. A repeated `commit` that has to finish its rebuild runs the same
-checks as a first commit (role, grants, scopes, and `400 invalid_request` while the ecosystem is
-not enabled), and its result stays unsettled until the rebuild succeeds; a repeat of a settled
-commit checks nothing. The hourly cleanup repairs the index in any case (docs/spec.md,
-Concurrency).
+to `commit` can therefore simply retry it. The record is written as pending once the files are
+promoted, together with the digests computed on the way, before the digests are written into the
+manifest and the index is rebuilt; a failure to write it does not stop the commit. When writing
+the digests into the manifest fails, the commit leaves a repair marker (the hourly cleanup then
+indexes the version, without the digests) and answers the error; when the
+rebuild fails (`500 internal_error`), the result stays pending. A repeated `commit` with the same
+`uploadId` then writes the stored digests into the manifest if they are not there yet, finishes
+the rebuild and returns the `201` body instead of `409 version_exists`. A repeated `commit` that
+has to finish runs the same checks as a first commit (role, grants, scopes, and
+`400 invalid_request` while the ecosystem is not enabled), and its result stays unsettled until
+the rebuild succeeds; a repeat of a settled commit checks nothing. A failure of the final write
+that marks the result settled does not fail the commit: it answers `201` and the result stays
+pending, so a repeat finishes (again) and returns the same body. The hourly cleanup repairs the
+index in any case (docs/spec.md, Concurrency).
 
 ### 6.6 `GET /api/v1/packages`
 
@@ -1356,7 +1374,8 @@ Role `read`, `yank`, `delete` or `admin`. Response `200`: one `Package` object (
 
 Errors: `404 not_found` when the package does not exist or, for `read`, when no version of it
 is covered by an explicit grant (a package reachable only transitively is listed under the
-`dependencies` of its source package instead).
+`dependencies` of its source package instead), and for a name that is an alias of another
+package (1.3).
 
 ### 6.8 `POST /api/v1/packages/<eco>/<name>/<version>/yank`
 
@@ -1383,7 +1402,7 @@ Response `200`: the `PackageVersion` plus `eco` and `name`:
 }
 ```
 
-Errors: `404 not_found` (package or version).
+Errors: `404 not_found` (package or version, also an alias of another package, 1.3).
 
 ### 6.8.1 `POST /api/v1/packages/<eco>/<name>/<version>/unyank`
 
@@ -1413,7 +1432,7 @@ Response `200`: the `PackageVersion` plus `eco` and `name`, as for 6.8:
 }
 ```
 
-Errors: `404 not_found` (package or version) and `403 forbidden`.
+Errors: `404 not_found` (package or version, also an alias of another package, 1.3) and `403 forbidden`.
 
 ### 6.9 `DELETE /api/v1/packages/<eco>/<name>/<version>`
 
@@ -1428,8 +1447,11 @@ Response `200`:
 { "eco": "npm", "name": "@acme/sdk", "version": "2.3.1", "deleted": true }
 ```
 
-Errors: `404 not_found`. After a `500` the version may already be deleted, so repeating the
-request answers `404`; the hourly cleanup completes the rebuild of the index.
+Errors: `404 not_found` (also an alias of another package, 1.3). After a `500` the version may
+already be deleted, so repeating the request answers `404`; the hourly cleanup completes the
+rebuild of the index. The delete's own repair marker is removed on a best-effort basis: the
+request answers `200` once the objects are deleted and the rebuild settled, and the hourly
+cleanup settles and removes a leftover marker.
 
 ### 6.10 `DELETE /api/v1/packages/<eco>/<name>`
 
@@ -1443,8 +1465,9 @@ Response `200`:
 { "eco": "composer", "name": "acme/sdk", "deletedVersions": ["1.2.0", "1.1.0"] }
 ```
 
-Errors: `404 not_found`. After a `500` the versions may already be deleted; the hourly cleanup
-completes the rebuild of the index.
+Errors: `404 not_found` (also when the stored manifests belong to another package, 1.3). After a
+`500` the versions may already be deleted; the hourly cleanup completes the rebuild of the
+index, and a leftover repair marker of a finished delete is settled and removed by it too.
 
 ### 6.11 `POST /api/v1/packages/<eco>/<name>/reindex`
 
@@ -1458,7 +1481,7 @@ Response `200`:
 ```
 
 `manifests` is the number of version manifests the index was built from. Errors:
-`404 not_found` when the package has no manifests.
+`404 not_found` when the package has no manifests or they belong to another package (1.3).
 
 ### 6.11.1 `POST /api/v1/packages/<eco>/<name>/<version>/backfill-digests`
 
@@ -1477,7 +1500,8 @@ Response `200`:
 finished first). The manifest is updated conditionally, preserving a concurrent yank;
 a deleted manifest is never recreated, and a changed publication or file declaration
 aborts the operation. No partial digests are persisted if any file fails verification.
-Errors: `404 not_found` for an unknown version or missing artifact, `409 artifact_mismatch`
+Errors: `404 not_found` for an unknown version, a missing artifact or an alias of another
+package (1.3), `409 artifact_mismatch`
 for a size or SHA-256 mismatch, and `409 version_changed` for a changed declaration.
 
 This endpoint does not rebuild indexes. After processing a package, call `reindex` (6.11),

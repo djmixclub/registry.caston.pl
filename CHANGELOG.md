@@ -38,6 +38,27 @@ out breaking changes and changes that require a data migration in their own sect
 - A yank or unyank that changes nothing writes nothing, and the `updated` time of a package
   never moves backwards when requests overlap, also when one of them removed and re-created the
   package's entry.
+- A package name taken from a path that aliases another package (R2 keys encode `/` as `__`, so
+  the generic `acme__x` reaches the manifests of `acme/x`) answers `404 not_found` on yank, unyank,
+  version delete, package delete, reindex, `backfill-digests`, the package detail, in the panel
+  and on native downloads, because the stored manifest must name the requested package and
+  version. Nothing is changed first.
+- A delete answers success once its objects are deleted and its rebuild settled, even when
+  removing its own repair marker fails; the hourly repair settles and removes a leftover marker.
+- A repair that fails after it started writing, or does not settle, leaves a fresh marker of its
+  own, because a marker it read may belong to a request that finished and removed it meanwhile.
+  The repair rebuilds with the current `PUBLIC_URL`, and uses the URL recorded in the marker only
+  when `PUBLIC_URL` is not set.
+- The `updated` time of a package entry keeps the removed entry's later time also when another
+  request put an identical entry back with an earlier time in between.
+- A `commit` records its result as pending, with the digests it computed, as soon as its files are
+  promoted. When writing the digests into the manifest fails it leaves a repair marker (the
+  version is indexed without them) and a repeat with the same `uploadId` writes them and finishes
+  the rebuild. A failure of the final write of the settled result no longer fails the commit: it
+  answers `201`, and a repeat returns the same body.
+- The documented `whoami` response of a yank, unyank or delete login token now distinguishes an
+  admin approval (`roles` `["admin"]`, `kind` `admin`) from a yank or delete role approval
+  (that role, its current grants and `access` with that one key).
 
 ## [0.5.0] - 2026-11-30
 
