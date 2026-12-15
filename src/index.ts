@@ -4,12 +4,13 @@ import { bucketMismatchError, bucketProblem } from "./core/bucket";
 import { cleanup } from "./core/cron";
 import { ValidationError } from "./core/errors";
 import { errorResponse } from "./core/http";
-import { ensureMigrated } from "./core/migrate";
+import { ensureMigrated, isSchemaCurrent, readSchemaVersion } from "./core/migrate";
 import type { Env } from "./env";
 import { publicUrl } from "./core/config";
 import { readPublicRepositories, repositoryForHost, type PublicRepository } from "./core/public";
 import { handleNative, handlePublic, handlePublicSite, isPublicPath, publicEcoOf } from "./native";
 import { handlePanel, handlePublicSitePanel } from "./panel";
+import { SCHEMA_VERSION } from "./version";
 
 function isApiPath(path: string): boolean {
   return path === API_PREFIX || path.startsWith(`${API_PREFIX}/`);
@@ -93,6 +94,39 @@ function usesBucket(env: Env, url: URL, site: PublicRepository | null): boolean 
   return getAdapter(env, eco) !== null;
 }
 
+/** Seconds a client is told to wait before retrying while the data migrates. */
+const MIGRATION_RETRY_AFTER = "5";
+
+/** A static file at the root (`/app.css`, `/favicon.svg`, …), which needs no data. */
+const STATIC_FILE = /^\/[^/]+\.[A-Za-z0-9]+$/;
+
+/**
+ * Requests answered while the data migrates (docs/api.md, `migration_in_progress`): the version
+ * endpoint, what an admin needs to confirm the bucket (the API call, the panel form, sign-in and
+ * sign-out, and the pages that show the bucket banner, only while the bucket has a problem) and
+ * static files. Nothing of a public repository's host except its static files.
+ */
+function servedWhileMigrating(
+  request: Request,
+  url: URL,
+  site: PublicRepository | null,
+  bucketProblemFound: boolean,
+): boolean {
+  const method = request.method === "HEAD" ? "GET" : request.method;
+  const path = url.pathname;
+  if (method === "GET" && !isApiPath(path) && STATIC_FILE.test(path)) return true;
+  if (site !== null) return false;
+  if (method === "GET" && path === "/api/v1/version") return true;
+  if (method === "POST" && (path === "/api/v1/bucket/accept" || path === "/admin/bucket/accept")) {
+    return true;
+  }
+  if (method === "POST" && (path === "/login" || path === "/login/code" || path === "/logout")) {
+    return true;
+  }
+  if (method === "GET" && path === "/login/code") return true;
+  return bucketProblemFound && method === "GET" && (path === "/" || path === "/admin/packages");
+}
+
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
@@ -113,11 +147,18 @@ export default {
     } catch {
       return errorResponse(new ValidationError("internal_error"), headers);
     }
+    let migrated: boolean;
     if (problem !== null) {
       if (usesBucket(env, url, site)) return errorResponse(bucketMismatchError(problem), headers);
+      // No migration runs in a bucket that is not the installation's own.
+      try {
+        migrated = await isSchemaCurrent(env);
+      } catch {
+        return errorResponse(new ValidationError("internal_error"), headers);
+      }
     } else {
       try {
-        await ensureMigrated(env);
+        migrated = await ensureMigrated(env);
       } catch {
         return errorResponse(
           new ValidationError("internal_error", "Data migration failed; try again later."),
@@ -125,12 +166,21 @@ export default {
         );
       }
     }
+    if (!migrated && !servedWhileMigrating(request, url, site, problem !== null)) {
+      return errorResponse(new ValidationError("migration_in_progress"), {
+        ...headers,
+        "retry-after": MIGRATION_RETRY_AFTER,
+      });
+    }
     return route(request, env, url, (promise) => ctx.waitUntil(promise), site);
   },
 
   async scheduled(controller, env, ctx): Promise<void> {
     // Nothing is cleaned up in a bucket that is not the installation's own.
     if ((await bucketProblem(env)) !== null) return;
+    // Nor while the data is below this Worker's schema: the cleanup would write records in a
+    // shape the migration has not reached yet.
+    if ((await readSchemaVersion(env)) < SCHEMA_VERSION) return;
     ctx.waitUntil(cleanup(env, new Date(controller.scheduledTime)));
   },
 } satisfies ExportedHandler<Env>;

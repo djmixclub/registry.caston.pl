@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { INSTALLATION_ID_KEY } from "../../src/core/bucket";
 import { SCHEMA_VERSION_KEY } from "../../src/core/migrate";
+import { SCHEMA_VERSION } from "../../src/version";
 import { INSTALLATION_MARKER_KEY, PACKAGES_META_KEY } from "../../src/core/storage";
 import { call, credential, ORIGIN, type ErrorBody } from "./helpers";
 
@@ -15,6 +16,8 @@ beforeEach(async () => {
 /** An installation that used another bucket: KV knows an id the bucket does not carry. */
 async function swapBucket(): Promise<void> {
   await env.AUTH.put(INSTALLATION_ID_KEY, "the-old-bucket");
+  // An installation that has an id has been migrated before: the gate lets its requests through.
+  await env.AUTH.put(SCHEMA_VERSION_KEY, String(SCHEMA_VERSION));
 }
 
 async function failure(res: Response): Promise<ErrorBody & { reason?: string }> {
