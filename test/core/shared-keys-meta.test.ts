@@ -5,9 +5,10 @@ import { upgradePackageEntries } from "../../src/core/cron";
 import { listPackageSummaries } from "../../src/core/packages";
 import {
   addPackageToMeta,
+  manifestKey,
   readPackagesMeta,
-  writeManifest,
   rebuildPackagesMeta,
+  writeManifest,
 } from "../../src/core/storage";
 import { identityOf } from "../records";
 
@@ -69,5 +70,38 @@ describe("rebuildPackagesMeta with names that share keys", () => {
     const meta = await rebuildPackagesMeta(env, "npm");
     expect(meta.npm["@y3/b__c"]?.versions).toBe(2);
     expect(meta.npm["@y3__b/c"]?.versions).toBe(1);
+  });
+});
+
+describe("listPackageSummaries when a manifest cannot be read", () => {
+  it("still lists the other packages, and this one with its fallback data", async () => {
+    for (const name of ["y4/bad", "y4/ok"]) {
+      await writeManifest(env, manifestOf("composer", name, "1.0.0"));
+      await addPackageToMeta(env, "composer", name, {
+        versions: 1,
+        updated: "2026-10-01T00:00:00Z",
+      });
+    }
+    const broken = manifestKey("composer", "y4/bad", "1.0.0");
+    const bucket = new Proxy(env.R2_BUCKET, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          const result: unknown = await (value as (...a: unknown[]) => unknown).apply(target, args);
+          if (prop === "get" && args[0] === broken && result !== null) {
+            return { ...(result as object), text: () => Promise.reject(new Error("body")) };
+          }
+          return result;
+        };
+      },
+    });
+    const list = await listPackageSummaries(
+      { ...env, R2_BUCKET: bucket },
+      identityOf("someone", "admin"),
+    );
+    const mine = list.filter((p) => p.name.startsWith("y4/"));
+    expect(mine.map((p) => p.name)).toEqual(["y4/bad", "y4/ok"]);
+    expect(mine[0]?.versions).toEqual([{ version: "1.0.0", yanked: false }]);
   });
 });

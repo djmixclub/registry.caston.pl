@@ -405,7 +405,13 @@ export async function listPackageSummaries(
         } else {
           let manifest = owned?.find((m) => m.version === top) ?? null;
           if (owned === undefined) {
-            manifest = await readManifest(env, adapter.eco, name, top);
+            try {
+              manifest = await readManifest(env, adapter.eco, name, top);
+            } catch {
+              // A display path: a body that cannot be read leaves the package listed with its
+              // fallback data, as a missing manifest does, instead of failing the whole list.
+              manifest = null;
+            }
             // A manifest of another package under a shared prefix is as good as missing.
             if (manifest !== null && !ownsManifest(adapter, name, manifest, top)) manifest = null;
           }
