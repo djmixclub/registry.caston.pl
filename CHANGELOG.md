@@ -28,7 +28,7 @@ out breaking changes and changes that require a data migration in their own sect
 - Migration issues: grants that migration 5 narrowed (still active) or could not convert
   (inactive, taking no part in access) are kept as `migrationIssues` until an admin resolves
   them. The panel shows a "narrowed by migration" badge and an "Inactive grants (need
-  attention)" section ("Replace with…", which writes the replacement and drops the issue in one
+  attention)" section ("Replace", with a "Replace with" versions field, which writes the replacement and drops the issue in one
   step, and "Remove"; only "Remove" for a role the credential no longer holds), "Mark as
   reviewed" for narrowed grants, and a "needs attention" indicator on the credentials list and
   overview, the registries list and each registry heading. The actions are panel form posts

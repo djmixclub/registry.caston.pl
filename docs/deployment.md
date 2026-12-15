@@ -660,7 +660,7 @@ nothing. Both are listed for you:
   was narrowed carries a "narrowed by migration" badge with the reason and the original rule;
   read it and press **Mark as reviewed**, or edit the grant. Under **Inactive grants (need
   attention)** (per role, or per registry) each rule that could not be converted shows the
-  original rule and the reason; use **Replace with…** to enter new versions (required, never
+  original rule and the reason; type new versions in **Replace with** and press **Replace** (required, never
   read as `*` when blank): one write adds the original grant (ecosystem, package,
   `transitive`, `dependency`) with those versions and drops the entry; or **Remove** to drop
   it. For a role the credential no longer holds only **Remove** is offered. These buttons
