@@ -155,11 +155,20 @@ export default {
     } else {
       try {
         migrated = await ensureMigrated(env);
-      } catch {
-        return errorResponse(
-          new ValidationError("internal_error", "Data migration failed; try again later."),
-          headers,
+      } catch (err) {
+        // Only the message: no request data, no secrets.
+        console.error(
+          "Data migration failed:",
+          err instanceof Error ? err.message : "unknown error",
         );
+        // A failed migration is an unfinished one for the routes served meanwhile.
+        if (!servedWhileMigrating(request, url, site, false)) {
+          return errorResponse(
+            new ValidationError("internal_error", "Data migration failed; try again later."),
+            headers,
+          );
+        }
+        migrated = false;
       }
     }
     if (!migrated && !servedWhileMigrating(request, url, site, problem !== null)) {

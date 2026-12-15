@@ -17,6 +17,8 @@ import {
 } from "../../src/core/migrate";
 import { INSTALLATION_MARKER_KEY } from "../../src/core/storage";
 import { SCHEMA_VERSION } from "../../src/version";
+import worker from "../../src/index";
+import type { Env } from "../../src/env";
 import { call, credential, ORIGIN, type ErrorBody } from "./helpers";
 
 const DEFAULT_LIMITS = { ...grantMigrationLimits };
@@ -251,5 +253,43 @@ describe("a bucket problem while migration 5 is pending", () => {
 
     expect((await call("GET", "/api/v1/whoami", { token: admin })).status).toBe(200);
     expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
+  });
+});
+
+describe("a migration that fails", () => {
+  /** Every write to KV throws, as when the daily write quota is exhausted. */
+  function failingWrites(request: Request): Promise<Response> {
+    const broken = {
+      ...env,
+      AUTH: new Proxy(env.AUTH, {
+        get(target, prop) {
+          if (prop === "put") return () => Promise.reject(new Error("KV put limit exceeded"));
+          const member = Reflect.get(target, prop, target) as unknown;
+          return typeof member === "function" ? member.bind(target) : member;
+        },
+      }),
+    } as unknown as Env;
+    return worker.fetch(request as Parameters<typeof worker.fetch>[0], broken, {
+      waitUntil: () => undefined,
+      passThroughOnException: () => undefined,
+    } as unknown as ExecutionContext);
+  }
+
+  it("still serves the exempt routes and answers 500 for the rest", async () => {
+    await downgradeToSchema4();
+
+    const version = await failingWrites(new Request(`${ORIGIN}/api/v1/version`));
+    expect(version.status).toBe(200);
+    const css = await failingWrites(new Request(`${ORIGIN}/app.css`));
+    expect(css.status).toBe(200);
+
+    for (const path of ["/composer/packages.json", "/api/v1/whoami"]) {
+      const res = await failingWrites(new Request(`${ORIGIN}${path}`));
+      expect(res.status, path).toBe(500);
+      expect(await failure(res)).toEqual({
+        error: "internal_error",
+        message: "Data migration failed; try again later.",
+      });
+    }
   });
 });

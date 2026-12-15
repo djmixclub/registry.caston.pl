@@ -118,6 +118,34 @@ describe("runMigrations", () => {
     expect(await env.AUTH.get(MIGRATE_LOCK_KEY)).toBe("someone-else");
   });
 
+  it("runs nothing when another isolate finished before the lock was taken", async () => {
+    const racing = {
+      AUTH: new Proxy(env.AUTH, {
+        get(target, prop) {
+          if (prop === "put") {
+            return async (key: string, value: string, options?: KVNamespacePutOptions) => {
+              await target.put(key, value, options);
+              if (key === MIGRATE_LOCK_KEY) await target.put(SCHEMA_VERSION_KEY, "3");
+            };
+          }
+          const member = Reflect.get(target, prop, target) as unknown;
+          return typeof member === "function" ? member.bind(target) : member;
+        },
+      }),
+      R2_BUCKET: env.R2_BUCKET,
+    } as unknown as typeof env;
+    const { migrations, log } = recorder();
+    expect(await runMigrations(racing, { migrations, target: 3 })).toEqual({
+      status: "current",
+      from: 3,
+      to: 3,
+      ran: [],
+    });
+    expect(log).toEqual([]);
+    expect(await env.AUTH.get(MIGRATE_LOCK_KEY)).toBeNull();
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("3");
+  });
+
   it("keeps the progress of a failing run and releases the lock", async () => {
     const migrations: Migration[] = [
       { to: 1, run: async () => undefined },

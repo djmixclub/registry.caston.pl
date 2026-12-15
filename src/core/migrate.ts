@@ -209,7 +209,9 @@ export interface MigrationResult {
 /**
  * Runs the migrations above the stored schema version up to `target` (default
  * {@link SCHEMA_VERSION}), storing the version after each step. A stored version above the
- * target (an older Worker deployed over newer data) is left alone.
+ * target (an older Worker deployed over newer data) is left alone. The version is read again
+ * once the lock is held: if another isolate finished in between, nothing runs and the result is
+ * `current`.
  */
 export async function runMigrations(
   env: MigrateEnv,
@@ -217,18 +219,21 @@ export async function runMigrations(
 ): Promise<MigrationResult> {
   const migrations = [...(options.migrations ?? MIGRATIONS)].sort((a, b) => a.to - b.to);
   const target = options.target ?? SCHEMA_VERSION;
-  const from = await readSchemaVersion(env);
-  if (from >= target) return { status: "current", from, to: from, ran: [] };
+  const first = await readSchemaVersion(env);
+  if (first >= target) return { status: "current", from: first, to: first, ran: [] };
 
   if ((await env.AUTH.get(MIGRATE_LOCK_KEY)) !== null) {
-    return { status: "locked", from, to: from, ran: [] };
+    return { status: "locked", from: first, to: first, ran: [] };
   }
   const token = crypto.randomUUID();
   await env.AUTH.put(MIGRATE_LOCK_KEY, token, { expirationTtl: MIGRATE_LOCK_TTL });
 
   const ran: number[] = [];
   let incomplete = false;
+  let from: number;
   try {
+    from = await readSchemaVersion(env);
+    if (from >= target) return { status: "current", from, to: from, ran: [] };
     for (const migration of migrations) {
       if (migration.to <= from || migration.to > target) continue;
       if ((await migration.run(env)) === "incomplete") {
