@@ -120,9 +120,15 @@ without any framework or external resource.
     (delete it); a "New credential" form that shows the new token once.
   - _Public_: the grants that open packages to anyone under `/public`, the entry point of
     each ecosystem, and what the public packages depend on, with "Add to public" for what is
-    not public yet (it proposes grants in the shared syntax and adds them in one write).
+    not public yet (per dependency it shows the native constraints, the grant each translates to and the
+    missing versions it covers, warns about versions that stay unavailable, and adds the ticked
+    proposals in one write).
   - _Settings_: the version, the variables and, unless `CHECK_UPDATES` is `false`, whether a
     newer release exists.
+
+  The grant editors (credentials, public registries) show the syntax in hints and a cheat sheet
+  and summarise each stored grant in plain English. Grants that migration 5 narrowed or
+  deactivated are marked "needs attention" and can be marked reviewed, replaced or removed.
 
 ## Compatibility
 

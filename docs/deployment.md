@@ -344,8 +344,9 @@ stable version; prereleases (`1.2.0-beta.1`) are included only when the rule say
 A bare `1.2` or `1.2.3`, `x` wildcards, `^`, `~`, commas and `[1.0,2.0)` are not accepted: the
 panel and the API reject them and say which part is wrong and how to write it. Write the
 operator next to the version (`>=1.2.0`), and separate alternatives with `||`. Deleting a whole
-package needs a `delete` grant that is exactly `*`. The panel has a cheat sheet under every
-grants editor and describes each stored grant in a sentence; the exact rules and the small
+package needs a `delete` grant that is exactly `*`. The panel has a collapsible cheat sheet under every
+grants editor (the table above, five examples of the text form and a note on the default of
+`transitive`) and describes each stored grant in a sentence per clause; the exact rules and the small
 differences between ecosystems (Maven `2.3.1` and `2.3.1.Final`, Composer `rc2` and `rc.2`,
 NuGet's fourth version part) are in the [API contract](api.md#51-grants). In the text form,
 a grant is one line, `eco:package:versions`, for example
@@ -437,12 +438,20 @@ not change.
 - A public grant does not open the package's dependencies (its `transitive` box is off). If a
   public package depends on other packages of this registry, the **Dependencies** section of
   the page lists them with **Add to public**; until they are public too, anonymous installs of
-  that package fail. **Add to public** turns the constraint each dependency declares (in its
-  ecosystem's own syntax, for example `^1.1`) into a proposed grant in the shared syntax
-  (a constraint that cannot be translated is not proposed) and lists the constraints the
-  packages require. The grants are added in one write with `transitive` off and the
-  **dependency** flag on; selecting nothing is an error and adds nothing. Tick `transitive`
-  only if you are sure everything the package depends on may be public.
+  that package fail. For each dependency that is not public yet, **Add to public** shows the
+  constraints the packages declare (in the ecosystem's own syntax, for example `^1.1`), the
+  grant each one translates to in the shared syntax (or why it cannot: "it is not a version
+  requirement the grant syntax can express"; such a constraint is not proposed), and the
+  missing versions each proposal covers. Each proposal has a checkbox, ticked when it covers
+  a missing version; one already granted is marked "already granted". A warning lists the
+  versions that stay unavailable even with every proposal, and updates as you tick boxes.
+  **Add selected** adds the ticked grants in one write with `transitive` off and the
+  **dependency** flag on. The Worker works the proposals out again when you submit, and
+  refuses (`400`, nothing written) a selection that is empty or contains an expression that is
+  no longer a current proposal ("reload the page and select again"); an empty selection never
+  becomes `*`. While the R2 bucket check fails the dependencies cannot be read and there is
+  nothing to add. Tick `transitive` on a grant only if you are sure everything the package
+  depends on may be public.
 - A consumer who installs both private and public packages keeps using its token on the
   private URLs: switch on **Include public packages** for its credential (on by default for
   credentials created in the panel, off for those created through the API) and the public
@@ -650,9 +659,14 @@ nothing. Both are listed for you:
 - In the panel, open each credential's **Grants** tab and the **Public** pages. A grant that
   was narrowed carries a "narrowed by migration" badge with the reason and the original rule;
   read it and press **Mark as reviewed**, or edit the grant. Under **Inactive grants (need
-  attention)** each rule that could not be converted shows the original text and the reason;
-  use **Replace with…** to enter a new version expression (the grant becomes active and the
-  entry disappears), or **Remove** to drop it.
+  attention)** (per role, or per registry) each rule that could not be converted shows the
+  original rule and the reason; use **Replace with…** to enter new versions (required, never
+  read as `*` when blank): one write adds the original grant (ecosystem, package,
+  `transitive`, `dependency`) with those versions and drops the entry; or **Remove** to drop
+  it. For a role the credential no longer holds only **Remove** is offered. These buttons
+  reload the page, so save your other edits in the grants form first. A "needs attention"
+  indicator marks the credentials list and overview, the registries list and each registry
+  heading until nothing is left to review.
 - Through the API, `GET /api/v2/credentials` (and `public-access`, `public-repositories`)
   returns `migrationIssues`; send the corrected grant and the issue id in
   `resolveMigrationIssues` to fix one ([API contract](api.md#54-migration-issues)).

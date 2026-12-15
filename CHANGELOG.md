@@ -28,7 +28,19 @@ out breaking changes and changes that require a data migration in their own sect
 - Migration issues: grants that migration 5 narrowed (still active) or could not convert
   (inactive, taking no part in access) are kept as `migrationIssues` until an admin resolves
   them. The panel shows a "narrowed by migration" badge and an "Inactive grants (need
-  attention)" section, a syntax cheat sheet and a plain-English summary of each grant.
+  attention)" section ("Replace with…", which writes the replacement and drops the issue in one
+  step, and "Remove"; only "Remove" for a role the credential no longer holds), "Mark as
+  reviewed" for narrowed grants, and a "needs attention" indicator on the credentials list and
+  overview, the registries list and each registry heading. The actions are panel form posts
+  (`/admin/credentials/<project>/grant-issues/<id>`, `/admin/public/grant-issues/<id>`,
+  `/admin/public/repositories/<id>/grant-issues/<issue>`) with the admin session and the
+  same-origin check.
+- Grant editors of the panel (credentials, the default public registry, public repositories):
+  hints and placeholders in the shared syntax, a collapsible cheat sheet (syntax table, shorthand
+  examples, the default of `transitive`), a wider versions field, and under each stored grant a
+  plain-English summary of its clauses that is replaced by "Versions edited: save to see what
+  they cover." while the versions are edited. Switching between rows and text keeps full
+  expressions, and every grants list of a form is converted on submit.
 - The error codes `gone` (`410`, with `details.replacement`) and `migration_in_progress`
   (`503`, `Retry-After: 5`): while a data migration has not finished, every request except
   `GET /api/v1/version`, the bucket repair (`POST /api/v1/bucket/accept` and
@@ -46,9 +58,13 @@ out breaking changes and changes that require a data migration in their own sect
   selectors, and is no longer used for grants. Deleting a whole package still needs a grant
   that is exactly `*`.
 - "Add to public" translates the dependency constraints into grants of the shared syntax with
-  the adapter, validates the selected proposals again and adds them in one write
-  (`transitive: false`, `dependency: true`); an empty selection is an error and writes
-  nothing, never a `*` grant.
+  the adapter and shows, per dependency, the constraints, the grant each becomes (or why it
+  cannot), the missing versions each proposal covers, "already granted" entries, a warning for
+  versions that stay unavailable and a live warning as boxes are ticked. "Add selected"
+  recomputes the proposals on the server and accepts only current proposals (or ones already
+  granted, which are skipped); anything else is `400` "reload the page and select again" and an
+  empty selection is `400`, never a `*` grant. One write adds them (`transitive: false`,
+  `dependency: true`). No add forms are offered while the bucket check fails.
 - A yank or delete approved with a login token re-checks the credential's current grants when
   it runs; an admin still passes.
 - The transitive closure cache key includes the schema version and a hash of the transitive
