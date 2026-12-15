@@ -261,10 +261,14 @@ export async function deletePackage(
 ): Promise<{ eco: Eco; name: string; deletedVersions: string[] }> {
   const adapter = requireAdapter(env, eco);
   const name = storedName(adapter, rawName);
-  const manifests = await listManifests(env, adapter.eco, name, adapter.compareVersions);
+  // Another package may share the keys (`@a/b__c`, `@a__b/c`): only this package's own
+  // manifests are deleted, and the other's versions and files stay. A pure alias owns none and
+  // has no meta entry, so it is not found.
+  const manifests = (await listManifests(env, adapter.eco, name, adapter.compareVersions)).filter(
+    (m) => ownsManifest(adapter, name, m),
+  );
   const listed = Object.hasOwn((await readPackagesMeta(env))[adapter.eco], name);
   if (manifests.length === 0 && !listed) throw notFound("Package not found.");
-  if (!manifests.every((m) => ownsManifest(adapter, name, m))) throw notFound("Package not found.");
   const indexKeys = manifests.flatMap((m) => indexKeysOf(adapter, name, m, publicUrl));
   // As in deleteVersion: the marker precedes the destructive step, and a failure adds one.
   const markerKey =

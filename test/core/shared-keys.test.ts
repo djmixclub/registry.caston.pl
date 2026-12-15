@@ -1,10 +1,16 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { Manifest } from "../../src/adapters/types";
-import { deleteVersion, reindex, yank } from "../../src/core/admin";
+import { deletePackage, deleteVersion, reindex, yank } from "../../src/core/admin";
 import { ValidationError } from "../../src/core/errors";
 import { commit, init } from "../../src/core/publish";
-import { fileKey, manifestKey, stagingKey, writeManifest } from "../../src/core/storage";
+import {
+  fileKey,
+  manifestKey,
+  readPackagesMeta,
+  stagingKey,
+  writeManifest,
+} from "../../src/core/storage";
 import { call, credential, sha256Hex } from "../integration/helpers";
 import { identityOf } from "../records";
 
@@ -124,5 +130,25 @@ describe("commit with keys that another package took after init", () => {
     expect(code).toBe("invalid_request");
     expect(await env.R2_BUCKET.head(manifestKey("npm", b, "2.0.0"))).toBeNull();
     expect(await env.R2_BUCKET.head(fileKey("npm", b, "2.0.0", "c-2.0.0.tgz"))).toBeNull();
+  });
+});
+
+describe("deletePackage with keys shared with another package", () => {
+  it("(d) deletes only its own versions and leaves the other package served", async () => {
+    const { a, b } = pair(4);
+    await coexist(a, b, ["1.0.0", "2.0.0"], ["3.0.0"]);
+
+    const res = await deletePackage(env, "npm", a, BASE, T1);
+
+    expect(res.deletedVersions.sort()).toEqual(["1.0.0", "2.0.0"]);
+    expect(await env.R2_BUCKET.head(manifestKey("npm", a, "1.0.0"))).toBeNull();
+    expect(await env.R2_BUCKET.head(fileKey("npm", a, "2.0.0", "b__c-2.0.0.tgz"))).toBeNull();
+    expect(await env.R2_BUCKET.head(manifestKey("npm", b, "3.0.0"))).not.toBeNull();
+    expect(await env.R2_BUCKET.head(fileKey("npm", b, "3.0.0", "c-3.0.0.tgz"))).not.toBeNull();
+    expect(await served(b)).toEqual(["3.0.0"]);
+    expect(await served(a)).toBe(404);
+    const meta = await readPackagesMeta(env);
+    expect(Object.keys(meta.npm)).toContain(b);
+    expect(Object.keys(meta.npm)).not.toContain(a);
   });
 });
