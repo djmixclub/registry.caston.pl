@@ -1474,7 +1474,7 @@ Role `delete` (with a `delete` grant for the package that covers all versions, `
 5.1) or `admin`; `403 forbidden` otherwise. No body. Deletes every version, the package's
 indexes and its entry in `_meta/packages.json`. When another package's manifests share the
 storage keys (1.3), only this package's versions are deleted and the shared index files go to
-the other package. Confirmation (typing the name) is the client's responsibility.
+another package under the keys. Confirmation (typing the name) is the client's responsibility.
 
 Response `200`:
 
@@ -1482,8 +1482,9 @@ Response `200`:
 { "eco": "composer", "name": "acme/sdk", "deletedVersions": ["1.2.0", "1.1.0"] }
 ```
 
-Errors: `404 not_found` (also when none of the stored manifests belongs to the package, 1.3).
-After a `500` the versions may already be deleted; the hourly cleanup completes the rebuild of the
+Errors: `404 not_found` when the package has neither manifests of its own (manifests of another
+package under the same keys do not count, 1.3) nor an entry in `_meta/packages.json`. After a
+`500` the versions may already be deleted; the hourly cleanup completes the rebuild of the
 index, and a leftover repair marker of a finished delete is settled and removed by it too.
 
 ### 6.11 `POST /api/v1/packages/<eco>/<name>/reindex`

@@ -26,12 +26,13 @@ out breaking changes and changes that require a data migration in their own sect
   Where both packages are stored (from before, or by first publishes of both at the same time),
   a rebuild, a package delete, the package list and the rebuilt `_meta/packages.json` use only
   each package's own manifests. The shared index files are written by the package rebuilt last,
-  handed to the other package when one has no versions left, and never deleted while another
-  package's manifest is present. An npm packument and version document are served only for the
-  package they name (`404` otherwise).
+  handed to another of the packages when one has no versions left, and never deleted while
+  another package's manifest is present. An npm packument and version document are served only
+  for the package they name (`404` otherwise).
 - A stored JSON object whose body cannot be read is an error (`500`), no longer a missing
   object, so a repeated commit answers `500` and keeps its result pending; only a body that is
-  not JSON counts as missing or invalid.
+  not JSON counts as missing or invalid. The package list still shows such a package, and the
+  hourly staging cleanup leaves such an upload to a later run.
 - A rebuild round waits for all its index writes before it reports a failure, so no write lands
   after its repair marker is written.
 - The hourly repair handles the queue package by package and stores its cursor before each
@@ -39,8 +40,9 @@ out breaking changes and changes that require a data migration in their own sect
   Free) is skipped by the next run instead of blocking the queue. It stops starting packages
   after a soft budget of 500 R2 operations.
 - A repair marker carries the time of a request that meant to move the `updated` of a package's
-  entry (commit, yank or unyank that changed the flag, delete, reindex). The repair never
-  leaves the entry earlier than that, even when the rebuilt entry is otherwise identical.
+  entry (commit, yank or unyank that changed the flag, the rebuild after a delete, reindex). The
+  repair never leaves the entry earlier than that, even when the rebuilt entry is otherwise
+  identical.
 - Overlapping publish, yank, unyank, delete and reindex requests on one package can no longer
   leave its index, dependency graph or `_meta/packages.json` entry out of date. Each request
   checks after its writes that the manifests it built from are still the stored ones (by their
