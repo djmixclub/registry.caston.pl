@@ -758,6 +758,48 @@ describe("migration 5", () => {
     expect(await dump()).toEqual(uninterrupted);
   });
 
+  // The Nth `AUTH.put` of the first run fails once: 1 is the lock, then the records and cursor
+  // puts of the pages (pageSize 3), the last ones the public-access and repositories puts.
+  it.each([1, 2, 3, 5, 8, 11, 13, 17, 21])(
+    "resumes to the uninterrupted result after the KV put number %i failed",
+    async (n) => {
+      grantMigrationLimits.pageSize = 3;
+      await seedRaw(rawSeed());
+      expect(await runUntilDone(env)).toEqual(["migrated"]);
+      const uninterrupted = await dump();
+
+      await seedRaw(rawSeed());
+      let puts = 0;
+      const failing = new Proxy(env.AUTH, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target) as unknown;
+          if (typeof value !== "function") return value;
+          if (prop === "put") {
+            return (...args: unknown[]) => {
+              if (++puts === n) return Promise.reject(new Error("KV write failed"));
+              return (value as (...a: unknown[]) => Promise<void>).apply(target, args);
+            };
+          }
+          return (value as (...a: unknown[]) => unknown).bind(target);
+        },
+      });
+      clearCredentialCache();
+      await expect(runMigrations({ ...env, AUTH: failing } as typeof env)).rejects.toThrow(
+        "KV write failed",
+      );
+      expect(puts).toBeGreaterThanOrEqual(n);
+      expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("4");
+      // The run releases its own lock; a crashed isolate would leave it until its TTL expires,
+      // which is simulated by deleting it (a held lock makes runMigrations answer "locked").
+      await env.AUTH.delete(MIGRATE_LOCK_KEY);
+
+      await runUntilDone(env);
+      expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
+      expect(await env.AUTH.get(GRANT_MIGRATION_CURSOR_KEY)).toBeNull();
+      expect(await dump()).toEqual(uninterrupted);
+    },
+  );
+
   it("drops a saved cursor the KV list rejects and restarts the listing", async () => {
     await seedRaw(rawSeed());
     await env.AUTH.put(GRANT_MIGRATION_CURSOR_KEY, "stale-cursor");
