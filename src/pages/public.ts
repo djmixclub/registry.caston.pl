@@ -38,9 +38,9 @@ export function repositoryHref(id: string): string {
   return `${REPOSITORIES_ACTION}/${encodeURIComponent(id)}`;
 }
 
-/** `/api/v1/public-repositories/<id>`. */
+/** `/api/v2/public-repositories/<id>`. */
 function repositoryApi(id: string): string {
-  return `/api/v1/public-repositories/${encodeURIComponent(id)}`;
+  return `/api/v2/public-repositories/${encodeURIComponent(id)}`;
 }
 
 /** A dependency of the public versions with the constraints "Add to public" offers. */
@@ -381,7 +381,7 @@ export function publicRegistryPage(ctx: PageContext, data: RegistryPageData): st
     data.notice === undefined ? "" : markup`<p class="notice" role="status">${data.notice}</p>`;
   const target: GrantsTarget =
     repository === undefined
-      ? { method: "PUT", url: "/api/v1/public-access", next: href }
+      ? { method: "PUT", url: "/api/v2/public-access", next: href }
       : { method: "PATCH", url: repositoryApi(repository.id), next: href };
   const rows = { ecosystems: data.ecosystems, grants: data.grants };
   let body: SafeHtml;
@@ -405,7 +405,7 @@ ${dependencies(data, repository === undefined ? ADD_PUBLIC_ACTION : `${href}/add
               title: "Remove all grants",
               text: "Turns the default registry off: nothing is served under /public any more, and its packages leave the lists of credentials with “Include public packages” unless another public registry opens them. The other public registries stay.",
               method: "DELETE",
-              url: "/api/v1/public-access",
+              url: "/api/v2/public-access",
               name: "default",
               button: "Turn off",
               next: `${REGISTRIES_HREF}?notice=off`,

@@ -19,7 +19,15 @@ import {
   type Kind,
 } from "../core/auth";
 import type { Grant } from "../core/grants";
-import { apiPath, awaitsPin, credentialHref, dangerZone, isActiveAt, secretSummary } from "./admin";
+import {
+  apiPath,
+  apiPathV2,
+  awaitsPin,
+  credentialHref,
+  dangerZone,
+  isActiveAt,
+  secretSummary,
+} from "./admin";
 import { breadcrumbs, day, ECO_NAMES, plural } from "./catalog";
 import {
   attr,
@@ -551,7 +559,7 @@ function includePublicToggle(checked: boolean, hidden = false): SafeHtml {
 
 function grantsSection(credential: Credential, ecosystems: readonly Eco[]): SafeHtml {
   const { project } = credential;
-  const url = apiPath("credentials", project);
+  const url = apiPathV2("credentials", project);
   const forms = GRANT_ROLES.filter((role) => credential.roles.includes(role)).map(
     (role) => markup`<h3 id="${role}-grants">${grantsHeading(role)}</h3>
 <form class="box" data-api-form="grants" data-api-method="PATCH" data-api-url="${url}" data-grants-field="${role}_grants">
@@ -800,7 +808,7 @@ ${isAdminOnly(credential) ? "" : grantTemplate(ecosystems)}`;
         title: "Delete this credential",
         text: "All its tokens and GitHub Actions secrets stop working at once. The last admin credential cannot be deleted.",
         method: "DELETE",
-        url: apiPath("credentials", project),
+        url: apiPathV2("credentials", project),
         name: project,
         button: "Delete credential",
         next: "/admin/credentials",

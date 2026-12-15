@@ -17,7 +17,7 @@ let yanker = "";
 let deleter = "";
 
 async function create(body: Record<string, unknown>): Promise<Response> {
-  return call("POST", "/api/v1/credentials", { token: admin, body });
+  return call("POST", "/api/v2/credentials", { token: admin, body });
 }
 
 const yankUrl = (name: string, version: string) =>
@@ -123,8 +123,8 @@ describe("yank with the yank role", () => {
       ["DELETE", versionUrl("acme/one", "1.0.0")],
       ["DELETE", packageUrl("acme/one")],
       ["POST", `${packageUrl("acme/one")}/reindex`, {}],
-      ["GET", "/api/v1/credentials"],
-      ["POST", "/api/v1/credentials", { project: "x", kind: "read" }],
+      ["GET", "/api/v2/credentials"],
+      ["POST", "/api/v2/credentials", { project: "x", kind: "read" }],
       ["POST", "/api/v1/publish/init", {}],
     ];
     for (const [method, path, body] of denied) {
@@ -209,7 +209,7 @@ describe("listing for yank and delete credentials", () => {
 
 describe("editing the roles of a credential", () => {
   it("replaces the grants of one role without touching the others", async () => {
-    const res = await call("PATCH", "/api/v1/credentials/cleaner", {
+    const res = await call("PATCH", "/api/v2/credentials/cleaner", {
       token: admin,
       body: { yank_grants: [{ eco: "composer", package: "other/*", versions: "*" }] },
     });
@@ -228,7 +228,7 @@ describe("editing the roles of a credential", () => {
       secret: null,
     });
     expect(created.status).toBe(201);
-    const res = await call("PATCH", "/api/v1/credentials/to-trim", {
+    const res = await call("PATCH", "/api/v2/credentials/to-trim", {
       token: admin,
       body: { roles: ["read"] },
     });

@@ -370,7 +370,7 @@ describe("public access and public repositories", () => {
   });
 
   it("refuses native syntax and explains the clause", async () => {
-    const res = await call("PUT", "/api/v1/public-access", {
+    const res = await call("PUT", "/api/v2/public-access", {
       token: admin,
       body: { grants: [{ eco: "npm", package: PRE, versions: "1.* || ^2.0" }] },
     });
@@ -381,7 +381,7 @@ describe("public access and public repositories", () => {
   });
 
   it("serves a public repository on its own host with its own expression", async () => {
-    const created = await call("POST", "/api/v1/public-repositories", {
+    const created = await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: {
         id: "pre-site",

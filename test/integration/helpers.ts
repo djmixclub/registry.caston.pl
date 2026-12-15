@@ -145,6 +145,6 @@ export async function publishFiles(
 
 /** Replaces the public grants through the API (docs/api.md 6.25) with an admin token. */
 export async function setPublicGrants(admin: string, grants: unknown[]): Promise<void> {
-  const res = await call("PUT", "/api/v1/public-access", { token: admin, body: { grants } });
-  if (res.status !== 200) throw new Error(`PUT /api/v1/public-access answered ${res.status}`);
+  const res = await call("PUT", "/api/v2/public-access", { token: admin, body: { grants } });
+  if (res.status !== 200) throw new Error(`PUT /api/v2/public-access answered ${res.status}`);
 }

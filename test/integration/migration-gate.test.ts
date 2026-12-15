@@ -124,6 +124,20 @@ describe("while migration 5 is incomplete", () => {
     expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("4");
   });
 
+  it("answers /api/v2 with 503, Retry-After and X-Min-Client-Version too", async () => {
+    for (const [method, path] of [
+      ["GET", "/api/v2/credentials"],
+      ["PUT", "/api/v2/public-access"],
+      ["GET", "/api/v2/public-repositories"],
+    ] as const) {
+      const res = await call(method, path, { token: "x:y" });
+      expect(res.status, `${method} ${path}`).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+      expect(res.headers.get("x-min-client-version")).not.toBeNull();
+      expect((await failure(res)).error).toBe("migration_in_progress");
+    }
+  });
+
   it("still answers the version endpoint and static files", async () => {
     const version = await call("GET", "/api/v1/version");
     expect(version.status).toBe(200);

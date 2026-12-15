@@ -141,7 +141,7 @@ describe("transitive access in the package listing", () => {
 
 describe("transitive access after changes", () => {
   it("follows a grant change once the cached closure expires", async () => {
-    const created = await call("POST", "/api/v1/credentials", {
+    const created = await call("POST", "/api/v2/credentials", {
       token: admin,
       body: {
         project: "transitive-switch",
@@ -156,7 +156,7 @@ describe("transitive access after changes", () => {
 
     // A narrower transitive grant has another cache key: the old closure is not served.
     const narrower: Grant[] = [{ eco: "composer", package: "acme/a", versions: "2.*" }];
-    const narrowed = await call("PATCH", "/api/v1/credentials/transitive-switch", {
+    const narrowed = await call("PATCH", "/api/v2/credentials/transitive-switch", {
       token: admin,
       body: { grants: narrower },
     });
@@ -168,7 +168,7 @@ describe("transitive access after changes", () => {
     await expire("transitive-switch");
 
     // Without a transitive grant no closure is consulted at all.
-    const patched = await call("PATCH", "/api/v1/credentials/transitive-switch", {
+    const patched = await call("PATCH", "/api/v2/credentials/transitive-switch", {
       token: admin,
       body: { grants: [{ eco: "composer", package: "acme/a", versions: "*", transitive: false }] },
     });

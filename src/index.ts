@@ -1,5 +1,5 @@
 import { getAdapter } from "./adapters/index";
-import { API_HEADERS, API_PREFIX, handleApi } from "./api";
+import { API_HEADERS, apiRest, handleApi, isApiPath } from "./api";
 import { bucketMismatchError, bucketProblem } from "./core/bucket";
 import { cleanup } from "./core/cron";
 import { ValidationError } from "./core/errors";
@@ -11,10 +11,6 @@ import { readPublicRepositories, repositoryForHost, type PublicRepository } from
 import { handleNative, handlePublic, handlePublicSite, isPublicPath, publicEcoOf } from "./native";
 import { handlePanel, handlePublicSitePanel } from "./panel";
 import { SCHEMA_VERSION } from "./version";
-
-function isApiPath(path: string): boolean {
-  return path === API_PREFIX || path.startsWith(`${API_PREFIX}/`);
-}
 
 /** Static assets for `GET`/`HEAD`, falling through to a JSON `404`. */
 async function serveAsset(request: Request, env: Env): Promise<Response> {
@@ -87,7 +83,7 @@ async function route(
 function usesBucket(env: Env, url: URL, site: PublicRepository | null): boolean {
   // A public repository's host has no API: its `/api/v1/…` is a plain `404`.
   if (isApiPath(url.pathname) && site === null) {
-    const rest = url.pathname.slice(API_PREFIX.length);
+    const rest = apiRest(url.pathname) ?? "";
     return rest === "/packages" || rest.startsWith("/packages/") || rest.startsWith("/publish/");
   }
   const eco = publicEcoOf(url.pathname) ?? url.pathname.split("/")[1] ?? "";

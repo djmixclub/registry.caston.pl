@@ -60,8 +60,8 @@ beforeAll(async () => {
 
 describe("the public repositories API", () => {
   it("creates, reads, changes and deletes a repository, for admins only", async () => {
-    expect((await call("GET", "/api/v1/public-repositories")).status).toBe(401);
-    const created = await call("POST", "/api/v1/public-repositories", {
+    expect((await call("GET", "/api/v2/public-repositories")).status).toBe(401);
+    const created = await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: { id: "scratch", name: "Scratch", hosts: ["scratch.example.com"] },
     });
@@ -73,36 +73,36 @@ describe("the public repositories API", () => {
       grants: [],
       migrationIssues: [],
     });
-    const again = await call("POST", "/api/v1/public-repositories", {
+    const again = await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: { id: "scratch", hosts: ["other.example.com"] },
     });
     expect(again.status).toBe(400);
-    const own = await call("POST", "/api/v1/public-repositories", {
+    const own = await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: { id: "own", hosts: [new URL(ORIGIN).host] },
     });
     expect((await own.json<ErrorBody>()).message).toContain("registry's own host");
-    const patched = await call("PATCH", "/api/v1/public-repositories/scratch", {
+    const patched = await call("PATCH", "/api/v2/public-repositories/scratch", {
       token: admin,
       body: { grants: [{ eco: "composer", package: "acme/sdk" }] },
     });
     expect(patched.status).toBe(200);
-    const one = await call("GET", "/api/v1/public-repositories/scratch", { token: admin });
+    const one = await call("GET", "/api/v2/public-repositories/scratch", { token: admin });
     expect((await one.json<{ repository: { grants: unknown[] } }>()).repository.grants).toEqual([
       { eco: "composer", package: "acme/sdk", versions: "*", transitive: false },
     ]);
-    const deleted = await call("DELETE", "/api/v1/public-repositories/scratch", { token: admin });
+    const deleted = await call("DELETE", "/api/v2/public-repositories/scratch", { token: admin });
     expect(await deleted.json()).toEqual({ id: "scratch", deleted: true });
     expect(
-      (await call("GET", "/api/v1/public-repositories/scratch", { token: admin })).status,
+      (await call("GET", "/api/v2/public-repositories/scratch", { token: admin })).status,
     ).toBe(404);
   });
 });
 
 describe("a public repository on its own host", () => {
   beforeAll(async () => {
-    const res = await call("POST", "/api/v1/public-repositories", {
+    const res = await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: {
         id: "acme-sdk",
@@ -211,7 +211,7 @@ describe("a public repository on its own host", () => {
     });
     expect(repo.status).toBe(200);
     const text = await repo.text();
-    expect(text).toContain('data-api-url="/api/v1/public-repositories/acme-sdk"');
+    expect(text).toContain('data-api-url="/api/v2/public-repositories/acme-sdk"');
     const entry = await call("GET", "/admin/public/repositories/acme-sdk?tab=entry", {
       headers: { cookie: adminCookie },
     });
@@ -300,7 +300,7 @@ describe("a public repository on its own host", () => {
   });
 
   it("answers 404 for a repository without grants", async () => {
-    const res = await call("POST", "/api/v1/public-repositories", {
+    const res = await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: { id: "empty", hosts: ["empty.example.com"] },
     });
@@ -312,7 +312,7 @@ describe("a public repository on its own host", () => {
   });
 
   it("refuses a host of another repository on PATCH and cross-site form posts", async () => {
-    const res = await call("PATCH", "/api/v1/public-repositories/docs", {
+    const res = await call("PATCH", "/api/v2/public-repositories/docs", {
       token: admin,
       body: { hosts: ["sdk.example.com"] },
     });
@@ -335,7 +335,7 @@ describe("a public repository on its own host", () => {
   });
 
   it("treats a NuGet id's case like Add to public does", async () => {
-    await call("POST", "/api/v1/public-repositories", {
+    await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: {
         id: "nuget",
@@ -352,7 +352,7 @@ describe("a public repository on its own host", () => {
   });
 
   it("opens its packages to a credential with include_public on the private routes", async () => {
-    const res = await call("POST", "/api/v1/credentials", {
+    const res = await call("POST", "/api/v2/credentials", {
       token: admin,
       body: {
         project: "repos-reader",
@@ -366,7 +366,7 @@ describe("a public repository on its own host", () => {
   });
 
   it("never serves the packages of the default registry", async () => {
-    const put = await call("PUT", "/api/v1/public-access", {
+    const put = await call("PUT", "/api/v2/public-access", {
       token: admin,
       body: { grants: [{ eco: "composer", package: "acme/secret" }] },
     });
@@ -382,7 +382,7 @@ describe("a public repository on its own host", () => {
       expect(await (await site("/")).text()).not.toContain("acme/secret");
       expect((await site("/packages/composer/acme%2Fsecret")).status).toBe(404);
     } finally {
-      await call("DELETE", "/api/v1/public-access", { token: admin });
+      await call("DELETE", "/api/v2/public-access", { token: admin });
     }
   });
 });

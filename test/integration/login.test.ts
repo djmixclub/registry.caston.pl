@@ -145,7 +145,7 @@ describe("browser login for downloads", () => {
     expect(
       (await call("POST", "/api/v1/publish/init", { token: issued.token, body: {} })).status,
     ).toBe(403);
-    expect((await call("GET", "/api/v1/credentials", { token: issued.token })).status).toBe(403);
+    expect((await call("GET", "/api/v2/credentials", { token: issued.token })).status).toBe(403);
   });
 
   it("offers the extended validity and uses it when ticked", async () => {
@@ -209,7 +209,7 @@ describe("browser login for downloads", () => {
     expect((await call("GET", "/api/v1/whoami", { token: issued.token })).status).toBe(200);
 
     const credential = await (
-      await call("GET", `/api/v1/credentials/${who.project}`, {
+      await call("GET", `/api/v2/credentials/${who.project}`, {
         token: await adminToken(),
       })
     ).json<{ auth: { id: string }[] }>();
@@ -637,11 +637,11 @@ describe("browser login for yank and delete", () => {
       ["GET", "/api/v1/packages"],
       ["GET", "/api/v1/packages/composer/acme%2Fsome"],
       ["POST", "/api/v1/packages/composer/acme%2Fsome/reindex"],
-      ["GET", "/api/v1/credentials"],
-      ["POST", "/api/v1/credentials", { project: "x", kind: "read" }],
-      ["GET", "/api/v1/credentials/anyone"],
-      ["PATCH", "/api/v1/credentials/anyone", { grants: [] }],
-      ["DELETE", "/api/v1/credentials/anyone"],
+      ["GET", "/api/v2/credentials"],
+      ["POST", "/api/v2/credentials", { project: "x", kind: "read" }],
+      ["GET", "/api/v2/credentials/anyone"],
+      ["PATCH", "/api/v2/credentials/anyone", { grants: [] }],
+      ["DELETE", "/api/v2/credentials/anyone"],
       ["POST", "/api/v1/credentials/anyone/secrets", { type: "key" }],
       ["PATCH", "/api/v1/credentials/anyone/secrets/abcdef123456", { description: "x" }],
       ["DELETE", "/api/v1/credentials/anyone/secrets/abcdef123456"],
@@ -747,7 +747,7 @@ describe("browser login for yank and delete", () => {
     const issued = await issueAdminToken("yank", [target("acme/lib", "1.0.0")], who);
     expect((await call("GET", "/api/v1/whoami", { token: issued.token })).status).toBe(200);
     const record = await (
-      await call("GET", `/api/v1/credentials/${who.project}`, { token: await adminToken() })
+      await call("GET", `/api/v2/credentials/${who.project}`, { token: await adminToken() })
     ).json<{ auth: { id: string }[] }>();
     await expireSecret(env, who.project, record.auth[0]?.id ?? "", {}, new Date());
     expect((await call("GET", "/api/v1/whoami", { token: issued.token })).status).toBe(401);

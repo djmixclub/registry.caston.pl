@@ -84,6 +84,7 @@ const shop: Credential = {
   yank_grants: [],
   delete_grants: [],
   include_public: false,
+  migrationIssues: [],
 };
 
 const root: Credential = {
@@ -105,6 +106,7 @@ const root: Credential = {
   yank_grants: [],
   delete_grants: [],
   include_public: false,
+  migrationIssues: [],
 };
 
 function detail(credential: Credential, extra: Partial<CredentialPageData> = {}): string {
@@ -499,7 +501,7 @@ describe("credential page", () => {
 
   it("edits the grants with prefilled rows", () => {
     expect(grantsTab).toContain(
-      'data-api-form="grants" data-api-method="PATCH" data-api-url="/api/v1/credentials/shop"',
+      'data-api-form="grants" data-api-method="PATCH" data-api-url="/api/v2/credentials/shop"',
     );
     expect(grantsTab).toContain('value="acme/*"');
     expect(grantsTab).toContain('value="^1.0"');
@@ -678,7 +680,7 @@ describe("credential page", () => {
   it("deletes the credential by typing its name, then opens the list", () => {
     expect(page).not.toContain('data-api-form="delete"');
     expect(dangerTab).toContain(
-      'data-api-form="delete" data-api-method="DELETE" data-api-url="/api/v1/credentials/shop" data-confirm-name="shop" data-api-next="/admin/credentials"',
+      'data-api-form="delete" data-api-method="DELETE" data-api-url="/api/v2/credentials/shop" data-confirm-name="shop" data-api-next="/admin/credentials"',
     );
   });
 

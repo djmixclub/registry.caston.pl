@@ -20,6 +20,7 @@ import {
   formatToken,
   generateSecret,
   getCredential,
+  grantsFor,
   hashPassword,
   hashSecret,
   isActive,
@@ -43,6 +44,7 @@ import {
 import { ValidationError } from "./errors";
 import { syncGhRepoIndex } from "./ghindex";
 import { validateGrants } from "./grants";
+import { parseResolveMigrationIssues, reconcileMigrationIssues } from "./grantStorage";
 import { rebuildIndex } from "./publish";
 import {
   addPackageToMeta,
@@ -527,8 +529,12 @@ function parseRoleGrants(
   };
   const check = (value: unknown, role?: GrantRole) => validateGrants(value, role);
   if (roles.length === 1 && roles[0] === "admin") {
-    for (const field of ["grants", ...GRANT_ROLES.map((role) => `${role}_grants`)]) {
-      if (body[field] !== undefined && check(body[field]).length > 0) {
+    const fields: [string, GrantRole | undefined][] = [
+      ["grants", undefined],
+      ...GRANT_ROLES.map((role): [string, GrantRole] => [`${role}_grants`, role]),
+    ];
+    for (const [field, role] of fields) {
+      if (body[field] !== undefined && check(body[field], role).length > 0) {
         invalid("Admin credentials have no grants.");
       }
     }
@@ -596,14 +602,14 @@ function withIncludePublic(record: CredentialRecord, includePublic: boolean): Cr
   return next;
 }
 
-/** `GET /api/v1/credentials`: every KV credential, sorted by project. */
+/** `GET /api/v2/credentials`: every KV credential, sorted by project. */
 export async function listCredentialViews(
   env: CredentialAdminEnv,
 ): Promise<{ credentials: Credential[] }> {
   return { credentials: await Promise.all((await listCredentials(env)).map(toCredential)) };
 }
 
-/** `GET /api/v1/credentials/<project>`. */
+/** `GET /api/v2/credentials/<project>`. */
 export async function readCredentialView(
   env: CredentialAdminEnv,
   project: string,
@@ -646,7 +652,7 @@ async function storeNewCredential(
 }
 
 /**
- * `POST /api/v1/credentials`: a credential with its first secret (default `key`; `secret: null`
+ * `POST /api/v2/credentials`: a credential with its first secret (default `key`; `secret: null`
  * creates it without one).
  */
 export async function createCredential(
@@ -660,6 +666,8 @@ export async function createCredential(
   }
   const roles = parseRoles(body);
   const grants = parseRoleGrants(roles, body);
+  // A new credential has no issues: the ids are checked for their type and ignored.
+  parseResolveMigrationIssues(body);
   const includePublic = parseIncludePublic(roles, body);
   return storeNewCredential(
     env,
@@ -673,7 +681,7 @@ export async function createCredential(
 }
 
 /**
- * `PATCH /api/v1/credentials/<project>`: replaces the grants of the roles given and/or changes
+ * `PATCH /api/v2/credentials/<project>`: replaces the grants of the roles given and/or changes
  * the roles (`admin` too, except that the last admin credential keeps it). Existing secrets keep
  * exactly the roles they had: adding a role never widens them.
  */
@@ -692,12 +700,14 @@ export async function updateGrants(
     ...GRANT_ROLES.map((role) => `${role}_grants`),
     "roles",
     "include_public",
+    "resolveMigrationIssues",
   ];
   if (!fields.some((field) => field in body)) {
     invalid(
-      "`grants`, `read_grants`, `publish_grants`, `yank_grants`, `delete_grants`, `roles` or `include_public` is required.",
+      "`grants`, `read_grants`, `publish_grants`, `yank_grants`, `delete_grants`, `roles`, `include_public` or `resolveMigrationIssues` is required.",
     );
   }
+  const resolved = parseResolveMigrationIssues(body);
   // Before the checks that read other credentials: a malformed value is always `400`.
   checkIncludePublicType(body);
   let roles = record.roles;
@@ -728,12 +738,20 @@ export async function updateGrants(
     }
   }
   const includePublic = parseIncludePublic(roles, body, record.include_public === true);
-  const updated = withIncludePublic({ ...record, roles, grants, auth }, includePublic);
+  const migrationIssues = reconcileMigrationIssues(
+    record.migrationIssues,
+    Object.fromEntries(GRANT_ROLES.map((role) => [role, grantsFor(roles, grants, role)])),
+    resolved,
+  );
+  const updated = withIncludePublic(
+    { ...record, roles, grants, auth, migrationIssues },
+    includePublic,
+  );
   await writeCredential(env, record, updated);
   return toCredential(updated);
 }
 
-/** `DELETE /api/v1/credentials/<project>`; the last admin cannot be deleted (`403`). */
+/** `DELETE /api/v2/credentials/<project>`; the last admin cannot be deleted (`403`). */
 export async function removeCredential(
   env: CredentialAdminEnv,
   project: string,

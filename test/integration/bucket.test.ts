@@ -56,7 +56,7 @@ describe("a bucket that is not the installation's own", () => {
     const admin = await credential("root", "admin");
     await swapBucket();
     expect((await call("GET", "/api/v1/whoami", { token: admin })).status).toBe(200);
-    expect((await call("GET", "/api/v1/credentials", { token: admin })).status).toBe(200);
+    expect((await call("GET", "/api/v2/credentials", { token: admin })).status).toBe(200);
     expect((await call("GET", "/api/v1/version")).status).toBe(200);
   });
 

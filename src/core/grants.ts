@@ -268,10 +268,10 @@ export function validateGrants(value: unknown, role?: GrantRole): Grant[] {
     } catch (error) {
       if (!(error instanceof ValidationError) || error.details?.reason === undefined) throw error;
       const { eco, package: pkg } = grant as Record<string, unknown>;
-      const label = role === undefined ? "Grant" : `${role} grant`;
+      const label = role === undefined ? "Grant" : `\`${role}\` grant`;
       throw new ValidationError(
         "invalid_request",
-        `${label} ${index + 1} (${String(eco)}:${String(pkg)}): ${error.message}`,
+        `${label} ${index + 1} (\`${String(eco)}:${String(pkg)}\`): ${error.message}`,
         { ...(role === undefined ? {} : { role }), grant: index + 1, ...error.details },
       );
     }

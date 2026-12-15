@@ -435,7 +435,7 @@ describe("validateGrant / validateGrants", () => {
     );
     expect(error.code).toBe("invalid_request");
     expect(error.message).toBe(
-      "publish grant 2 (npm:@acme/sdk): Grant `versions` is invalid: clause 2 `^2.0`: " +
+      "`publish` grant 2 (`npm:@acme/sdk`): Grant `versions` is invalid: clause 2 `^2.0`: " +
         "native `^`/`~` ranges are not supported. Example: `>=1.2.0 <2.0.0`.",
     );
     expect(error.details).toEqual({
@@ -449,7 +449,7 @@ describe("validateGrant / validateGrants", () => {
 
   it("omits the role when none is given and leaves other errors as they are", () => {
     const named = failure(() => validateGrants([{ eco: "cargo", package: "x", versions: "1" }]));
-    expect(named.message).toMatch(/^Grant 1 \(cargo:x\): Grant `versions` is invalid: /);
+    expect(named.message).toMatch(/^Grant 1 \(`cargo:x`\): Grant `versions` is invalid: /);
     expect(named.details).not.toHaveProperty("role");
     expect(named.details).toMatchObject({ grant: 1, clause: 1 });
     const other = failure(() => validateGrants([{ eco: "npm", package: "" }], "read"));

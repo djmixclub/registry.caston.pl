@@ -23,6 +23,7 @@ import {
   foldCase,
   isValidPackagePattern,
   validateGrant,
+  validateGrants,
   type CompiledGrants,
   type Grant,
 } from "./grants";
@@ -38,6 +39,8 @@ import {
   hasGrantSyntax,
   migrateStoredLists,
   readMigrationIssues,
+  parseResolveMigrationIssues,
+  reconcileMigrationIssues,
   storedIssues,
 } from "./grantStorage";
 import { IsolateCache } from "./isolatecache";
@@ -72,10 +75,11 @@ export interface PublicDependency {
   requiredBy: string[];
 }
 
-/** `GET /api/v1/public-access`. */
+/** `GET /api/v2/public-access`. */
 export interface PublicAccessView {
   grants: Grant[];
   dependencies: PublicDependency[];
+  migrationIssues: MigrationIssue[];
 }
 
 export type PublicEnv = Pick<Env, "AUTH">;
@@ -100,7 +104,14 @@ export function validatePublicGrants(value: unknown): Grant[] {
   if (!Array.isArray(value)) {
     throw new ValidationError("invalid_request", "`grants` must be an array.");
   }
-  return value.map(validatePublicGrant);
+  // Public grants are `read` grants: an invalid one is reported as `read` grant <n>, and an
+  // absent `transitive` means `false`.
+  return validateGrants(
+    value.map((entry) =>
+      isRecord(entry) && entry.transitive === undefined ? { ...entry, transitive: false } : entry,
+    ),
+    "read",
+  );
 }
 
 /** The public grants of one container and what the admin has to look at. */
@@ -565,7 +576,15 @@ export async function addRepositoryGrant(
 }
 
 /** Fields of a repository in a request body (docs/api.md 6.26–6.29). */
-const REPOSITORY_FIELDS = new Set(["id", "name", "hosts", "grants", "dependencies"]);
+const REPOSITORY_FIELDS = new Set([
+  "id",
+  "name",
+  "hosts",
+  "grants",
+  "dependencies",
+  "migrationIssues",
+  "resolveMigrationIssues",
+]);
 
 /**
  * The repository a `POST` (`current` absent) or `PATCH` body describes, validated against the
@@ -644,7 +663,14 @@ export function parseRepositoryBody(
   }
   const grants =
     body.grants === undefined ? (current?.grants ?? []) : validatePublicGrants(body.grants);
-  return { id, name, hosts, grants, migrationIssues: current?.migrationIssues ?? [] };
+  // A new repository has no issues (the ids are only checked for their type); an existing one
+  // keeps those the request does not settle, and drops the narrowed ones whose grant went.
+  const resolved = parseResolveMigrationIssues(body);
+  const migrationIssues =
+    current === undefined
+      ? []
+      : reconcileMigrationIssues(current.migrationIssues, { read: grants }, resolved);
+  return { id, name, hosts, grants, migrationIssues };
 }
 
 /**
@@ -863,10 +889,16 @@ export async function addPublicGrant(
   return true;
 }
 
-/** Fields `PUT /api/v1/public-access` accepts; `dependencies` is ignored (docs/api.md 6.25). */
-const PUT_FIELDS = new Set(["grants", "dependencies"]);
+/**
+ * Fields `PUT /api/v2/public-access` accepts; `dependencies` and an echoed `migrationIssues` are
+ * ignored, `resolveMigrationIssues` is read by the caller (docs/api.md 6.25).
+ */
+const PUT_FIELDS = new Set(["grants", "dependencies", "migrationIssues", "resolveMigrationIssues"]);
 
-/** Validates the body of `PUT /api/v1/public-access` and returns the new grants. */
+/**
+ * Validates the body of `PUT /api/v2/public-access` and returns the new grants (`400` for an
+ * invalid one, naming it as a `read` grant, and for a malformed `resolveMigrationIssues`).
+ */
 export function parsePublicAccessBody(body: Record<string, unknown>): Grant[] {
   for (const key of Object.keys(body)) {
     if (!PUT_FIELDS.has(key)) {
@@ -876,5 +908,22 @@ export function parsePublicAccessBody(body: Record<string, unknown>): Grant[] {
   if (body.grants === undefined) {
     throw new ValidationError("invalid_request", "`grants` is required.");
   }
+  parseResolveMigrationIssues(body);
   return validatePublicGrants(body.grants);
+}
+
+/**
+ * Replaces the public grants and settles the migration issues (docs/api.md 5.4): the ids in
+ * `resolved` go, narrowed issues whose result grant left the list go, the rest stay. Returns the
+ * issues that remain.
+ */
+export async function replacePublicGrants(
+  env: PublicEnv,
+  grants: readonly Grant[],
+  resolved: readonly string[],
+): Promise<MigrationIssue[]> {
+  const access = await readPublicAccess(env, { fresh: true });
+  const issues = reconcileMigrationIssues(access.migrationIssues, { read: grants }, resolved);
+  await writePublicGrants(env, grants, Date.now(), issues);
+  return issues;
 }

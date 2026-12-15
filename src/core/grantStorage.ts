@@ -7,8 +7,12 @@
  * hands legacy text to the shared parser.
  */
 
+import { ADAPTERS } from "../adapters/index";
 import { isEco } from "../adapters/types";
-import { normalizeGrant, type Grant } from "./grants";
+import type { GrantRole } from "./auth";
+import { ValidationError } from "./errors";
+import { foldCase, isTransitive, normalizeGrant, type Grant } from "./grants";
+import { formatGrantVersions, parseGrantVersions } from "./grantVersions";
 import {
   migrateLegacyGrants,
   type LegacyGrantLists,
@@ -84,4 +88,57 @@ export function migrateStoredLists(lists: LegacyGrantLists): MigratedGrants {
       issue.result === null ? issue : { ...issue, result: normalizeGrant(issue.result) },
     ),
   };
+}
+
+/** The canonical text of `versions` for an ecosystem; the trimmed text when it does not parse. */
+function canonicalVersions(grant: Grant): string {
+  const parsed = parseGrantVersions(grant.versions, ADAPTERS[grant.eco]);
+  return parsed.ok ? formatGrantVersions(parsed.value) : grant.versions.trim();
+}
+
+/**
+ * Whether two grants are the same rule: ecosystem, package (with the ecosystem's case folding),
+ * canonical `versions`, `transitive` (absent = `true`) and `dependency`.
+ */
+export function sameGrant(a: Grant, b: Grant): boolean {
+  return (
+    a.eco === b.eco &&
+    foldCase(a.eco, a.package) === foldCase(b.eco, b.package) &&
+    canonicalVersions(a) === canonicalVersions(b) &&
+    isTransitive(a) === isTransitive(b) &&
+    (a.dependency === true) === (b.dependency === true)
+  );
+}
+
+/**
+ * The migration issues that survive a write (docs/api.md 5.4), the one place this is decided for
+ * credentials, public access and public repositories. `active` holds the role lists after the
+ * write; `resolved` the ids the request named (unknown ids are ignored). An issue the request did
+ * not name stays, except a `narrowed` one whose `result` grant is no longer in its role's list
+ * (the admin changed or removed it); an `unsupported` issue leaves only through `resolved`.
+ */
+export function reconcileMigrationIssues(
+  issues: readonly MigrationIssue[],
+  active: Readonly<Partial<Record<GrantRole, readonly Grant[]>>>,
+  resolved: readonly string[] = [],
+): MigrationIssue[] {
+  return issues.filter((issue) => {
+    if (resolved.includes(issue.id)) return false;
+    if (issue.status === "unsupported" || issue.result === null) return true;
+    const result = issue.result;
+    return (active[issue.role] ?? []).some((grant) => sameGrant(grant, result));
+  });
+}
+
+/** `resolveMigrationIssues` of a request body: absent is `[]`; anything but strings is `400`. */
+export function parseResolveMigrationIssues(body: Record<string, unknown>): string[] {
+  const value = body.resolveMigrationIssues;
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every((id) => typeof id === "string")) {
+    throw new ValidationError(
+      "invalid_request",
+      "`resolveMigrationIssues` must be an array of strings.",
+    );
+  }
+  return value as string[];
 }

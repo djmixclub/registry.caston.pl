@@ -332,7 +332,7 @@ describe("views", () => {
     const page = await shop.text();
     expect(page).toContain("<div><dt>Login</dt><dd><code>panel-shop</code></dd></div>");
     const danger = await (await get("/admin/credentials/panel-shop?tab=danger", cookie)).text();
-    expect(danger).toContain('data-api-url="/api/v1/credentials/panel-shop" data-confirm-name');
+    expect(danger).toContain('data-api-url="/api/v2/credentials/panel-shop" data-confirm-name');
     const secrets = await (await get("/admin/credentials/panel-shop?tab=secrets", cookie)).text();
     expect(secrets).toContain('action="/admin/credentials/panel-shop/secrets"');
     expect(secrets).toContain('<details class="add-secret" id="add-secret">');
@@ -497,7 +497,7 @@ describe("credential forms", () => {
       "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     );
     const stored = await (
-      await call("GET", "/api/v1/credentials/form-shop", { token: adminToken })
+      await call("GET", "/api/v2/credentials/form-shop", { token: adminToken })
     ).json();
     expect(stored).toMatchObject({
       kind: "read",
@@ -527,7 +527,7 @@ describe("credential forms", () => {
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe("/admin/credentials/form-bare?tab=secrets");
     const stored = await (
-      await call("GET", "/api/v1/credentials/form-bare", { token: adminToken })
+      await call("GET", "/api/v2/credentials/form-bare", { token: adminToken })
     ).json();
     expect(stored).toMatchObject({ kind: "publish", auth: [] });
   });
@@ -560,7 +560,7 @@ describe("credential forms", () => {
     expect(page).toMatch(/<canvas width="1" height="1" data-handover-qr="[01,]+"/);
     expect(res.headers.get("content-security-policy")).toContain("https://cdnjs.cloudflare.com");
     const stored = await (
-      await call("GET", "/api/v1/credentials/form-login", { token: adminToken })
+      await call("GET", "/api/v2/credentials/form-login", { token: adminToken })
     ).json();
     expect(stored).toMatchObject({
       auth: [{ type: "login", totp: true, description: "Jane" }],
@@ -605,7 +605,7 @@ describe("credential forms", () => {
     const token = tokenOf(await res.text());
     const whoami = await call("GET", "/api/v1/whoami", { token });
     expect(await whoami.json()).toMatchObject({ project: "form-dual", roles: ["read"] });
-    const stored = await call("GET", "/api/v1/credentials/form-dual", { token: adminToken });
+    const stored = await call("GET", "/api/v2/credentials/form-dual", { token: adminToken });
     expect(await stored.json()).toMatchObject({
       roles: ["read", "publish"],
       read_grants: [{ package: "acme/sdk" }],
@@ -715,7 +715,7 @@ describe("credential forms", () => {
   it("edits the roles of an existing secret in place, like editing a GitHub Actions secret", async () => {
     const cookie = await login(adminToken);
     const stored = await (
-      await call("GET", "/api/v1/credentials/form-dual", { token: adminToken })
+      await call("GET", "/api/v2/credentials/form-dual", { token: adminToken })
     ).json<{ auth: { id: string; type: string; scope: string[] }[] }>();
     const key = stored.auth.find((e) => e.type === "key" && e.scope.join() === "read");
     expect(key).toBeDefined();
@@ -747,7 +747,7 @@ describe("credential forms", () => {
     expect(saved.status).toBe(303);
     expect(saved.headers.get("location")).toBe("/admin/credentials/form-dual?tab=secrets");
     const after = await (
-      await call("GET", "/api/v1/credentials/form-dual", { token: adminToken })
+      await call("GET", "/api/v2/credentials/form-dual", { token: adminToken })
     ).json<{ auth: { id: string; scope: string[] }[] }>();
     expect(after.auth.find((e) => e.id === id)?.scope).toEqual(["read", "publish"]);
 
@@ -889,7 +889,7 @@ describe("credential forms", () => {
     );
     expect(unpinned.status).toBe(303);
     const stored = await (
-      await call("GET", "/api/v1/credentials/form-shop", { token: adminToken })
+      await call("GET", "/api/v2/credentials/form-shop", { token: adminToken })
     ).json();
     expect(stored).toMatchObject({
       auth: [
@@ -904,7 +904,7 @@ describe("credential forms", () => {
   });
 
   it("add a login secret and show its password and one-time code once", async () => {
-    await call("POST", "/api/v1/credentials", {
+    await call("POST", "/api/v2/credentials", {
       token: adminToken,
       body: { project: "login-shop", kind: "read", grants: [] },
     });
@@ -935,7 +935,7 @@ describe("credential forms", () => {
     expect(page).toContain('<div class="qr"><svg ');
     expect(page).toMatch(/otpauth:\/\/totp\/[^<]*login-shop\?secret=[A-Z2-7]+/);
     const stored = JSON.stringify(
-      await (await call("GET", "/api/v1/credentials/login-shop", { token: adminToken })).json(),
+      await (await call("GET", "/api/v2/credentials/login-shop", { token: adminToken })).json(),
     );
     expect(stored).toContain('"type":"login"');
     expect(stored).toContain('"totp":true');
@@ -1019,7 +1019,7 @@ describe("credential forms", () => {
     expect(page).toContain('value="CI of the shop"');
     // The same endpoint the cell uses changes and clears the description.
     const view = await (
-      await call("GET", "/api/v1/credentials/form-shop", { token: adminToken })
+      await call("GET", "/api/v2/credentials/form-shop", { token: adminToken })
     ).json<{ auth: { id: string; type: string }[] }>();
     const key = view.auth.find((e) => e.type === "key");
     const patched = await call("PATCH", `/api/v1/credentials/form-shop/secrets/${key?.id}`, {
@@ -1034,7 +1034,7 @@ describe("credential forms", () => {
     const ghEntries = async () =>
       (
         await (
-          await call("GET", "/api/v1/credentials/form-shop", { token: adminToken })
+          await call("GET", "/api/v2/credentials/form-shop", { token: adminToken })
         ).json<{
           auth: { id: string; type: string; repository?: string; expires: string | null }[];
         }>()
@@ -1058,7 +1058,7 @@ describe("credential forms", () => {
       expect(page).toContain("Save as a new secret");
       // Only a gh secret can be edited; anything else opens the plain form.
       const view = await (
-        await call("GET", "/api/v1/credentials/form-shop", { token: adminToken })
+        await call("GET", "/api/v2/credentials/form-shop", { token: adminToken })
       ).json<{ auth: { id: string; type: string }[] }>();
       const key = view.auth.find((e) => e.type === "key");
       const plain = await (
@@ -1709,9 +1709,9 @@ describe("session API calls", () => {
   it("need X-Requested-With for mutations", async () => {
     await credential("panel-doomed", "read", []);
     const cookie = await login(adminToken);
-    const bare = await call("DELETE", "/api/v1/credentials/panel-doomed", { headers: { cookie } });
+    const bare = await call("DELETE", "/api/v2/credentials/panel-doomed", { headers: { cookie } });
     expect(bare.status).toBe(403);
-    const withHeader = await call("DELETE", "/api/v1/credentials/panel-doomed", {
+    const withHeader = await call("DELETE", "/api/v2/credentials/panel-doomed", {
       headers: { cookie, "x-requested-with": "fetch" },
     });
     expect(withHeader.status).toBe(200);

@@ -108,7 +108,7 @@ describe("/admin/public", () => {
   });
 
   it("shows what a PUT saved, and ignores an unknown notice", async () => {
-    const put = await call("PUT", "/api/v1/public-access", {
+    const put = await call("PUT", "/api/v2/public-access", {
       headers: { cookie: adminCookie, "x-requested-with": "fetch" },
       body: { grants: [{ eco: "composer", package: "acme/saved" }] },
     });
@@ -130,7 +130,7 @@ describe("/admin/public", () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       expect(html).toContain("cannot be read");
-      expect(html).toContain('data-api-url="/api/v1/public-access"');
+      expect(html).toContain('data-api-url="/api/v2/public-access"');
     } finally {
       if (previous === null) await env.AUTH.delete(INSTALLATION_ID_KEY);
       else await env.AUTH.put(INSTALLATION_ID_KEY, previous);
@@ -149,7 +149,7 @@ describe("the list of public registries", () => {
     ).text();
     expect(list).toContain('<a href="/admin/public/default">Default</a>');
     expect(list).toContain("<td>1 grant</td>");
-    const off = await call("DELETE", "/api/v1/public-access", {
+    const off = await call("DELETE", "/api/v2/public-access", {
       headers: { cookie: adminCookie, "x-requested-with": "fetch" },
     });
     expect(off.status).toBe(200);

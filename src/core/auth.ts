@@ -312,6 +312,8 @@ export interface Credential {
   delete_grants: Grant[];
   /** Whether it reads with the public grants too; `false` without the `read` role. */
   include_public: boolean;
+  /** 0.5.0 grants migration narrowed or could not translate (docs/api.md 5.4); `/api/v2` only. */
+  migrationIssues: MigrationIssue[];
 }
 
 /**
@@ -646,6 +648,7 @@ export async function toCredential(record: CredentialRecord): Promise<Credential
     yank_grants: grantsFor(record.roles, record.grants, "yank"),
     delete_grants: grantsFor(record.roles, record.grants, "delete"),
     include_public: includesPublicGrants(record),
+    migrationIssues: record.migrationIssues,
   };
 }
 

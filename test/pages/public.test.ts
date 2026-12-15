@@ -79,7 +79,7 @@ describe("the page of one public registry", () => {
     const html = registry();
     expect(html).toContain('<h1>Default <span class="badge">off</span></h1>');
     expect(html).toContain("Off until a grant is added.");
-    expect(html).toContain('data-api-method="PUT" data-api-url="/api/v1/public-access"');
+    expect(html).toContain('data-api-method="PUT" data-api-url="/api/v2/public-access"');
     expect(html).toContain('data-api-next="/admin/public/default"');
     expect(html).toContain('data-transitive-default="false"');
     expect(html).toMatch(/<template id="grant-row">[\s\S]*data-field="transitive"> transitive/);
@@ -98,7 +98,7 @@ describe("the page of one public registry", () => {
     });
     expect(html).toContain('<h1>Default <span class="badge public-badge">on</span></h1>');
     expect(html).toContain("Remove all grants");
-    expect(html).toContain('data-api-method="DELETE" data-api-url="/api/v1/public-access"');
+    expect(html).toContain('data-api-method="DELETE" data-api-url="/api/v2/public-access"');
     expect(html).toContain('data-api-next="/admin/public?notice=off"');
   });
 
@@ -119,7 +119,7 @@ describe("the page of one public registry", () => {
     expect(settings).toContain('<h1>Acme SDK <span class="badge public-badge">on</span></h1>');
     expect(settings).toContain('value="sdk.example.com sdk.example.org"');
     expect(settings).toContain(
-      'data-api-method="PATCH" data-api-url="/api/v1/public-repositories/acme-sdk"',
+      'data-api-method="PATCH" data-api-url="/api/v2/public-repositories/acme-sdk"',
     );
     const entry = registry({ ...common, tab: "entry" });
     expect(entry).toContain("<code>https://sdk.example.com/npm/</code>");
