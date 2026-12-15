@@ -819,21 +819,18 @@ export async function updateGrants(
     }
   }
   const includePublic = parseIncludePublic(roles, body, record.include_public === true);
-  // An admin-only credential has no grants (`parseRoleGrants` cleared them), so no issue can
-  // point at one; every other roles change keeps the issues of the roles it no longer holds.
-  const adminOnly = roles.length === 1 && roles[0] === "admin";
-  const migrationIssues = adminOnly
-    ? []
-    : reconcileMigrationIssues(
-        record.migrationIssues,
-        Object.fromEntries(
-          GRANT_ROLES.filter((role) => roles.includes(role)).map((role) => [
-            role,
-            grantsFor(roles, grants, role),
-          ]),
-        ),
-        resolved,
-      );
+  // A role the credential no longer holds lost its grants (`parseRoleGrants`), and its issues
+  // go with them; an admin-only credential holds none of the four.
+  const migrationIssues = reconcileMigrationIssues(
+    record.migrationIssues,
+    Object.fromEntries(
+      GRANT_ROLES.filter((role) => roles.includes(role)).map((role) => [
+        role,
+        grantsFor(roles, grants, role),
+      ]),
+    ),
+    resolved,
+  );
   const updated = withIncludePublic(
     { ...record, roles, grants, auth, migrationIssues },
     includePublic,

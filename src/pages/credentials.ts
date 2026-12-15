@@ -286,25 +286,20 @@ export function inactiveGrants(
   stored: StoredGrants,
   opens: boolean,
   headingId = `inactive-${role}-grants`,
-  replaceable = true,
 ): SafeHtml {
   const inactive = stored.issues.filter((i) => i.status === "unsupported" && i.role === role);
   if (inactive.length === 0) return markup``;
   return markup`<section class="grant-issues" data-inactive-grants="${role}" aria-labelledby="${headingId}">
 <h4 id="${headingId}">Inactive grants (need attention)</h4>
-<p class="hint">These grants of an earlier version could not be carried over to the new version syntax and grant nothing now. ${replaceable ? "Replace one with versions in the new syntax, or remove it." : "The credential does not hold this role any more: remove them, or give it the role back to replace them."}</p>
+<p class="hint">These grants of an earlier version could not be carried over to the new version syntax and grant nothing now. Replace one with versions in the new syntax, or remove it.</p>
 <ul class="grant-issue-list">
 ${inactive.map(
   (issue) => markup`<li class="grant-issue" data-grant-issue="${issue.id}">
 <div><span class="badge warn">inactive</span> Original rule: <code>${grantShorthand(issue.original, opens)}</code></div>
 <p class="hint">${inlineCode(reasonSentence(issue.reason))}</p>
 <form class="inline-form grant-issue-actions" method="post" action="${stored.action(issue.id)}">
-${
-  replaceable
-    ? markup`<label>Replace with <input type="text" name="versions" required placeholder="${VERSIONS_PLACEHOLDER}" spellcheck="false" autocomplete="off" aria-label="New versions for ${grantShorthand(issue.original, opens)}"></label>
-<button type="submit" name="action" value="replace" class="small">Replace</button>`
-    : ""
-}
+<label>Replace with <input type="text" name="versions" required placeholder="${VERSIONS_PLACEHOLDER}" spellcheck="false" autocomplete="off" aria-label="New versions for ${grantShorthand(issue.original, opens)}"></label>
+<button type="submit" name="action" value="replace" class="small">Replace</button>
 <button type="submit" name="action" value="remove" class="danger small" formnovalidate>Remove</button>
 </form>
 </li>`,
@@ -713,25 +708,18 @@ function grantsSection(
     issues: credential.migrationIssues,
     action: (id) => credentialIssueAction(project, id),
   };
-  // A role the credential no longer holds still shows its inactive grants: they can be removed.
-  const shown = GRANT_ROLES.filter(
-    (role) =>
-      credential.roles.includes(role) ||
-      credential.migrationIssues.some((i) => i.role === role && i.status === "unsupported"),
-  );
+  // A role the credential does not hold has no grants and no issues (a write clears both).
+  const shown = GRANT_ROLES.filter((role) => credential.roles.includes(role));
   const forms = shown.map((role) => {
-    const held = credential.roles.includes(role);
-    const form = held
-      ? markup`<form class="box" data-api-form="grants" data-api-method="PATCH" data-api-url="${url}" data-grants-field="${role}_grants">
+    const form = markup`<form class="box" data-api-form="grants" data-api-method="PATCH" data-api-url="${url}" data-grants-field="${role}_grants">
 ${grantsFieldset(ecosystems, roleGrantsOf(credential, role), role, `${role}-grants`, false, { stored })}${role === "read" ? includePublicToggle(credential.include_public) : ""}
 ${FORM_ERROR}
 <div class="form-actions"><button type="submit">Save ${role} grants</button></div>
 </form>
-${issueForms(role, stored)}`
-      : markup`<p class="hint">The credential does not hold the ${role} role.</p>`;
+${issueForms(role, stored)}`;
     return markup`<h3 id="${role}-grants">${grantsHeading(role)}</h3>
 ${form}
-${inactiveGrants(role, stored, true, `inactive-${role}-grants`, held)}`;
+${inactiveGrants(role, stored, true, `inactive-${role}-grants`)}`;
   });
   const note = isAdminOnly(credential)
     ? markup`<div class="box"><p class="hint">This credential only administers: it sees and manages everything and has no grants. Give it the read, publish, yank or delete role below to let a secret use grants.</p></div>`

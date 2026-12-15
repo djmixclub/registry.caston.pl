@@ -1203,12 +1203,12 @@ Administrators resolve issues through the write operations of `/api/v2` (6.13, 6
   differently are different: for NuGet `>=1.0.0 <2.0.0` and `>=1.0 <2.0` are two grants, and
   an issue whose `result` is the first is dropped when the list holds only the second. This
   applies only to the roles the credential holds after the write. A write that removes a role
-  (`PATCH` of the credential's `roles`) keeps that role's grants stored and its issues, both
-  `narrowed` and `unsupported`, untouched until `resolveMigrationIssues` names them, and
-  they apply again when the role is added back: a view can list an issue for a role the
-  credential no longer holds. The exception is a `PATCH` that makes the credential
-  admin-only (`roles` of exactly `["admin"]`): that clears all its grants, so all its
-  migration issues, `narrowed` and `unsupported`, are dropped with them.
+  (`PATCH` of the credential's `roles`, including one that makes the credential admin-only)
+  clears that role's grants (6.15), and all its migration issues, `narrowed` and
+  `unsupported`, are dropped with them. Adding the role back starts from an empty list and no
+  issues. A view never lists an issue for a role the credential does not hold: a 0.5.0 record
+  that still has a list for such a role (inactive, it grants nothing) is read without
+  translating it, so it yields no issues.
 - A grant list with an invalid grant is rejected as a whole (section 4); nothing is
   stored, and issues are unchanged.
 
@@ -2228,9 +2228,9 @@ with a corrected grant in the role's list, replaces an inactive grant in one wri
 are ignored, but the field must be an array of strings (`400` otherwise, even when no issue
 exists). Issues the request does not mention stay, and a `narrowed` issue whose `result`
 grant is no longer in its role's active list after the request is dropped automatically (5.4:
-how grants are compared). The automatic drop covers only the roles the credential holds after the
-request: the issues of a role it does not hold stay until `resolveMigrationIssues` names them, so
-a view can list an issue for a role the credential no longer holds. A request that only has `resolveMigrationIssues` is valid.
+how grants are compared). For a role the request
+removes, the grants are cleared and all its issues, `narrowed` and `unsupported`, are dropped with
+them; the issues of the roles the credential keeps follow the rules above. A request that only has `resolveMigrationIssues` is valid.
 
 Response `200`: the updated `Credential`. Errors: `400 invalid_request`, `404 not_found`.
 

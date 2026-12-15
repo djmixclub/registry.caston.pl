@@ -677,7 +677,7 @@ nothing. Both are listed for you:
   original rule and the reason; type new versions in **Replace with** and press **Replace** (required, never
   read as `*` when blank): one write adds the original grant (ecosystem, package,
   `transitive`, `dependency`) with those versions and drops the entry; or **Remove** to drop
-  it. For a role the credential no longer holds only **Remove** is offered. These buttons
+  it. Removing a role from a credential clears its grants and drops its entries. These buttons
   reload the page, so save your other edits in the grants form first. A "needs attention"
   indicator marks the credentials list and overview, the registries list and each registry
   heading until nothing is left to review.

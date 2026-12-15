@@ -446,13 +446,21 @@ export function clearCredentialCache(): void {
  * A stored value as a credential record of `project`, grants normalised; else `null`. A value
  * without the `grantSyntax` marker is a 0.5.0 record: its grants (after the legacy-shape upgrade)
  * are translated in memory to the shared syntax, the narrowed ones reported and the untranslatable
- * ones moved into `migrationIssues`, where they authorize nothing.
+ * ones moved into `migrationIssues`, where they authorize nothing. Only the roles the credential
+ * holds are translated: the leftover list of a role it does not hold is inactive and clears on
+ * the next roles write, so it yields no grants and no issues.
  */
 export function toCredentialRecord(value: unknown, project: string): CredentialRecord | null {
   const record = upgradeRecord(value);
   if (record === null || record.project !== project) return null;
   if (!hasGrantSyntax(value)) {
-    const migrated = migrateStoredLists(record.grants);
+    const held = (role: GrantRole) => record.roles.includes(role);
+    const migrated = migrateStoredLists({
+      read: held("read") ? record.grants.read : [],
+      publish: held("publish") ? record.grants.publish : [],
+      yank: held("yank") ? record.grants.yank : [],
+      delete: held("delete") ? record.grants.delete : [],
+    });
     return { ...record, grants: migrated.grants, migrationIssues: migrated.issues };
   }
   // Records written before grants carried `transitive` read as `transitive: true`.

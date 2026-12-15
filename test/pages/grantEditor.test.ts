@@ -378,21 +378,15 @@ describe("inactive grants", () => {
     expect(html.match(/data-grant-row>/g)).toHaveLength(4 + 0);
   });
 
-  it("show for a role the credential no longer holds, where they can only be removed", () => {
+  it("are not shown for a role the credential does not hold", () => {
     const page = grantsTab({
       ...shop,
       roles: ["read"],
       publish_grants: [],
       migrationIssues: [publishInactive],
     });
-    expect(page).toContain("The credential does not hold the publish role.");
-    expect(page).toContain('data-inactive-grants="publish"');
+    expect(page).not.toContain('data-inactive-grants="publish"');
     expect(page).not.toContain('data-grants-field="publish_grants"');
-    // Replacing would fail (the role is not held), so only Remove is offered.
-    const section = page.slice(page.indexOf('data-inactive-grants="publish"'));
-    expect(section).toContain('value="remove"');
-    expect(section).not.toContain('value="replace"');
-    expect(section).not.toContain('name="versions"');
   });
 
   it("are listed on the public pages as well, with the public default for transitive", () => {

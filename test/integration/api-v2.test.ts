@@ -328,7 +328,7 @@ describe("credentials", () => {
     expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["read-2"]);
   });
 
-  it("keeps the narrowed issue of a role the credential does not hold", async () => {
+  it("reads no issues for a leftover list of a role the credential does not hold", async () => {
     const { project } = await seedLegacy();
     const raw = JSON.parse(await rawText(`cred:${project}`)) as Record<string, unknown>;
     raw.grants = {
@@ -339,15 +339,13 @@ describe("credentials", () => {
     };
     await env.AUTH.put(`cred:${project}`, JSON.stringify(raw));
     clearCredentialCache();
-    expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["publish-0"]);
+    const view = await getCredentialView(project);
+    expect(view.migrationIssues).toEqual([]);
+    expect(view.publish_grants).toEqual([]);
 
     const res = await patchCredential(project, { include_public: true });
     expect(res.status).toBe(200);
-    expect(ids((await res.json<CredentialView>()).migrationIssues)).toEqual(["publish-0"]);
-    expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["publish-0"]);
-
-    const resolved = await patchCredential(project, { resolveMigrationIssues: ["publish-0"] });
-    expect((await resolved.json<CredentialView>()).migrationIssues).toEqual([]);
+    expect((await res.json<CredentialView>()).migrationIssues).toEqual([]);
   });
 
   it("drops every issue and grant of a credential that becomes admin-only", async () => {
@@ -470,12 +468,28 @@ describe("credentials", () => {
     expect(ids(changed.migrationIssues)).toEqual(["read-2"]);
   });
 
-  it("keeps the issues of a role the credential no longer holds", async () => {
+  it("drops the grants and issues of a removed role, and re-adding it starts empty", async () => {
     const { project } = await seedLegacy(["read", "publish"]);
+    expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["read-1", "read-2"]);
     const view = await (
       await patchCredential(project, { roles: ["publish"] })
     ).json<CredentialView>();
     expect(view.read_grants).toEqual([]);
+    expect(view.migrationIssues).toEqual([]);
+    expect((await getCredentialView(project)).migrationIssues).toEqual([]);
+    const back = await (
+      await patchCredential(project, { roles: ["read", "publish"] })
+    ).json<CredentialView>();
+    expect(back.read_grants).toEqual([]);
+    expect(back.migrationIssues).toEqual([]);
+  });
+
+  it("keeps the issues of the roles a roles change leaves in place", async () => {
+    const { project } = await seedLegacy(["read", "publish"]);
+    const view = await (
+      await patchCredential(project, { roles: ["read", "publish", "yank"] })
+    ).json<CredentialView>();
+    expect(view.read_grants).toEqual(ACTIVE);
     expect(ids(view.migrationIssues)).toEqual(["read-1", "read-2"]);
   });
 

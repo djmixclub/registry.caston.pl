@@ -341,19 +341,19 @@ describe("a credential with migration issues", () => {
     expect((await stored("gi-shop")).grants.read).toEqual([UI]);
   });
 
-  it("settles an issue of a role the credential no longer holds", async () => {
+  it("drops the issues of a role removed from the credential", async () => {
     await seed();
-    await putCredential(env, { ...(await stored("gi-shop")), roles: ["read"] });
-    const page = await html("/admin/credentials/gi-shop?tab=grants");
-    expect(page).toContain("The credential does not hold the publish role.");
-    const res = await post("/admin/credentials/gi-shop/grant-issues/publish-1", {
-      action: "remove",
+    const patched = await call("PATCH", "/api/v2/credentials/gi-shop", {
+      headers: { cookie, "x-requested-with": "fetch" },
+      body: { roles: ["read"] },
     });
-    expect(res.status).toBe(303);
+    expect(patched.status).toBe(200);
     expect((await stored("gi-shop")).migrationIssues.map((i) => i.id)).toEqual([
       "read-0",
       "read-1",
     ]);
+    const page = await html("/admin/credentials/gi-shop?tab=grants");
+    expect(page).not.toContain('data-inactive-grants="publish"');
   });
 });
 

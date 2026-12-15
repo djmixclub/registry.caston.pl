@@ -522,16 +522,51 @@ describe("reconcileMigrationIssues", () => {
     reason: "narrowed",
   };
 
-  it("keeps a narrowed issue of a role absent from the active lists", () => {
-    expect(reconcileMigrationIssues([narrowed], { read: [] })).toEqual([narrowed]);
+  const unsupported: MigrationIssue = {
+    ...narrowed,
+    id: "publish-1",
+    status: "unsupported",
+    result: null,
+  };
+
+  it("drops every issue of a role absent from the active lists", () => {
+    expect(reconcileMigrationIssues([narrowed, unsupported], { read: [] })).toEqual([]);
   });
 
-  it("drops a narrowed issue whose result is missing from a present role", () => {
-    expect(reconcileMigrationIssues([narrowed], { publish: [] })).toEqual([]);
-    expect(reconcileMigrationIssues([narrowed], { publish: [result] })).toEqual([narrowed]);
+  it("keeps the unsupported issue of a held role and drops a narrowed one that lost its result", () => {
+    expect(reconcileMigrationIssues([narrowed, unsupported], { publish: [] })).toEqual([
+      unsupported,
+    ]);
+    expect(reconcileMigrationIssues([narrowed, unsupported], { publish: [result] })).toEqual([
+      narrowed,
+      unsupported,
+    ]);
   });
 
-  it("drops the issue of an absent role when it is resolved", () => {
-    expect(reconcileMigrationIssues([narrowed], { read: [] }, ["publish-0"])).toEqual([]);
+  it("drops a resolved issue of a held role", () => {
+    expect(
+      reconcileMigrationIssues([narrowed, unsupported], { publish: [result] }, ["publish-1"]),
+    ).toEqual([narrowed]);
+  });
+
+  it("a removed role keeps neither grants nor issues when it is added back", async () => {
+    await env.AUTH.put(
+      "cred:lifecycle",
+      JSON.stringify({
+        project: "lifecycle",
+        roles: ["read", "publish"],
+        auth: [],
+        grants: {
+          read: [{ eco: "maven", package: "org:sdk", versions: "[1.0,2.0)" }],
+          publish: [],
+        },
+      }),
+    );
+    const removed = await updateGrants(env, "lifecycle", { roles: ["publish"] });
+    expect(removed.read_grants).toEqual([]);
+    expect(removed.migrationIssues).toEqual([]);
+    const added = await updateGrants(env, "lifecycle", { roles: ["read", "publish"] });
+    expect(added.read_grants).toEqual([]);
+    expect(added.migrationIssues).toEqual([]);
   });
 });
