@@ -526,6 +526,78 @@ export function isAllVersions(value: GrantVersions): boolean {
   return value.kind === "all";
 }
 
+/** `1.2.*` read as "1.2.x releases", `1.*` as "1.x releases". */
+function lineOf(shorthand: string): string {
+  return `${shorthand.slice(0, -1)}x`;
+}
+
+/** The sentence for one bound of an interval, e.g. "from 1.2.0" or "above 1.0.0". */
+function describeBounds(clause: Extract<GrantVersionClause, { kind: "interval" }>): string {
+  const { lower, upper } = clause;
+  const from =
+    lower === undefined ? "" : lower.inclusive ? `from ${lower.version}` : `above ${lower.version}`;
+  if (upper === undefined) return lower?.inclusive === true ? `${from} on` : from;
+  const up = upper.inclusive
+    ? `up to and including ${upper.version}`
+    : `up to, not including, ${upper.version}`;
+  return from === "" ? up : `${from} ${up}`;
+}
+
+function describeClause(clause: GrantVersionClause, scheme?: GrantVersionScheme): string {
+  switch (clause.kind) {
+    case "exact":
+      return `exactly ${clause.version}`;
+    case "prerelease": {
+      if (clause.channel === undefined) {
+        return `every prerelease of ${clause.target}, not ${clause.target} itself`;
+      }
+      // The channel the ecosystem matches (Maven `CR` is `rc`, NuGet identifiers are lower-case).
+      const normal =
+        scheme === undefined ? null : probeChannel(clause.target, clause.channel, scheme);
+      const written = normal !== null && normal !== clause.channel ? ` (${clause.channel})` : "";
+      return `prereleases of ${clause.target} on the ${normal ?? clause.channel} channel${written}`;
+    }
+    case "interval": {
+      if (clause.shorthand !== undefined) {
+        const line = lineOf(clause.shorthand);
+        return clause.prereleasePolicy === "includeByTarget"
+          ? `${line} releases and their prereleases`
+          : `${line} releases, without prereleases`;
+      }
+      const bounds = describeBounds(clause);
+      if (clause.prereleasePolicy === "includeByTarget") {
+        return `releases ${bounds}, and their prereleases`;
+      }
+      if (clause.prereleasePolicy === "stable") return `releases ${bounds}, without prereleases`;
+      // A prerelease bound: only the prereleases of the bounds' own releases are inside.
+      const targets: string[] = [];
+      for (const bound of [clause.lower, clause.upper]) {
+        if (bound === undefined || scheme === undefined || !scheme.isPrerelease(bound.version)) {
+          continue;
+        }
+        const target = scheme.prereleaseInfo(bound.version)?.target;
+        if (target !== undefined && !targets.includes(target)) targets.push(target);
+      }
+      const only =
+        targets.length === 0
+          ? "prereleases only of the bounds' own releases"
+          : `prereleases only of ${targets.join(" and ")}`;
+      return `versions ${bounds}; ${only}`;
+    }
+  }
+}
+
+/**
+ * One plain-English sentence per clause of an expression (the panel shows them under a grant):
+ * "1.2.x releases, without prereleases", "prereleases of 2.0.0 on the rc channel", "every version,
+ * prereleases included" for `*`. The scheme names the releases a prerelease bound leads to; the
+ * sentence is a little less specific without it.
+ */
+export function describeGrantVersions(value: GrantVersions, scheme?: GrantVersionScheme): string[] {
+  if (value.kind === "all") return ["every version, prereleases included"];
+  return value.clauses.map((clause) => describeClause(clause, scheme));
+}
+
 /** The message of a `versions` error: ``Grant `versions` is invalid: clause 2 `x`: reason. Example: `y`.`` */
 export function describeGrantVersionsError(error: GrantVersionsError): string {
   const where =
