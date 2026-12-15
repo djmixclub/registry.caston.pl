@@ -19,6 +19,7 @@
  * served from their R2 objects (inline archive routes).
  */
 
+import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
 import { sha256HexToBase64 } from "../../core/presign";
 import {
@@ -822,5 +823,10 @@ export const swiftAdapter: Adapter = {
   isPrerelease,
   prereleaseInfo,
   compareGrantVersions: (a, b) => compareSemver(a, b),
+  translateLegacyVersions: (constraint) =>
+    translateSemverRange(constraint, "npm", {
+      eco: "swift",
+      validateVersion: validateSwiftVersion,
+    }),
   dependencies,
 };

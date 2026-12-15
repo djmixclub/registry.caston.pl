@@ -5,6 +5,7 @@
  * renders the cargo configuration snippets.
  */
 
+import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
 import {
   compareVersions,
@@ -526,5 +527,10 @@ export const cargoAdapter: Adapter = {
   isPrerelease,
   prereleaseInfo,
   compareGrantVersions: (a, b) => compareVersions(a, b),
+  translateLegacyVersions: (constraint) =>
+    translateSemverRange(constraint, "cargo", {
+      eco: "cargo",
+      validateVersion: validateCargoVersion,
+    }),
   dependencies,
 };

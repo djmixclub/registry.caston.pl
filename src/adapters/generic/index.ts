@@ -5,6 +5,7 @@
  * (yanked included); grants, labels, `latest` and yanked versions are applied when serving.
  */
 
+import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
 import {
   compareVersions as compareSemver,
@@ -676,5 +677,10 @@ export const genericAdapter: Adapter = {
   isPrerelease,
   prereleaseInfo,
   compareGrantVersions: (a, b) => compareSemver(a, b),
+  translateLegacyVersions: (constraint) =>
+    translateSemverRange(constraint, "npm", {
+      eco: "generic",
+      validateVersion: validateGenericVersion,
+    }),
   dependencies: () => [],
 };

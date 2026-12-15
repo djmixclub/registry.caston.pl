@@ -4,6 +4,7 @@
  * `packages.json`, filters metadata by grants and renders the client configuration snippets.
  */
 
+import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
 import { isValidRange, satisfies } from "../../core/semver";
 import { fileKey, indexKey } from "../../core/storage";
@@ -567,5 +568,10 @@ export const composerAdapter: Adapter = {
   isPrerelease: isComposerPrerelease,
   prereleaseInfo: composerPrereleaseInfo,
   compareGrantVersions: compareComposerVersions,
+  translateLegacyVersions: (constraint) =>
+    translateSemverRange(constraint, "composer", {
+      eco: "composer",
+      validateVersion: validateComposerVersion,
+    }),
   dependencies,
 };

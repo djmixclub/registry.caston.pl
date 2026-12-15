@@ -29,9 +29,11 @@ export interface SemVer {
   build: string[];
 }
 
-type Op = "<" | "<=" | ">" | ">=" | "=" | "!=";
+/** A comparison operator of a parsed range (`!=` only in the composer dialect). */
+export type Op = "<" | "<=" | ">" | ">=" | "=" | "!=";
 
-interface Comparator {
+/** One comparator of a parsed range: an operator and a version. */
+export interface Comparator {
   op: Op;
   version: SemVer;
 }
@@ -132,6 +134,15 @@ function compareParsed(a: SemVer, b: SemVer): number {
     Math.sign(a.patch - b.patch) ||
     comparePrerelease(a.prerelease, b.prerelease)
   );
+}
+
+/**
+ * Precedence of two parsed versions (build metadata ignored), as {@link compareVersions} orders
+ * them; for the versions inside a parsed {@link Range} (composer prerelease identifiers are
+ * already normalised there).
+ */
+export function compareSemVer(a: SemVer, b: SemVer): number {
+  return compareParsed(a, b);
 }
 
 function toSemVer(v: string | SemVer): SemVer {

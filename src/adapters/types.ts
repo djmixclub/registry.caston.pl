@@ -31,6 +31,18 @@ export interface PrereleaseInfo {
 }
 
 /**
+ * Result of translating a 0.5.0 grant constraint into the shared grant syntax (docs/spec.md,
+ * "Grants"). `narrowed` never widens access; `unsupported` has no safe translation.
+ */
+export interface LegacyVersionsTranslation {
+  status: "equivalent" | "narrowed" | "unsupported";
+  /** Canonical new expression; `null` when unsupported. */
+  versions: string | null;
+  /** English explanation for `narrowed` and `unsupported` (shown to admins); `null` when equivalent. */
+  reason: string | null;
+}
+
+/**
  * One file of a version. The kernel only requires a non-empty list with unique names; roles are
  * an adapter decision: composer, npm and cargo require exactly one file with role `archive` (a
  * single file without a role counts as the archive), generic ignores `role` and uses `labels`.
@@ -473,6 +485,12 @@ export interface Adapter {
    * on an invalid version, so callers validate first.
    */
   compareGrantVersions(a: string, b: string): number;
+  /**
+   * Translates a 0.5.0 grant `versions` constraint (the ecosystem's native syntax; never `*`
+   * or blank, the kernel handles those) into the shared grant syntax without ever widening
+   * access. Pure; never throws.
+   */
+  translateLegacyVersions(constraint: string): LegacyVersionsTranslation;
   /**
    * The dependencies a version declares in its manifest (`native`), every kind (optional,
    * dev, peer) included, for transitive access (docs/api.md 5.3). The kernel keeps only the

@@ -18,6 +18,7 @@
  * `…/<version>/<file>.sha1` come from the same document, so no request reads a manifest.
  */
 
+import { translateMavenLegacy } from "./legacy";
 import { ValidationError } from "../../core/errors";
 import { fileKey, indexKey } from "../../core/storage";
 import {
@@ -766,5 +767,6 @@ export const mavenAdapter: Adapter = {
   isPrerelease: isMavenPrerelease,
   prereleaseInfo: mavenPrereleaseInfo,
   compareGrantVersions: compareMavenVersions,
+  translateLegacyVersions: translateMavenLegacy,
   dependencies,
 };
