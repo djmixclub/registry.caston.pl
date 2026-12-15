@@ -787,6 +787,22 @@ function rfc3339(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
+/**
+ * The name a manifest under an ambiguous prefix says it has (its keys may decode to another
+ * package's name), or the decoded name when it is unreadable, invalid or not of this prefix.
+ */
+async function ownName(env: StorageEnv, key: string, encoded: string, eco: Eco): Promise<string> {
+  const decoded = decodePackageName(encoded, eco);
+  try {
+    const value = await readJson(env, key);
+    // Non-flat ecosystems have no `storedName`: the manifest's name is the stored name.
+    if (isManifest(value) && encodePackageName(value.name) === encoded) return value.name;
+  } catch {
+    // Unreadable: the decoded name is the best guess left.
+  }
+  return decoded;
+}
+
 /** The entries of one ecosystem computed from the listing of its manifests. */
 async function scanPackages(env: StorageEnv, eco: Eco): Promise<Record<string, PackageMetaEntry>> {
   const prefix = `${eco}/pkg/`;
@@ -794,7 +810,9 @@ async function scanPackages(env: StorageEnv, eco: Eco): Promise<Record<string, P
   for (const object of await listAll(env, prefix)) {
     const parts = object.key.slice(prefix.length).split("/");
     if (parts.length !== 3 || parts[2] !== MANIFEST_FILE || !parts[0]) continue;
-    const name = decodePackageName(parts[0], eco);
+    const name = mayShareKeys(eco, parts[0])
+      ? await ownName(env, object.key, parts[0], eco)
+      : decodePackageName(parts[0], eco);
     const entry = found.get(name);
     if (entry === undefined) found.set(name, { versions: 1, updated: object.uploaded });
     else {

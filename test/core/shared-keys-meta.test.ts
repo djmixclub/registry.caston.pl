@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { Manifest } from "../../src/adapters/types";
 import { upgradePackageEntries } from "../../src/core/cron";
 import { listPackageSummaries } from "../../src/core/packages";
-import { addPackageToMeta, readPackagesMeta, writeManifest } from "../../src/core/storage";
+import {
+  addPackageToMeta,
+  readPackagesMeta,
+  writeManifest,
+  rebuildPackagesMeta,
+} from "../../src/core/storage";
 import { identityOf } from "../records";
 
 // The valid npm names `@a/b__c` and `@a__b/c` encode to the same R2 keys, so they share the
@@ -46,5 +51,23 @@ describe("old-format meta entries under a shared prefix", () => {
     const entry = (await readPackagesMeta(env)).npm[first];
     expect(entry?.names).toEqual(["1.0.0"]);
     expect(entry?.versions).toBe(1);
+  });
+});
+
+describe("rebuildPackagesMeta with names that share keys", () => {
+  it("records a lone @y2__b/c under its own name", async () => {
+    await writeManifest(env, manifestOf("npm", "@y2__b/c", "1.0.0"));
+    const meta = await rebuildPackagesMeta(env, "npm");
+    expect(meta.npm["@y2__b/c"]?.versions).toBe(1);
+    expect(meta.npm["@y2/b__c"]).toBeUndefined();
+  });
+
+  it("records each of two names with its own version count", async () => {
+    await writeManifest(env, manifestOf("npm", "@y3/b__c", "1.0.0"));
+    await writeManifest(env, manifestOf("npm", "@y3/b__c", "1.1.0"));
+    await writeManifest(env, manifestOf("npm", "@y3__b/c", "2.0.0"));
+    const meta = await rebuildPackagesMeta(env, "npm");
+    expect(meta.npm["@y3/b__c"]?.versions).toBe(2);
+    expect(meta.npm["@y3__b/c"]?.versions).toBe(1);
   });
 });
