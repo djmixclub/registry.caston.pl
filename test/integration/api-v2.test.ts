@@ -350,6 +350,23 @@ describe("credentials", () => {
     expect((await resolved.json<CredentialView>()).migrationIssues).toEqual([]);
   });
 
+  it("drops every issue and grant of a credential that becomes admin-only", async () => {
+    const { project } = await seedLegacy(["read", "admin"]);
+    expect(ids((await getCredentialView(project)).migrationIssues)).toEqual(["read-1", "read-2"]);
+    const res = await patchCredential(project, { roles: ["admin"] });
+    expect(res.status).toBe(200);
+    const view = await res.json<CredentialView>();
+    expect(view.migrationIssues).toEqual([]);
+    expect(view.read_grants).toEqual([]);
+    const stored = await getCredentialView(project);
+    expect(stored.migrationIssues).toEqual([]);
+    expect(stored.read_grants).toEqual([]);
+    const back = await patchCredential(project, { roles: ["read", "admin"] });
+    const readded = await back.json<CredentialView>();
+    expect(readded.read_grants).toEqual([]);
+    expect(readded.migrationIssues).toEqual([]);
+  });
+
   it("discards an inactive issue with only its id", async () => {
     const { project } = await seedLegacy();
     const view = await (

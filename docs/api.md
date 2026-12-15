@@ -1183,7 +1183,9 @@ Administrators resolve issues through the write operations of `/api/v2` (6.13, 6
   (`PATCH` of the credential's `roles`) keeps that role's grants stored and its issues, both
   `narrowed` and `unsupported`, untouched until `resolveMigrationIssues` names them, and
   they apply again when the role is added back: a view can list an issue for a role the
-  credential no longer holds.
+  credential no longer holds. The exception is a `PATCH` that makes the credential
+  admin-only (`roles` of exactly `["admin"]`): that clears all its grants, so all its
+  migration issues, `narrowed` and `unsupported`, are dropped with them.
 - A grant list with an invalid grant is rejected as a whole (section 4); nothing is
   stored, and issues are unchanged.
 

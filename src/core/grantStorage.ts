@@ -118,6 +118,7 @@ export function sameGrant(a: Grant, b: Grant): boolean {
  * is no longer in its role's list (the admin changed or removed it); an `unsupported` issue leaves
  * only through `resolved`. A role missing from `active` is not held: its issues stay untouched
  * (its stored grants are not edited, and they come back when the role is added) until `resolved`.
+ * The caller drops every issue when the holder becomes admin-only: that clears all its grants.
  */
 export function reconcileMigrationIssues(
   issues: readonly MigrationIssue[],
