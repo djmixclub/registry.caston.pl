@@ -39,10 +39,9 @@ export interface SettleOptions {
   /**
    * When to leave a repair marker for a rebuild that fails. `written` (default): on a failure
    * once this call has started writing derived state in any round. `always`: also on a failure
-   * before any write, for a caller that changed a manifest before the rebuild. `never`: the
-   * repair itself, which keeps the markers it works from.
+   * before any write, for a caller that changed a manifest before the rebuild.
    */
-  marker?: "written" | "always" | "never" | undefined;
+  marker?: "written" | "always" | undefined;
 }
 
 export interface Settled {
@@ -228,7 +227,7 @@ export async function settlePackage(
     }
   } catch (err) {
     const useless = err instanceof InvalidManifestError;
-    if (mode !== "never" && (wrote || (mode === "always" && !useless))) {
+    if (wrote || (mode === "always" && !useless)) {
       try {
         await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now);
       } catch {
@@ -237,12 +236,10 @@ export async function settlePackage(
     }
     throw err;
   }
-  if (mode !== "never") {
-    try {
-      await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now);
-    } catch {
-      // Best effort, as for any other failure.
-    }
+  try {
+    await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now);
+  } catch {
+    // Best effort, as for any other failure.
   }
   throw new SettleExhaustedError(
     "internal_error",
@@ -277,7 +274,10 @@ async function readRepairCursor(
 /**
  * Settles the packages that have repair markers (left by rebuilds that may be stale), at most
  * `limit` markers per call, and deletes the markers of a package once it settled. A package
- * whose repair fails for any reason keeps all its markers for a later run; markers of disabled
+ * whose repair fails for any reason keeps all its markers for a later run, and a repair that
+ * fails after it started writing leaves a fresh marker of its own as well: a marker it read may
+ * belong to a request that finished (and removed it) while the repair worked, so its stale
+ * writes must not depend on the markers it started from. Markers of disabled
  * ecosystems are kept. Retained markers would fill the first page for good, so a run that
  * leaves more markers behind stores a cursor (`_meta/repair-cursor.json`) and the next run
  * continues after it; the run that reaches the end starts over. Returns how many packages were
@@ -359,7 +359,6 @@ async function repairPage(
         deps: "all",
         touch: false,
         indexKeys: [...new Set(markers.flatMap((m) => m.indexKeys))],
-        marker: "never",
       });
     } catch {
       continue;

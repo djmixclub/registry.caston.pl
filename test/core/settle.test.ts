@@ -377,7 +377,7 @@ describe("settlePackage", () => {
     expect(await markerKeys()).toEqual([]);
   });
 
-  it("keeps the original marker when the repair itself keeps being overtaken", async () => {
+  it("keeps the original marker and adds a fresh one when the repair keeps being overtaken", async () => {
     await clearRepair();
     const name = unique();
     const [one] = await store(name, ["1.0.0"]);
@@ -401,7 +401,9 @@ describe("settlePackage", () => {
       },
     });
     expect(await repairPackages({ ...busy, ECOSYSTEMS: "composer" }, T1)).toBe(0);
-    expect(await markerKeys()).toEqual([key]);
+    const left = await markerKeys();
+    expect(left).toContain(key);
+    expect(left).toHaveLength(2);
     await clearRepair();
   });
 });
@@ -977,6 +979,42 @@ describe("operations that overlap a rebuild", () => {
       expect(await markerKeys()).toHaveLength(1);
       expect(await repairPackages(only, T2)).toBe(1);
       expect(await markerKeys()).toEqual([]);
+    });
+
+    it("leaves a fresh marker when a repair fails after writing over a finished delete", async () => {
+      await clearRepair();
+      const name = unique();
+      await seedAll(name, ["1.0.0", "1.1.0"]);
+      await env.R2_BUCKET.put(indexKeyOf(name), JSON.stringify({ packages: { [name]: [] } }));
+      // The marker the repair works from; it stands for the pre-written marker of a delete.
+      const original = await marker("composer", name, [indexKeyOf(name)]);
+      let stale = false;
+      let failed = false;
+      const racing = hooked({
+        put: onceFor(
+          async () => {
+            // The delete finishes (and removes its marker) after the repair read the manifests.
+            await deleteVersion(env, "composer", name, "1.0.0", T1, BASE);
+            await env.R2_BUCKET.delete(original);
+            stale = true;
+          },
+          (key) => key === indexKeyOf(name),
+        ),
+        list: async (prefix) => {
+          if (stale && !failed && prefix?.startsWith(manifestPrefix(name))) {
+            failed = true;
+            throw new Error("r2 down");
+          }
+        },
+      });
+      expect(await repairPackages({ ...racing, ECOSYSTEMS: "composer" }, T2)).toBe(0);
+      expect(failed).toBe(true);
+      expect(await offered(name)).toEqual(["1.0.0", "1.1.0"]);
+      expect((await markerKeys(markerPrefix(name))).length).toBeGreaterThan(0);
+
+      expect(await repairPackages(only, T2)).toBe(1);
+      expect(await offered(name)).toEqual(["1.1.0"]);
+      expect(await markerKeys(markerPrefix(name))).toEqual([]);
     });
 
     it("creates and deletes nothing when there are no markers and no cursor", async () => {
