@@ -1292,7 +1292,9 @@ export async function deleteStaging(env: StorageEnv, uploadId: string): Promise<
 
 /**
  * Upload ids whose staging prefix is older than `olderThan`: by `createdAt` of `meta.json`, or,
- * when the meta is missing or unreadable, by the newest `uploaded` of the prefix's objects.
+ * when the meta is missing or not JSON, by the newest `uploaded` of the prefix's objects. An
+ * upload whose meta body cannot be read is skipped in this run (it is not counted as stale), so
+ * that it cannot make the whole cleanup fail; the next run tries it again.
  */
 export async function listStaleStaging(env: StorageEnv, olderThan: Date): Promise<string[]> {
   const groups = new Map<string, { newest: Date; hasMeta: boolean }>();
@@ -1308,7 +1310,14 @@ export async function listStaleStaging(env: StorageEnv, olderThan: Date): Promis
   }
   const stale: string[] = [];
   for (const [uploadId, group] of groups) {
-    const meta = group.hasMeta ? await readStagingMeta(env, uploadId) : null;
+    let meta: StagingMeta | null = null;
+    if (group.hasMeta) {
+      try {
+        meta = await readStagingMeta(env, uploadId);
+      } catch {
+        continue;
+      }
+    }
     const created = meta === null ? NaN : Date.parse(meta.createdAt);
     const age = Number.isNaN(created) ? group.newest.getTime() : created;
     if (age < olderThan.getTime()) stale.push(uploadId);
