@@ -401,13 +401,12 @@ async function recordDigests(
   );
 }
 
-/** Runs a best-effort write; reports whether it succeeded. */
-async function tryWrite(write: () => Promise<unknown>): Promise<boolean> {
+/** Runs a best-effort write: a failure is ignored. */
+async function tryWrite(write: () => Promise<unknown>): Promise<void> {
   try {
     await write();
-    return true;
   } catch {
-    return false;
+    // Best effort: the caller has another way to finish the job.
   }
 }
 
@@ -648,22 +647,22 @@ export async function commit(
   }
   // The files are promoted: the version is stored. From here on a failure must leave either a
   // result a retry can finish or a repair marker. The response does not depend on the digests.
-  const stored: Manifest = manifest;
+  const promoted: Manifest = manifest;
   const response: CommitResponse = {
     eco: manifest.eco,
     name: manifest.name,
     version: manifest.version,
-    url: adapter.versionUrl(manifest, publicUrl),
+    url: adapter.versionUrl(promoted, publicUrl),
     files: parsed.files.map((f) => ({
       name: f.name,
-      url: adapter.fileUrl(stored, f, publicUrl),
+      url: adapter.fileUrl(promoted, f, publicUrl),
     })),
   };
   // The result is stored before the derived state is rebuilt, marked unsettled and carrying the
   // digests not yet in the manifest: a retry finds the manifest stored and finishes the job
   // instead of answering `version_exists`. Success even when the version is deleted concurrently.
   const result = { publishedBy: identity.project, committedAt: rfc3339(now) };
-  const recorded = await tryWrite(() =>
+  await tryWrite(() =>
     writeStagingResult(env, uploadId, {
       ...result,
       response: { ...response },
@@ -672,25 +671,26 @@ export async function commit(
     }),
   );
   try {
-    manifest = await recordDigests(env, stored, computed);
+    manifest = await recordDigests(env, promoted, computed);
   } catch (err) {
-    // Without a stored result nothing lets a retry finish: leave a repair marker (the version
-    // is then indexed without the digests).
-    if (!recorded) {
-      await tryWrite(() =>
-        writeRepairMarker(
-          env,
-          stored.eco,
-          stored.name,
-          publicUrl,
-          indexKeysOf(adapter, stored, publicUrl),
-          now,
-        ),
-      );
-    }
+    // The pending result only helps a client that retries: always leave a repair marker too, so
+    // the version gets indexed (without the digests) even when no retry comes; a later retry
+    // still records the digests.
+    await tryWrite(() =>
+      writeRepairMarker(
+        env,
+        promoted.eco,
+        promoted.name,
+        publicUrl,
+        indexKeysOf(adapter, promoted, publicUrl),
+        now,
+      ),
+    );
     throw err;
   }
   await settleCommitted(env, adapter, manifest, publicUrl, now);
-  await writeStagingResult(env, uploadId, { ...result, response: { ...response } });
+  // The rebuild succeeded: everything is done, so a failing write only leaves the result pending
+  // (a retry then replays it).
+  await tryWrite(() => writeStagingResult(env, uploadId, { ...result, response: { ...response } }));
   return response;
 }

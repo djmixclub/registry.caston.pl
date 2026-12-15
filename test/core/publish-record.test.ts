@@ -127,6 +127,11 @@ describe("recording a commit once its files are stored", () => {
     expect(pending?.settled).toBe(false);
     expect(pending?.digests).toEqual({ "lib.zip": expect.objectContaining({ sha1 }) });
 
+    // A repair marker covers a client that never retries.
+    expect(await repairKeys(name)).toHaveLength(1);
+    expect(await repairPackages({ ...env, ECOSYSTEMS: "composer" }, T1)).toBeGreaterThan(0);
+    expect(await offered(name)).toEqual([{ version: "1.0.0" }]);
+
     const retry = await commit(env, publisher(), { uploadId }, T1, BASE);
     expect(retry).toEqual(pending?.response);
     const manifest = await readManifest(env, "composer", name, "1.0.0");
@@ -157,5 +162,19 @@ describe("recording a commit once its files are stored", () => {
     // Degraded: indexed without the digests.
     expect(await offered(name)).toEqual([{ version: "1.0.0" }]);
     expect(await repairKeys(name)).toEqual([]);
+  });
+
+  it("returns the response when only the final result write fails", async () => {
+    const name = unique();
+    const { uploadId } = await prepare(name, "1.0.0");
+    // The first put of the result is the pending record, the second the settled one.
+    const flaky = hooked({ put: failing((k) => k === resultKey(uploadId), 1) });
+    const res = await commit(flaky, publisher(), { uploadId }, NOW, BASE);
+    expect(res.version).toBe("1.0.0");
+    expect((await offered(name)).map((v) => v.version)).toEqual(["1.0.0"]);
+    const stored = await readStagingResult(env, uploadId);
+    expect(stored?.settled).toBe(false);
+    expect(await commit(env, publisher(), { uploadId }, T1, BASE)).toEqual(res);
+    expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
   });
 });
