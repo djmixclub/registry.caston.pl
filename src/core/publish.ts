@@ -203,7 +203,11 @@ function parseWithAdapter(adapter: Adapter, input: PublishInit): Manifest {
   return adapter.parseManifest(input);
 }
 
-function requireGrant(identity: Identity, adapter: Adapter, m: Manifest): void {
+function requireGrant(
+  identity: Identity,
+  adapter: Adapter,
+  m: Pick<Manifest, "eco" | "name" | "version">,
+): void {
   if (!isAllowed(identity.grants.publish, adapter.eco, m.name, m.version, adapter.satisfies)) {
     throw new ValidationError(
       "forbidden",
@@ -423,6 +427,9 @@ async function settleCommitted(
     deps: "target",
     touch: true,
     indexKeys: indexKeysOf(adapter, manifest, publicUrl),
+    // The manifest is written: a failed rebuild must always leave a marker, because a refused
+    // retry (4xx) is not repeated by the CLI and the repair is then the only recovery.
+    marker: "always",
   });
 }
 
@@ -465,33 +472,56 @@ async function rollbackAndSettle(
   throw err;
 }
 
-/** Finishes the rebuild of a commit whose settle failed, then marks its result settled. */
+/**
+ * Finishes the rebuild of a commit whose settle failed, then marks its result settled. The
+ * result is only rewritten after the rebuild succeeded; an error leaves it pending.
+ */
 async function resumeSettle(
   env: PublishEnv,
   uploadId: string,
   done: StagingResult,
+  adapter: Adapter,
+  name: string,
+  version: string,
   now: Date,
   publicUrl: string,
 ): Promise<void> {
-  const { eco, name, version } = done.response;
-  const adapter = typeof eco === "string" ? getAdapter(env, eco) : null;
-  if (adapter !== null && typeof name === "string" && typeof version === "string") {
-    const manifest = await readManifest(env, adapter.eco, name, version);
-    if (manifest !== null) await settleCommitted(env, adapter, manifest, publicUrl, now);
-    else {
-      // Deleted meanwhile: the settle removes what is derived from it.
-      await settlePackage(env, adapter, name, { publicUrl }, now, {
-        target: { version },
-        deps: "target",
-        touch: true,
-      });
-    }
+  const manifest = await readManifest(env, adapter.eco, name, version);
+  if (manifest !== null) await settleCommitted(env, adapter, manifest, publicUrl, now);
+  else {
+    // Deleted meanwhile: the settle removes what is derived from it.
+    await settlePackage(env, adapter, name, { publicUrl }, now, {
+      target: { version },
+      deps: "target",
+      // The delete advanced `updated`; removing what is left of it must not bump it again.
+      touch: false,
+      marker: "always",
+    });
   }
   await writeStagingResult(env, uploadId, {
     publishedBy: done.publishedBy,
     committedAt: done.committedAt,
     response: done.response,
   });
+}
+
+/**
+ * Checks a stored, still pending result against the current state before its rebuild is
+ * resumed: the same grant and login scopes the normal commit enforces, and an enabled
+ * ecosystem. Nothing is written; the result stays pending on any error.
+ */
+function checkResume(
+  env: PublishEnv,
+  identity: Identity,
+  done: StagingResult,
+): { adapter: Adapter; name: string; version: string } {
+  const { eco, name, version } = done.response;
+  if (!isEco(eco) || typeof name !== "string" || typeof version !== "string") {
+    throw new ValidationError("internal_error", "The stored result of this upload is damaged.");
+  }
+  const adapter = adapterFor(env, eco);
+  requireGrant(identity, adapter, { eco, name, version });
+  return { adapter, name, version };
 }
 
 /**
@@ -515,7 +545,10 @@ export async function commit(
   const done = await readStagingResult(env, uploadId);
   if (done !== null) {
     if (done.publishedBy !== identity.project) throw unknown();
-    if (done.settled === false) await resumeSettle(env, uploadId, done, now, publicUrl);
+    if (done.settled === false) {
+      const { adapter, name, version } = checkResume(env, identity, done);
+      await resumeSettle(env, uploadId, done, adapter, name, version, now, publicUrl);
+    }
     return done.response as unknown as CommitResponse;
   }
   const meta = await readStagingMeta(env, uploadId);

@@ -17,6 +17,7 @@ import {
   readStagingResult,
   stagingKey,
   writeManifest,
+  writeStagingResult,
 } from "../../src/core/storage";
 import { identityOf } from "../records";
 
@@ -669,6 +670,110 @@ describe("operations that overlap a rebuild", () => {
       expect(await offered(name)).not.toContain("2.0.0");
       expect((await readPackagesMeta(env)).composer[name]?.names).toEqual(["1.0.0"]);
       expect(Object.keys((await readDepsGraph(env, "composer"))[name] ?? {})).toEqual(["1.0.0"]);
+      await clearRepair();
+    });
+  });
+
+  describe("resuming a commit that did not settle", () => {
+    /** Commits 2.0.0 with a rebuild that never settles; returns what a retry needs. */
+    async function leavePending(name: string) {
+      await seedAll(name, ["1.0.0"]);
+      const uploadId = await prepare(name, "2.0.0");
+      let lists = 0;
+      let extra = 0;
+      const busy = hooked({
+        list: async (p) => {
+          if (p !== manifestPrefix(name)) return;
+          lists += 1;
+          if (lists % 2 === 0) {
+            extra += 1;
+            await writeManifest(env, manifestOf(name, `0.0.${extra}`));
+          }
+        },
+      });
+      expect(await code(commit(busy, publisher(), { uploadId }, NOW, BASE))).toBe("internal_error");
+      const stored = await readStagingResult(env, uploadId);
+      expect(stored?.settled).toBe(false);
+      await clearRepair();
+      return { uploadId, stored };
+    }
+
+    const pendingOf = async (uploadId: string) => (await readStagingResult(env, uploadId))?.settled;
+
+    it("checks the current publish grant before resuming", async () => {
+      const name = unique();
+      const { uploadId } = await leavePending(name);
+      const other = identityOf("ci-acme", "publish", [
+        { eco: "composer", package: "other/*", versions: "*" },
+      ]);
+      expect(await code(commit(env, other, { uploadId }, T1, BASE))).toBe("forbidden");
+      expect(await pendingOf(uploadId)).toBe(false);
+    });
+
+    it("checks the scopes of a login token before resuming", async () => {
+      const name = unique();
+      const { uploadId } = await leavePending(name);
+      const login = {
+        ...publisher(),
+        scopes: [{ eco: "composer" as const, package: name, version: "9.9.9" }],
+      };
+      expect(await code(commit(env, login, { uploadId }, T1, BASE))).toBe("forbidden");
+      expect(await pendingOf(uploadId)).toBe(false);
+    });
+
+    it("stays pending while the ecosystem is disabled and finishes once it is enabled", async () => {
+      const name = unique();
+      const { uploadId, stored } = await leavePending(name);
+      const disabled = { ...env, ECOSYSTEMS: "npm" };
+      expect(await code(commit(disabled, publisher(), { uploadId }, T1, BASE))).toBe(
+        "invalid_request",
+      );
+      expect(await pendingOf(uploadId)).toBe(false);
+
+      expect(await commit(env, publisher(), { uploadId }, T2, BASE)).toEqual(stored?.response);
+      expect(await offered(name)).toContain("2.0.0");
+      expect(await pendingOf(uploadId)).toBeUndefined();
+    });
+
+    it("does not bump `updated` when the resume finds the version deleted meanwhile", async () => {
+      const name = unique();
+      const { uploadId } = await leavePending(name);
+      await deleteVersion(env, "composer", name, "2.0.0", T1, BASE);
+      await commit(env, publisher(), { uploadId }, T2, BASE);
+      expect(await pendingOf(uploadId)).toBeUndefined();
+      expect(await offered(name)).not.toContain("2.0.0");
+      expect((await readPackagesMeta(env)).composer[name]?.updated).toBe("2026-11-01T10:00:00Z");
+      await clearRepair();
+    });
+
+    it("keeps a stored result with a damaged response pending", async () => {
+      const name = unique();
+      const { uploadId, stored } = await leavePending(name);
+      await writeStagingResult(env, uploadId, {
+        publishedBy: "ci-acme",
+        committedAt: "2026-10-28T10:12:00Z",
+        response: { ...stored?.response, name: 5 },
+        settled: false,
+      });
+      expect(await code(commit(env, publisher(), { uploadId }, T1, BASE))).toBe("internal_error");
+      expect(await pendingOf(uploadId)).toBe(false);
+    });
+
+    it("leaves a marker when the first rebuild fails before it wrote anything", async () => {
+      await clearRepair();
+      const name = unique();
+      await seedAll(name, ["1.0.0"]);
+      const uploadId = await prepare(name, "2.0.0");
+      const down = hooked({
+        list: async (p) => {
+          if (p === manifestPrefix(name)) throw new Error("r2 down");
+        },
+      });
+      await expect(commit(down, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("r2 down");
+      expect(await markerKeys(markerPrefix(name))).not.toEqual([]);
+
+      expect(await repairPackages({ ...env, ECOSYSTEMS: "composer" }, T1)).toBe(1);
+      expect(await offered(name)).toContain("2.0.0");
       await clearRepair();
     });
   });
