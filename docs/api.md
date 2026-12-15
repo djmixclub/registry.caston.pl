@@ -1252,9 +1252,11 @@ to `commit` can therefore simply retry it. The record is written as pending once
 promoted, together with the digests computed on the way, before the digests are written into the
 manifest and the index is rebuilt; a failure to write it does not stop the commit. When writing
 the digests into the manifest fails, the commit leaves a repair marker (the hourly cleanup then
-indexes the version, without the digests) and answers the error; when the
+indexes the version, without the digests; if the record could not be written either, a repeat
+answers `409 version_exists` and `backfill-digests` (6.11.1) adds the digests) and answers the error; when the
 rebuild fails (`500 internal_error`), the result stays pending. A repeated `commit` with the same
-`uploadId` then writes the stored digests into the manifest if they are not there yet, finishes
+`uploadId` then fills the stored digests into the manifest where it lacks them (digests the manifest already has
+win), finishes
 the rebuild and returns the `201` body instead of `409 version_exists`. A repeated `commit` that
 has to finish runs the same checks as a first commit (role, grants, scopes, and
 `400 invalid_request` while the ecosystem is not enabled), and its result stays unsettled until

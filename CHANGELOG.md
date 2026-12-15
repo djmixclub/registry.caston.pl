@@ -55,7 +55,8 @@ out breaking changes and changes that require a data migration in their own sect
   request put an identical entry back with an earlier time in between.
 - A `commit` records its result as pending, with the digests it computed, as soon as its files are
   promoted. When writing the digests into the manifest fails it leaves a repair marker (the
-  version is indexed without them) and a repeat with the same `uploadId` writes them and finishes
+  version is indexed without them) and a repeat with the same `uploadId` fills them in where the
+  manifest lacks them, never replacing digests it has, and finishes
   the rebuild. A failure of the final write of the settled result no longer fails the commit: it
   answers `201`, and a repeat returns the same body.
 - The documented `whoami` response of a yank, unyank or delete login token now distinguishes an

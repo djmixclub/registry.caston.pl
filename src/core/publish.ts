@@ -379,11 +379,17 @@ async function promoteFiles(
   return computed;
 }
 
-/** Stores the digests computed while promoting in the version manifest; returns it. */
+/**
+ * Stores the digests computed while promoting in the version manifest; returns it. With
+ * `fillOnly` (a resume, where the manifest may have changed since the digests were computed)
+ * the digests the manifest already has win and only missing ones are added; nothing is written
+ * when none is missing.
+ */
 async function recordDigests(
   env: PublishEnv,
   m: Manifest,
   computed: ReadonlyMap<string, Record<string, string>>,
+  fillOnly = false,
 ): Promise<Manifest> {
   if (computed.size === 0) return m;
   return updateJson<Manifest>(
@@ -393,7 +399,10 @@ async function recordDigests(
       if (current === null) throw new ValidationError("not_found");
       const files = current.files.map((f) => {
         const digests = computed.get(f.name);
-        return digests === undefined ? f : { ...f, digests };
+        if (digests === undefined) return f;
+        if (!fillOnly) return { ...f, digests };
+        const missing = Object.keys(digests).some((a) => f.digests?.[a] === undefined);
+        return missing ? { ...f, digests: { ...digests, ...f.digests } } : f;
       });
       return { ...current, files };
     },
@@ -496,11 +505,19 @@ async function resumeSettle(
   publicUrl: string,
 ): Promise<void> {
   let manifest = await readManifest(env, adapter.eco, name, version);
-  if (manifest !== null) {
-    // A commit that failed while recording its digests still carries them.
-    if (done.digests !== undefined) {
-      manifest = await recordDigests(env, manifest, new Map(Object.entries(done.digests)));
+  if (manifest !== null && done.digests !== undefined) {
+    // A commit that failed while recording its digests still carries them. They only fill in
+    // what the manifest lacks: it may have been deleted and republished, or had digests merged
+    // by `backfill-digests`, since.
+    try {
+      manifest = await recordDigests(env, manifest, new Map(Object.entries(done.digests)), true);
+    } catch (err) {
+      // Deleted between the read and the update: handled as deleted meanwhile.
+      if (!(err instanceof ValidationError && err.code === "not_found")) throw err;
+      manifest = null;
     }
+  }
+  if (manifest !== null) {
     await settleCommitted(env, adapter, manifest, publicUrl, now);
   } else {
     // Deleted meanwhile: the settle removes what is derived from it.

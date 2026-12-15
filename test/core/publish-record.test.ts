@@ -142,6 +142,71 @@ describe("recording a commit once its files are stored", () => {
     expect(settled?.digests).toBeUndefined();
   });
 
+  it("a resume keeps the digests the manifest already has", async () => {
+    const name = unique();
+    const { uploadId, sha1 } = await prepare(name, "1.0.0");
+    const flaky = hooked({
+      put: failing((k) => k === manifestKey("composer", name, "1.0.0"), 1),
+    });
+    await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
+    const pending = await readStagingResult(env, uploadId);
+    expect(pending?.digests).toEqual({ "lib.zip": expect.objectContaining({ sha1 }) });
+
+    // The version was deleted and republished with other bytes meanwhile.
+    const stored = await readManifest(env, "composer", name, "1.0.0");
+    if (stored === null) throw new Error("manifest");
+    await env.R2_BUCKET.put(
+      manifestKey("composer", name, "1.0.0"),
+      JSON.stringify({
+        ...stored,
+        files: stored.files.map((f) => ({ ...f, digests: { sha1: "new" } })),
+      }),
+    );
+
+    const retry = await commit(env, publisher(), { uploadId }, T1, BASE);
+    expect(retry).toEqual(pending?.response);
+    const manifest = await readManifest(env, "composer", name, "1.0.0");
+    expect(manifest?.files[0]?.digests?.sha1).toBe("new");
+    expect(await offered(name)).toEqual([{ version: "1.0.0", shasum: "new" }]);
+    expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
+  });
+
+  it("a resume settles as deleted when the manifest is gone", async () => {
+    const name = unique();
+    const { uploadId } = await prepare(name, "1.0.0");
+    const flaky = hooked({
+      put: failing((k) => k === manifestKey("composer", name, "1.0.0"), 1),
+    });
+    await expect(commit(flaky, publisher(), { uploadId }, NOW, BASE)).rejects.toThrow("R2 down");
+    const pending = await readStagingResult(env, uploadId);
+    // The manifest disappears after the resume read it, before the digests are recorded.
+    let dropped = false;
+    const racing = {
+      ...env,
+      R2_BUCKET: new Proxy(env.R2_BUCKET, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target) as unknown;
+          if (typeof value !== "function") return value;
+          const call = (value as (...a: unknown[]) => unknown).bind(target);
+          if (prop !== "get") return call;
+          return async (key: string, ...rest: unknown[]) => {
+            const found = await call(key, ...rest);
+            if (key === manifestKey("composer", name, "1.0.0") && !dropped) {
+              dropped = true;
+              await target.delete(key);
+            }
+            return found;
+          };
+        },
+      }),
+    } as typeof env;
+    expect(await commit(racing, publisher(), { uploadId }, T1, BASE)).toEqual(pending?.response);
+    expect(dropped).toBe(true);
+    expect(await readManifest(env, "composer", name, "1.0.0")).toBeNull();
+    expect(await offered(name)).toEqual([]);
+    expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
+  });
+
   it("leaves a repair marker when neither the result nor the digests were recorded", async () => {
     const name = unique();
     const { uploadId } = await prepare(name, "1.0.0");
