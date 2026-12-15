@@ -30,14 +30,16 @@ export function mayModify(
 }
 
 /**
- * Whether the caller of a yank, unyank or delete route may perform it. A login token (`ops`) was
- * checked against the grants when it was approved and against its operations by the router, so
- * it passes.
+ * Whether the caller of a yank, unyank or delete route may perform it. Every caller, login tokens
+ * included, is checked against the credential's current roles and grants on each request: a token
+ * approved earlier stops working when an administrator narrows the grants afterwards. The router
+ * separately limits a login token to its approved operations. A token carrying `admin` may do
+ * anything.
  */
 export function identityMayModify(
   env: Pick<Env, "ECOSYSTEMS">,
-  identity: Pick<Identity, "roles" | "grants" | "ops">,
+  identity: Pick<Identity, "roles" | "grants">,
   op: Pick<AdminOp, "op" | "eco" | "package" | "version">,
 ): boolean {
-  return identity.ops !== undefined || mayModify(env, identity.roles, identity.grants, op);
+  return mayModify(env, identity.roles, identity.grants, op);
 }

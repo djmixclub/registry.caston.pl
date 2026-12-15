@@ -597,16 +597,18 @@ describe("unyank with the yank role", () => {
     }
 
     async function loginToken(
-      purpose: "yank" | "unyank",
+      purpose: "yank" | "unyank" | "delete",
       version: string,
-    ): Promise<{ token: string; kind: string }> {
+      name = "acme/unyank",
+    ): Promise<{ token: string; kind: string; project: string }> {
       const project = `unyank-op-${purpose}-${Math.random().toString(36).slice(2, 8)}`;
+      const role = purpose === "delete" ? "delete" : "yank";
       await createCredential(
         env,
         {
           project,
-          roles: ["yank"],
-          yank_grants: [ALL],
+          roles: [role],
+          [`${role}_grants`]: [ALL],
           secret: { type: "login", password: PASSWORD },
         },
         new Date(),
@@ -615,7 +617,7 @@ describe("unyank with the yank role", () => {
         await call("POST", "/api/v1/auth/sessions", {
           body: {
             purpose,
-            scopes: [{ eco: "composer", package: "acme/unyank", version }],
+            scopes: [{ eco: "composer", package: name, version }],
           },
         })
       ).json<Created>();
@@ -643,7 +645,7 @@ describe("unyank with the yank role", () => {
         body: { session: created.session, poll_token: created.poll_token },
       });
       expect(polled.status).toBe(200);
-      return polled.json<{ token: string; kind: string }>();
+      return { ...(await polled.json<{ token: string; kind: string }>()), project };
     }
 
     it("allows only the unyank of the approved version", async () => {
@@ -680,6 +682,60 @@ describe("unyank with the yank role", () => {
         (await call("POST", yankUrl("acme/unyank", "1.1.0"), { token: issued.token })).status,
       ).toBe(200);
       expect((await yanked("acme/unyank"))["1.1.0"]).toBe(true);
+    });
+
+    it("rechecks the current grants of the credential on every request", async () => {
+      expect((await publishComposer(ci, "acme/unyank", "1.2.0")).status).toBe(201);
+      expect((await call("POST", yankUrl("acme/unyank", "1.2.0"), { token: admin })).status).toBe(
+        200,
+      );
+      const issued = await loginToken("unyank", "1.2.0");
+      const other: Grant = { eco: "composer", package: "acme/else", versions: "*" };
+      const patch = (grants: Grant[]) =>
+        call("PATCH", `/api/v1/credentials/${issued.project}`, {
+          token: admin,
+          body: { yank_grants: grants },
+        });
+      expect((await patch([other])).status).toBe(200);
+      const denied = await call("POST", unyankUrl("acme/unyank", "1.2.0"), {
+        token: issued.token,
+      });
+      expect(denied.status).toBe(403);
+      expect(((await denied.json()) as ErrorBody).message).toBe(
+        "This credential's yank grants do not cover this version.",
+      );
+      expect((await yanked("acme/unyank"))["1.2.0"]).toBe(true);
+      expect((await call("GET", "/api/v1/whoami", { token: issued.token })).status).toBe(200);
+      expect((await patch([ALL])).status).toBe(200);
+      expect(
+        (await call("POST", unyankUrl("acme/unyank", "1.2.0"), { token: issued.token })).status,
+      ).toBe(200);
+      expect((await yanked("acme/unyank"))["1.2.0"]).toBe(false);
+    });
+
+    it("rechecks the current delete grants for a delete login token", async () => {
+      expect((await publishComposer(ci, "acme/tokdel", "1.0.0")).status).toBe(201);
+      const issued = await loginToken("delete", "1.0.0", "acme/tokdel");
+      const other: Grant = { eco: "composer", package: "acme/else", versions: "*" };
+      const patch = (grants: Grant[]) =>
+        call("PATCH", `/api/v1/credentials/${issued.project}`, {
+          token: admin,
+          body: { delete_grants: grants },
+        });
+      expect((await patch([other])).status).toBe(200);
+      const denied = await call("DELETE", versionUrl("acme/tokdel", "1.0.0"), {
+        token: issued.token,
+      });
+      expect(denied.status).toBe(403);
+      expect(((await denied.json()) as ErrorBody).message).toBe(
+        "This credential's delete grants do not cover this version.",
+      );
+      expect((await yanked("acme/tokdel"))["1.0.0"]).toBe(false);
+      expect((await patch([ALL])).status).toBe(200);
+      expect(
+        (await call("DELETE", versionUrl("acme/tokdel", "1.0.0"), { token: issued.token })).status,
+      ).toBe(200);
+      expect(await yanked("acme/tokdel")).toEqual({});
     });
   });
 

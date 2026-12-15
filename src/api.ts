@@ -180,8 +180,9 @@ function kindHintFor(auth: ApiRoute["auth"]): KindHint {
 /**
  * Throws `403 forbidden` unless the caller's grants allow the yank, unyank or delete: an `admin`
  * may do all of them anywhere, a `yank` (also for unyank) or `delete` credential only what its
- * grants of that role cover. A login token was checked when it was approved and by the router
- * against its operations.
+ * current grants of that role cover. This holds for login tokens too (the router also limits
+ * them to their approved operations), so narrowing a credential's grants after an approval takes
+ * effect.
  */
 function requireMayModify(
   c: ApiContext,

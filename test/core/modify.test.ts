@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyGrants, type Kind, type RoleGrants } from "../../src/core/auth";
 import type { Grant } from "../../src/core/grants";
-import { mayModify } from "../../src/core/modify";
+import { identityMayModify, mayModify } from "../../src/core/modify";
 
 const env = { ECOSYSTEMS: undefined };
 const grant = (versions: string, name = "acme/*"): Grant => ({
@@ -57,5 +57,40 @@ describe("mayModify", () => {
     expect(mayModify(env, ["delete"], narrow, op("delete", "2.0.0"))).toBe(false);
     expect(mayModify(env, ["delete"], narrow, op("delete"))).toBe(false);
     expect(mayModify(env, ["delete"], grants({ delete: [grant("*")] }), op("delete"))).toBe(true);
+  });
+});
+
+describe("identityMayModify", () => {
+  const unyank = {
+    op: "unyank" as const,
+    eco: "composer" as const,
+    package: "acme/lib",
+    version: "2.0.0",
+  };
+
+  it("checks the current grants of an unyank login token, not only its approved operation", () => {
+    const identity = (versions: string) => ({
+      roles: ["yank"] as Kind[],
+      grants: grants({ yank: [grant(versions)] }),
+      ops: [unyank],
+    });
+    expect(identityMayModify(env, identity("1.x"), unyank)).toBe(false);
+    expect(identityMayModify(env, identity("2.x"), unyank)).toBe(true);
+  });
+
+  it("checks a whole-package delete token against grants for all versions", () => {
+    const identity = (versions: string) => ({
+      roles: ["delete"] as Kind[],
+      grants: grants({ delete: [grant(versions)] }),
+      ops: [{ op: "delete" as const, eco: "composer" as const, package: "acme/lib" }],
+    });
+    const target = { op: "delete" as const, eco: "composer" as const, package: "acme/lib" };
+    expect(identityMayModify(env, identity("1.x"), target)).toBe(false);
+    expect(identityMayModify(env, identity("*"), target)).toBe(true);
+  });
+
+  it("lets a token carrying admin do anything", () => {
+    const identity = { roles: ["admin"] as Kind[], grants: emptyGrants(), ops: [unyank] };
+    expect(identityMayModify(env, identity, unyank)).toBe(true);
   });
 });
