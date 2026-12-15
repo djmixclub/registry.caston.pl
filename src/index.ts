@@ -98,8 +98,8 @@ const STATIC_FILE = /^\/[^/]+\.[A-Za-z0-9]+$/;
 
 /**
  * Requests answered while the data migrates (docs/api.md, `migration_in_progress`): the version
- * endpoint, what an admin needs to confirm the bucket (the API call, the panel form, sign-in and
- * sign-out, and the pages that show the bucket banner, only while the bucket has a problem) and
+ * endpoint, what an admin needs to confirm the bucket (the API call and the panel form; sign-in
+ * and the pages that show the bucket banner only while the bucket has a problem), sign-out and
  * static files. Nothing of a public repository's host except its static files.
  */
 function servedWhileMigrating(
@@ -116,11 +116,16 @@ function servedWhileMigrating(
   if (method === "POST" && (path === "/api/v1/bucket/accept" || path === "/admin/bucket/accept")) {
     return true;
   }
-  if (method === "POST" && (path === "/login" || path === "/login/code" || path === "/logout")) {
-    return true;
-  }
+  // Sign-out only clears the cookie; it writes no `cred:` record.
+  if (method === "POST" && path === "/logout") return true;
+  if (!bucketProblemFound) return false;
+  // Sign-in is for the bucket repair only: the one-time-code step read-modify-writes the
+  // `cred:` record (`totp.last_step`), and migration 5 in another isolate could overwrite that
+  // with its converted copy, making a code replayable. No migration runs while the bucket has
+  // a problem.
+  if (method === "POST" && (path === "/login" || path === "/login/code")) return true;
   if (method === "GET" && path === "/login/code") return true;
-  return bucketProblemFound && method === "GET" && (path === "/" || path === "/admin/packages");
+  return method === "GET" && (path === "/" || path === "/admin/packages");
 }
 
 export default {

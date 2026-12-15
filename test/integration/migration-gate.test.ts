@@ -140,6 +140,20 @@ describe("while migration 5 is incomplete", () => {
     }
   });
 
+  it("refuses sign-in without a bucket problem but still serves sign-out", async () => {
+    for (const [method, path] of [
+      ["POST", "/login"],
+      ["GET", "/login/code"],
+      ["POST", "/login/code"],
+    ] as const) {
+      const res = await send(method, path, method === "POST" ? { headers: FORM, body: "" } : {});
+      expect(res.status, `${method} ${path}`).toBe(503);
+      expect(res.headers.get("retry-after")).toBe("5");
+      expect((await failure(res)).error).toBe("migration_in_progress");
+    }
+    expect((await send("POST", "/logout", { headers: FORM })).status).toBe(303);
+  });
+
   it("still answers the version endpoint and static files", async () => {
     const version = await call("GET", "/api/v1/version");
     expect(version.status).toBe(200);
