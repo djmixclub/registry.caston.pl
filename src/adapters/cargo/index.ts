@@ -6,7 +6,14 @@
  */
 
 import { ValidationError } from "../../core/errors";
-import { compareVersions, isValidRange, parseVersion, satisfies } from "../../core/semver";
+import {
+  compareVersions,
+  isPrerelease,
+  isValidRange,
+  parseVersion,
+  prereleaseInfo,
+  satisfies,
+} from "../../core/semver";
 import { fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
@@ -516,5 +523,8 @@ export const cargoAdapter: Adapter = {
   validateRange: (constraint) => isValidRange(constraint, "cargo"),
   validateVersion: validateCargoVersion,
   compareVersions: (a, b) => compareVersions(a, b),
+  isPrerelease,
+  prereleaseInfo,
+  compareGrantVersions: (a, b) => compareVersions(a, b),
   dependencies,
 };

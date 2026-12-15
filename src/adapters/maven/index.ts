@@ -38,6 +38,7 @@ import {
   isMavenPrerelease,
   isValidMavenRange,
   isValidMavenVersion,
+  mavenPrereleaseInfo,
   satisfiesMavenRange,
 } from "./version";
 
@@ -762,5 +763,8 @@ export const mavenAdapter: Adapter = {
   validateRange: isValidMavenRange,
   validateVersion: isValidMavenVersion,
   compareVersions,
+  isPrerelease: isMavenPrerelease,
+  prereleaseInfo: mavenPrereleaseInfo,
+  compareGrantVersions: compareMavenVersions,
   dependencies,
 };

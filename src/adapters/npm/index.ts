@@ -11,6 +11,7 @@ import {
   isPrerelease,
   isValidRange,
   parseVersion,
+  prereleaseInfo,
   satisfies,
 } from "../../core/semver";
 import { encodePackageName, fileKey, indexKey } from "../../core/storage";
@@ -550,5 +551,8 @@ export const npmAdapter: Adapter = {
   validateRange: (constraint) => isValidRange(constraint, "npm"),
   validateVersion: validateNpmVersion,
   compareVersions: (a, b) => compareVersions(a, b),
+  isPrerelease,
+  prereleaseInfo,
+  compareGrantVersions: (a, b) => compareVersions(a, b),
   dependencies,
 };

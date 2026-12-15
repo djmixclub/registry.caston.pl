@@ -91,6 +91,20 @@ export function isPrerelease(v: string): boolean {
   return parsed !== null && parsed.prerelease.length > 0;
 }
 
+/**
+ * The release a valid prerelease version leads to (`1.2.0` for `1.2.0-beta.1`) and its
+ * prerelease identifiers as written (numbers as decimal strings); `null` for a stable or
+ * invalid version.
+ */
+export function prereleaseInfo(v: string): { target: string; identifiers: string[] } | null {
+  const parsed = parseVersion(v);
+  if (parsed === null || parsed.prerelease.length === 0) return null;
+  return {
+    target: `${parsed.major}.${parsed.minor}.${parsed.patch}`,
+    identifiers: parsed.prerelease.map(String),
+  };
+}
+
 function compareIds(a: PrereleaseId, b: PrereleaseId): number {
   if (typeof a === "number" && typeof b === "number") return a === b ? 0 : a < b ? -1 : 1;
   if (typeof a === "number") return -1;

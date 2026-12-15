@@ -22,6 +22,8 @@
  * - An empty range admits every version, as a `.nuspec` dependency without a version does.
  */
 
+import type { PrereleaseInfo } from "../types";
+
 /** A parsed NuGet version. */
 export interface NuGetVersion {
   /** The four numeric parts; missing parts are `0`. */
@@ -64,6 +66,20 @@ export function isValidNuGetVersion(version: string): boolean {
 /** Whether a valid NuGet version has a prerelease label. */
 export function isNuGetPrerelease(version: string): boolean {
   return (parseNuGetVersion(version)?.prerelease.length ?? 0) > 0;
+}
+
+/**
+ * The release a NuGet prerelease leads to (the normalised numeric part, `1.2.3` or `1.2.3.4`)
+ * and its identifiers lower-cased; `null` for a stable or invalid version.
+ */
+export function nugetPrereleaseInfo(version: string): PrereleaseInfo | null {
+  const v = parseNuGetVersion(version);
+  if (v === null || v.prerelease.length === 0) return null;
+  const [major, minor, patch, revision] = v.parts;
+  return {
+    target: `${major}.${minor}.${patch}${revision === 0 ? "" : `.${revision}`}`,
+    identifiers: v.prerelease.map((id) => id.toLowerCase()),
+  };
 }
 
 function format(v: NuGetVersion): string {

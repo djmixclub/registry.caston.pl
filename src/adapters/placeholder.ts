@@ -6,7 +6,15 @@
  */
 
 import { ValidationError } from "../core/errors";
-import { isValidRange, parseVersion, satisfies, type Dialect } from "../core/semver";
+import {
+  compareVersions as compareSemver,
+  isPrerelease,
+  isValidRange,
+  parseVersion,
+  prereleaseInfo,
+  satisfies,
+  type Dialect,
+} from "../core/semver";
 import { compareVersionStrings } from "../core/storage";
 import type { Adapter, Eco } from "./types";
 
@@ -38,6 +46,9 @@ export function placeholderAdapter(eco: Eco): Adapter {
     validateRange: (constraint) => isValidRange(constraint, dialect),
     validateVersion: (version) => STRICT_SEMVER_RE.test(version) && parseVersion(version) !== null,
     compareVersions: compareVersionStrings,
+    isPrerelease,
+    prereleaseInfo,
+    compareGrantVersions: (a, b) => compareSemver(a, b),
     dependencies: () => [],
   };
 }

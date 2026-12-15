@@ -20,6 +20,7 @@ import {
   type Manifest,
   type ManifestFile,
   type NativeRoute,
+  type PrereleaseInfo,
   type PublishInit,
   type Snippet,
 } from "../types";
@@ -89,6 +90,25 @@ export function compareComposerVersions(a: string, b: string): number {
   const d = LABEL_ORDER[x.label] - LABEL_ORDER[y.label];
   if (d !== 0) return Math.sign(d);
   return Math.sign((x.number ?? -1) - (y.number ?? -1));
+}
+
+/** Whether a version is a valid Composer prerelease (`alpha`, `beta` or `rc` label); never throws. */
+export function isComposerPrerelease(version: string): boolean {
+  return parseComposerVersion(version)?.label != null;
+}
+
+/**
+ * The release a Composer prerelease leads to (the parsed three parts, `1.2.0` for `1.2.0-rc1`)
+ * and its identifiers `[label]` or `[label, number]` (`beta1` and `beta.1` give
+ * `["beta", "1"]`); `null` for a stable or invalid version.
+ */
+export function composerPrereleaseInfo(version: string): PrereleaseInfo | null {
+  const v = parseComposerVersion(version);
+  if (v === null || v.label === null) return null;
+  return {
+    target: v.parts.join("."),
+    identifiers: v.number === null ? [v.label] : [v.label, String(v.number)],
+  };
 }
 
 /**
@@ -544,5 +564,8 @@ export const composerAdapter: Adapter = {
   validateRange: (constraint) => isValidRange(constraint, "composer"),
   validateVersion: validateComposerVersion,
   compareVersions: compareComposerVersions,
+  isPrerelease: isComposerPrerelease,
+  prereleaseInfo: composerPrereleaseInfo,
+  compareGrantVersions: compareComposerVersions,
   dependencies,
 };

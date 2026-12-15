@@ -35,6 +35,7 @@ import {
   isValidNuGetRange,
   isValidNuGetVersion,
   normalizeNuGetVersion,
+  nugetPrereleaseInfo,
   satisfiesNuGetRange,
 } from "./version";
 
@@ -813,5 +814,8 @@ export const nugetAdapter: Adapter = {
   validateRange: isValidNuGetRange,
   validateVersion: isValidNuGetVersion,
   compareVersions: compareNuGetVersions,
+  isPrerelease: isNuGetPrerelease,
+  prereleaseInfo: nugetPrereleaseInfo,
+  compareGrantVersions: compareNuGetVersions,
   dependencies,
 };

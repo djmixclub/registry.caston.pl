@@ -22,6 +22,14 @@ export function isEco(value: unknown): value is Eco {
   return typeof value === "string" && (ECOS as readonly string[]).includes(value);
 }
 
+/** What a prerelease version is a prerelease OF, and its identifiers (docs/api.md 5.1). */
+export interface PrereleaseInfo {
+  /** The release this prerelease leads to, as a valid version of the ecosystem (`1.2.0` for `1.2.0-beta.1`). */
+  target: string;
+  /** The prerelease identifiers, normalised the way the ecosystem compares them. Numbers as decimal strings. */
+  identifiers: readonly string[];
+}
+
 /**
  * One file of a version. The kernel only requires a non-empty list with unique names; roles are
  * an adapter decision: composer, npm and cargo require exactly one file with role `archive` (a
@@ -452,6 +460,19 @@ export interface Adapter {
   validateVersion(version: string): boolean;
   /** Precedence of two valid versions: negative when `a < b`, `0` when equal, else positive. */
   compareVersions(a: string, b: string): number;
+  /** Whether a valid version is a prerelease in the ecosystem's own terms; never throws. */
+  isPrerelease(version: string): boolean;
+  /**
+   * Target and identifiers of a prerelease; `null` for a stable or invalid version, or when the
+   * target cannot be determined safely (some Maven qualifiers). Never throws.
+   */
+  prereleaseInfo(version: string): PrereleaseInfo | null;
+  /**
+   * Precedence for grant evaluation: negative, `0` or positive. Unlike {@link compareVersions}
+   * it never breaks ties textually (Maven: `2.3.1` and `2.3.1.Final` compare equal). May throw
+   * on an invalid version, so callers validate first.
+   */
+  compareGrantVersions(a: string, b: string): number;
   /**
    * The dependencies a version declares in its manifest (`native`), every kind (optional,
    * dev, peer) included, for transitive access (docs/api.md 5.3). The kernel keeps only the
