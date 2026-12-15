@@ -43,7 +43,7 @@ import {
 import { ValidationError } from "./errors";
 import { syncGhRepoIndex } from "./ghindex";
 import { validateGrants } from "./grants";
-import { settlePackage } from "./settle";
+import { deleteRepairMarker, settlePackage, writeRepairMarker } from "./settle";
 import {
   deleteVersion as deleteVersionObjects,
   isManifest,
@@ -115,6 +115,22 @@ function indexKeysOf(adapter: Adapter, name: string, m: Manifest, publicUrl: str
   return adapter.buildIndex(name, [m], { publicUrl }).map((f) => f.key);
 }
 
+/** Leaves a fresh repair marker; failing to is ignored, the caller reports its own error. */
+async function markBestEffort(
+  env: PackageAdminEnv,
+  eco: Eco,
+  name: string,
+  publicUrl: string,
+  indexKeys: readonly string[],
+  now: Date,
+): Promise<void> {
+  try {
+    await writeRepairMarker(env, eco, name, publicUrl, indexKeys, now);
+  } catch {
+    // Best effort.
+  }
+}
+
 /** Sets `manifest.yanked` of a version and rebuilds everything derived from the manifests. */
 async function setYanked(
   env: PackageAdminEnv,
@@ -148,6 +164,7 @@ async function setYanked(
     deps: "target",
     touch: changed,
     indexKeys: indexKeysOf(adapter, name, manifest, publicUrl),
+    marker: changed ? "always" : "written",
   });
   if (!settled.targetPresent) throw notFound("Version not found.");
   return { eco: adapter.eco, name, ...toPackageVersion(manifest) };
@@ -191,13 +208,26 @@ export async function deleteVersion(
   const name = storedName(adapter, rawName);
   const manifest = await readManifest(env, adapter.eco, name, version);
   if (manifest === null) throw notFound("Version not found.");
-  await deleteVersionObjects(env, adapter.eco, name, version);
+  // A retry of this delete answers 404, so if anything fails once the manifest may be gone,
+  // only a marker can still repair the derived state. The one written first covers an isolate
+  // that dies mid-request; the hourly repair may consume it while this request still runs, so
+  // a failure leaves a fresh marker as well (duplicates are harmless).
+  const indexKeys = indexKeysOf(adapter, name, manifest, publicUrl);
+  const markerKey = await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now);
+  try {
+    await deleteVersionObjects(env, adapter.eco, name, version);
+  } catch (err) {
+    await markBestEffort(env, adapter.eco, name, publicUrl, indexKeys, now);
+    throw err;
+  }
   await settlePackage(env, adapter, name, { publicUrl }, now, {
     target: { version },
     deps: "target",
     touch: true,
-    indexKeys: indexKeysOf(adapter, name, manifest, publicUrl),
+    indexKeys,
+    marker: "always",
   });
+  await deleteRepairMarker(env, markerKey);
   return { eco: adapter.eco, name, version, deleted: true };
 }
 
@@ -214,13 +244,28 @@ export async function deletePackage(
   const manifests = await listManifests(env, adapter.eco, name, adapter.compareVersions);
   const listed = Object.hasOwn((await readPackagesMeta(env))[adapter.eco], name);
   if (manifests.length === 0 && !listed) throw notFound("Package not found.");
-  for (const m of manifests) await deleteVersionObjects(env, adapter.eco, name, m.version);
+  const indexKeys = manifests.flatMap((m) => indexKeysOf(adapter, name, m, publicUrl));
+  // As in deleteVersion: the marker precedes the destructive step, and a failure adds one.
+  const markerKey =
+    manifests.length > 0
+      ? await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now)
+      : undefined;
+  try {
+    for (const m of manifests) await deleteVersionObjects(env, adapter.eco, name, m.version);
+  } catch (err) {
+    if (markerKey !== undefined) {
+      await markBestEffort(env, adapter.eco, name, publicUrl, indexKeys, now);
+    }
+    throw err;
+  }
   // A version published meanwhile stays visible: the rebuild goes by what is left.
   await settlePackage(env, adapter, name, { publicUrl }, now, {
     deps: "all",
     touch: true,
-    indexKeys: manifests.flatMap((m) => indexKeysOf(adapter, name, m, publicUrl)),
+    indexKeys,
+    ...(markerKey !== undefined ? { marker: "always" as const } : {}),
   });
+  if (markerKey !== undefined) await deleteRepairMarker(env, markerKey);
   return {
     eco: adapter.eco,
     name,

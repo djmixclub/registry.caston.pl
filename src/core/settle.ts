@@ -36,6 +36,13 @@ export interface SettleOptions {
    * all of them are deleted.
    */
   indexKeys?: readonly string[] | undefined;
+  /**
+   * When to leave a repair marker for a rebuild that fails. `written` (default): on a failure
+   * once this call has started writing derived state in any round. `always`: also on a failure
+   * before any write, for a caller that changed a manifest before the rebuild. `never`: the
+   * repair itself, which keeps the markers it works from.
+   */
+  marker?: "written" | "always" | "never" | undefined;
 }
 
 export interface Settled {
@@ -74,6 +81,40 @@ function isRepairMarker(value: unknown): value is RepairMarker {
   );
 }
 
+/** A manifest the rebuild cannot decode; no repair can fix it, so it never leaves a marker. */
+class InvalidManifestError extends ValidationError {}
+
+/**
+ * Stores a repair marker for a package and returns its key. A marker says that the derived
+ * state of the package may be stale and must be rebuilt by {@link repairPackages}.
+ */
+export async function writeRepairMarker(
+  env: Pick<Env, "R2_BUCKET">,
+  eco: Eco,
+  name: string,
+  publicUrl: string,
+  indexKeys: readonly string[],
+  now: Date,
+): Promise<string> {
+  const marker: RepairMarker = {
+    eco,
+    name,
+    publicUrl,
+    indexKeys: [...indexKeys],
+    at: rfc3339(now),
+  };
+  const key = `${REPAIR_PREFIX}${eco}/${encodePackageName(name)}/${crypto.randomUUID()}.json`;
+  await env.R2_BUCKET.put(key, JSON.stringify(marker), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  return key;
+}
+
+/** Removes a repair marker written by {@link writeRepairMarker}. */
+export async function deleteRepairMarker(env: Pick<Env, "R2_BUCKET">, key: string): Promise<void> {
+  await env.R2_BUCKET.delete(key);
+}
+
 /**
  * Rebuilds the index, the dependency graph entries and the meta entry of a package from its
  * manifests and returns once the result is known to agree with them.
@@ -87,8 +128,10 @@ function isRepairMarker(value: unknown): value is RepairMarker {
  * and the meta entry always reflects the final manifests, however requests overlap. Unchanged
  * files are not written, and a repeated request still repairs state a crashed one left behind.
  * Read errors abort the round before anything is deleted; derived state is only deleted when no
- * manifest object is present at all. When the rounds run out, the last one may have left a stale
- * write, so a repair marker is stored (see {@link repairPackages}) before the error is thrown.
+ * manifest object is present at all. When the rounds run out, or any error is thrown after a
+ * round started writing (the verification listing failing, a later round failing), the writes
+ * may be stale, so a repair marker is stored (see {@link SettleOptions.marker} and
+ * {@link repairPackages}) before the error is thrown.
  */
 export async function settlePackage(
   env: Pick<Env, "R2_BUCKET">,
@@ -100,74 +143,95 @@ export async function settlePackage(
 ): Promise<Settled> {
   const { eco } = adapter;
   const target = options.target;
+  const mode = options.marker ?? "written";
   const known = new Set(options.indexKeys ?? []);
-  for (let round = 0; round < ROUNDS; round++) {
-    const { manifests, fingerprint, keys } = await listManifestsWithFingerprint(
-      env,
-      eco,
-      name,
-      adapter.compareVersions,
-    );
-    const listedTarget =
-      target === undefined ? undefined : manifests.find((m) => m.version === target.version);
-    const targetPresent =
-      target !== undefined && keys.includes(manifestKey(eco, name, target.version));
-    if (options.deps === "target" && target !== undefined && targetPresent && !listedTarget) {
-      throw new ValidationError(
-        "internal_error",
-        `The manifest of ${eco} ${name} ${target.version} is not valid.`,
-      );
-    }
-    if (options.deps === "all" && keys.length > 0 && manifests.length === 0) {
-      throw new ValidationError("internal_error", `The manifests of ${eco} ${name} are not valid.`);
-    }
-
-    if (manifests.length > 0) {
-      const files = adapter.buildIndex(name, manifests, ctx);
-      for (const f of files) known.add(f.key);
-      await writeIndexFiles(env, files, { skipUnchanged: true });
-    } else if (keys.length === 0 && known.size > 0) {
-      await deleteIndexFiles(env, [...known]);
-    }
-
-    if (options.deps === "all") {
-      await replacePackageDeps(
+  // Sticky across rounds: a write of an earlier round may be stale whatever a later one does.
+  let wrote = false;
+  try {
+    for (let round = 0; round < ROUNDS; round++) {
+      const { manifests, fingerprint, keys } = await listManifestsWithFingerprint(
         env,
         eco,
         name,
-        new Map(manifests.map((m) => [m.version, adapter.dependencies(m)])),
+        adapter.compareVersions,
       );
-    } else if (target !== undefined) {
-      if (listedTarget === undefined) await removeVersionDeps(env, eco, name, target.version);
-      else {
-        // Yanked versions stay in the graph unmarked (they keep taking part in transitive
-        // access); setting the entry again only repairs a graph that missed the version.
-        await setVersionDeps(env, eco, name, target.version, adapter.dependencies(listedTarget));
+      const listedTarget =
+        target === undefined ? undefined : manifests.find((m) => m.version === target.version);
+      const targetPresent =
+        target !== undefined && keys.includes(manifestKey(eco, name, target.version));
+      if (options.deps === "target" && target !== undefined && targetPresent && !listedTarget) {
+        throw new InvalidManifestError(
+          "internal_error",
+          `The manifest of ${eco} ${name} ${target.version} is not valid.`,
+        );
+      }
+      if (options.deps === "all" && keys.length > 0 && manifests.length === 0) {
+        throw new InvalidManifestError(
+          "internal_error",
+          `The manifests of ${eco} ${name} are not valid.`,
+        );
+      }
+
+      if (manifests.length > 0) {
+        const files = adapter.buildIndex(name, manifests, ctx);
+        for (const f of files) known.add(f.key);
+        wrote = true;
+        await writeIndexFiles(env, files, { skipUnchanged: true });
+      } else if (keys.length === 0 && known.size > 0) {
+        wrote = true;
+        await deleteIndexFiles(env, [...known]);
+      }
+
+      if (options.deps === "all") {
+        wrote = true;
+        await replacePackageDeps(
+          env,
+          eco,
+          name,
+          new Map(manifests.map((m) => [m.version, adapter.dependencies(m)])),
+        );
+      } else if (target !== undefined) {
+        wrote = true;
+        if (listedTarget === undefined) await removeVersionDeps(env, eco, name, target.version);
+        else {
+          // Yanked versions stay in the graph unmarked (they keep taking part in transitive
+          // access); setting the entry again only repairs a graph that missed the version.
+          await setVersionDeps(env, eco, name, target.version, adapter.dependencies(listedTarget));
+        }
+      }
+
+      if (manifests.length > 0) {
+        wrote = true;
+        await addPackageToMeta(env, eco, name, packageMetaEntry(adapter, manifests, rfc3339(now)), {
+          touch: options.touch,
+        });
+      } else if (keys.length === 0) {
+        wrote = true;
+        await removePackageFromMeta(env, eco, name);
+      }
+
+      if ((await manifestFingerprint(env, eco, name)) === fingerprint) {
+        return { manifests, targetPresent };
       }
     }
-
-    if (manifests.length > 0) {
-      await addPackageToMeta(env, eco, name, packageMetaEntry(adapter, manifests, rfc3339(now)), {
-        touch: options.touch,
-      });
-    } else if (keys.length === 0) await removePackageFromMeta(env, eco, name);
-
-    if ((await manifestFingerprint(env, eco, name)) === fingerprint) {
-      return { manifests, targetPresent };
+  } catch (err) {
+    const useless = err instanceof InvalidManifestError;
+    if (mode !== "never" && (wrote || (mode === "always" && !useless))) {
+      try {
+        await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now);
+      } catch {
+        // Best effort: the original error is the one to report.
+      }
+    }
+    throw err;
+  }
+  if (mode !== "never") {
+    try {
+      await writeRepairMarker(env, eco, name, ctx.publicUrl, [...known], now);
+    } catch {
+      // Best effort, as for any other failure.
     }
   }
-  const marker: RepairMarker = {
-    eco,
-    name,
-    publicUrl: ctx.publicUrl,
-    indexKeys: [...known],
-    at: rfc3339(now),
-  };
-  await env.R2_BUCKET.put(
-    `${REPAIR_PREFIX}${eco}/${encodePackageName(name)}/${crypto.randomUUID()}.json`,
-    JSON.stringify(marker),
-    { httpMetadata: { contentType: "application/json" } },
-  );
   throw new SettleExhaustedError(
     "internal_error",
     `Concurrent changes of ${eco} ${name} did not settle; try again.`,
@@ -175,10 +239,10 @@ export async function settlePackage(
 }
 
 /**
- * Settles the packages that have repair markers (left by rebuilds that ran out of rounds),
- * at most `limit` markers per call, and deletes the markers it handled. A package whose repair
- * fails keeps its markers, except when the failure is another exhaustion (it left a newer
- * marker); markers of disabled ecosystems are kept. Returns how many packages were repaired.
+ * Settles the packages that have repair markers (left by rebuilds that may be stale), at most
+ * `limit` markers per call, and deletes the markers of a package once it settled. A package
+ * whose repair fails for any reason keeps all its markers for a later run; markers of disabled
+ * ecosystems are kept. Returns how many packages were repaired.
  */
 export async function repairPackages(
   env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS">,
@@ -224,11 +288,12 @@ export async function repairPackages(
         deps: "all",
         touch: false,
         indexKeys: [...new Set(markers.flatMap((m) => m.indexKeys))],
+        marker: "never",
       });
-      repaired += 1;
-    } catch (err) {
-      if (!(err instanceof SettleExhaustedError)) continue;
+    } catch {
+      continue;
     }
+    repaired += 1;
     await env.R2_BUCKET.delete(keys);
   }
   return repaired;

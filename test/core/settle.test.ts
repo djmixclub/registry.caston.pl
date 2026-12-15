@@ -120,6 +120,14 @@ function once(fn: () => Promise<unknown>): () => Promise<void> {
   };
 }
 
+/** `once()` that only counts calls for which `match(key)` holds. */
+function onceFor(fn: () => Promise<unknown>, match: (key: string) => boolean) {
+  const run = once(fn);
+  return async (key: string): Promise<void> => {
+    if (match(key)) await run();
+  };
+}
+
 async function code(promise: Promise<unknown>): Promise<string> {
   try {
     await promise;
@@ -128,6 +136,18 @@ async function code(promise: Promise<unknown>): Promise<string> {
     throw err;
   }
   return "ok";
+}
+
+const markerPrefix = (name: string) => `_meta/repair/composer/${encodePackageName(name)}/`;
+const manifestPrefix = (name: string) => `composer/pkg/${encodePackageName(name)}/`;
+
+async function markerKeys(prefix = "_meta/repair/"): Promise<string[]> {
+  return (await env.R2_BUCKET.list({ prefix })).objects.map((o) => o.key);
+}
+
+async function clearRepair(): Promise<void> {
+  const keys = await markerKeys();
+  if (keys.length > 0) await env.R2_BUCKET.delete(keys);
 }
 
 describe("settlePackage", () => {
@@ -278,6 +298,109 @@ describe("settlePackage", () => {
       prefix: `_meta/repair/composer/${encodePackageName(name)}/`,
     });
     expect(markers.objects).toHaveLength(1);
+  });
+
+  it("leaves one marker when a later round fails after an earlier one wrote", async () => {
+    await clearRepair();
+    const name = unique();
+    const [one] = await store(name, ["1.0.0"]);
+    let lists = 0;
+    const flaky = hooked({
+      put: onceFor(
+        async () => {
+          await writeManifest(env, manifestOf(name, "1.0.1"));
+        },
+        (key) => key === indexKeyOf(name),
+      ),
+      list: async (p) => {
+        if (p !== manifestPrefix(name)) return;
+        lists += 1;
+        // Listings: 1 and 2 are round 1 (read, check), 3 is the first of round 2.
+        if (lists === 3) throw new Error("r2 down");
+      },
+    });
+    const run = settlePackage(flaky, adapter, name, ctx, NOW, {
+      deps: "all",
+      touch: true,
+      indexKeys: keysOf(one as Manifest),
+    });
+    await expect(run).rejects.toThrow("r2 down");
+    expect(await markerKeys(markerPrefix(name))).toHaveLength(1);
+    await clearRepair();
+  });
+
+  it("leaves no marker when the first listing fails before anything is written", async () => {
+    await clearRepair();
+    const name = unique();
+    const [one] = await store(name, ["1.0.0"]);
+    const down = hooked({
+      list: async (p) => {
+        if (p === manifestPrefix(name)) throw new Error("r2 down");
+      },
+    });
+    const run = settlePackage(down, adapter, name, ctx, NOW, {
+      deps: "all",
+      touch: true,
+      indexKeys: keysOf(one as Manifest),
+    });
+    await expect(run).rejects.toThrow("r2 down");
+    expect(await markerKeys()).toEqual([]);
+  });
+
+  it("reports the original error when the marker cannot be written", async () => {
+    await clearRepair();
+    const name = unique();
+    const [one] = await store(name, ["1.0.0"]);
+    let lists = 0;
+    let markerPuts = 0;
+    const broken = hooked({
+      put: async (key) => {
+        if (!key.startsWith("_meta/repair/")) return;
+        markerPuts += 1;
+        throw new Error("marker down");
+      },
+      list: async (p) => {
+        if (p !== manifestPrefix(name)) return;
+        lists += 1;
+        if (lists === 2) throw new Error("list down");
+      },
+    });
+    const run = settlePackage(broken, adapter, name, ctx, NOW, {
+      deps: "all",
+      touch: true,
+      indexKeys: keysOf(one as Manifest),
+    });
+    await expect(run).rejects.toThrow("list down");
+    expect(markerPuts).toBe(1);
+    expect(await markerKeys()).toEqual([]);
+  });
+
+  it("keeps the original marker when the repair itself keeps being overtaken", async () => {
+    await clearRepair();
+    const name = unique();
+    const [one] = await store(name, ["1.0.0"]);
+    const key = `${markerPrefix(name)}${crypto.randomUUID()}.json`;
+    await env.R2_BUCKET.put(
+      key,
+      JSON.stringify({
+        eco: "composer",
+        name,
+        publicUrl: BASE,
+        indexKeys: keysOf(one as Manifest),
+        at: "2026-11-01T00:00:00Z",
+      }),
+    );
+    let n = 0;
+    const busy = hooked({
+      put: async (k) => {
+        if (k !== indexKeyOf(name)) return;
+        n += 1;
+        await writeManifest(env, manifestOf(name, `1.0.${n}`));
+      },
+    });
+    expect(await repairPackages({ ...busy, ECOSYSTEMS: "composer" }, T1)).toBe(0);
+    expect(await markerKeys()).toEqual([key]);
+    await clearRepair();
   });
 });
 
@@ -450,6 +573,92 @@ describe("operations that overlap a rebuild", () => {
     expect(await offered(name)).toContain("2.0.0");
     expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
     expect(await commit(env, publisher(), { uploadId }, T2, BASE)).toEqual(retry);
+  });
+
+  it("deleteVersion leaves a marker when verification fails after a publish landed", async () => {
+    await clearRepair();
+    const name = unique();
+    await seedAll(name, ["1.0.0", "1.1.0"]);
+    let failList = false;
+    const racing = hooked({
+      put: async (key) => {
+        if (key !== indexKeyOf(name) || failList) return;
+        await publishVersion(env, name, "3.0.0");
+        failList = true;
+      },
+      list: async (p) => {
+        if (failList && p === manifestPrefix(name)) throw new Error("r2 down");
+      },
+    });
+    const run = deleteVersion(racing, "composer", name, "1.0.0", T1, BASE);
+    await expect(run).rejects.toThrow("r2 down");
+    await expect(run).rejects.not.toBeInstanceOf(ValidationError);
+    // Two: the one written before the delete, and the rebuild's own (the hourly repair may
+    // consume the first while the request still runs, so each failure leaves a fresh one).
+    expect(await markerKeys(markerPrefix(name))).toHaveLength(2);
+
+    expect(await repairPackages({ ...env, ECOSYSTEMS: "composer" }, T2)).toBe(1);
+    expect(await offered(name)).toEqual(["1.1.0", "3.0.0"]);
+    expect(await markerKeys(markerPrefix(name))).toEqual([]);
+    await clearRepair();
+  });
+
+  it("deleteVersion leaves a marker when the repair consumed its pre-written one", async () => {
+    await clearRepair();
+    const name = unique();
+    await seedAll(name, ["1.0.0", "1.1.0"]);
+    const interfere = once(async () => {
+      // The hourly repair runs now: it settles the package and removes the first marker, then
+      // a stale index lands, as an overlapping request's write could leave it.
+      await repairPackages({ ...env, ECOSYSTEMS: "composer" }, T1);
+      await env.R2_BUCKET.put(indexKeyOf(name), JSON.stringify({ packages: { [name]: [] } }));
+      throw new Error("r2 down");
+    });
+    const racing = hooked({
+      list: async (p) => {
+        if (p === manifestPrefix(name)) await interfere();
+      },
+    });
+    await expect(deleteVersion(racing, "composer", name, "1.0.0", T1, BASE)).rejects.toThrow(
+      "r2 down",
+    );
+    expect(await markerKeys(markerPrefix(name))).not.toEqual([]);
+
+    expect(await repairPackages({ ...env, ECOSYSTEMS: "composer" }, T2)).toBe(1);
+    expect(await offered(name)).toEqual(["1.1.0"]);
+    expect(await markerKeys()).toEqual([]);
+  });
+
+  it("deleteVersion leaves a marker when it fails before the rebuild wrote anything", async () => {
+    await clearRepair();
+    const name = unique();
+    await seedAll(name, ["1.0.0"]);
+    const down = hooked({
+      list: async (p) => {
+        if (p === manifestPrefix(name)) throw new Error("r2 down");
+      },
+    });
+    await expect(deleteVersion(down, "composer", name, "1.0.0", T1, BASE)).rejects.toThrow(
+      "r2 down",
+    );
+    // Two, as above: the one written before the delete and the rebuild's own.
+    expect(await markerKeys(markerPrefix(name))).toHaveLength(2);
+    // The version is gone, so a retry of the delete cannot repair anything.
+    expect(await code(deleteVersion(env, "composer", name, "1.0.0", T1, BASE))).toBe("not_found");
+
+    expect(await repairPackages({ ...env, ECOSYSTEMS: "composer" }, T2)).toBe(1);
+    expect(await offered(name)).toEqual([]);
+    expect((await readPackagesMeta(env)).composer[name]).toBeUndefined();
+    expect(await markerKeys()).toEqual([]);
+  });
+
+  it("deleteVersion and deletePackage leave no marker once they succeed", async () => {
+    await clearRepair();
+    const name = unique();
+    await seedAll(name, ["1.0.0", "1.1.0"]);
+    await deleteVersion(env, "composer", name, "1.0.0", T1, BASE);
+    await deletePackage(env, "composer", name, BASE, T2);
+    expect(await markerKeys()).toEqual([]);
   });
 
   it("repairs a stale index from a marker and keeps markers it cannot handle", async () => {
