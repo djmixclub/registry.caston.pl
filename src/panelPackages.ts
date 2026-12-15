@@ -71,7 +71,10 @@ async function packageDetails(
   const top = view.versions[0];
   if (adapter.eco !== "generic" || top === undefined) return {};
   const manifest = await readManifest(env, adapter.eco, stored, top.version);
-  return manifest === null ? {} : detailsOf(manifest);
+  // A manifest under a shared prefix that is another package's is as good as missing.
+  return manifest === null || !ownsManifest(adapter, stored, manifest, top.version)
+    ? {}
+    : detailsOf(manifest);
 }
 
 /**

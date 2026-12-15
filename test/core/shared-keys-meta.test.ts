@@ -1,0 +1,50 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import type { Manifest } from "../../src/adapters/types";
+import { upgradePackageEntries } from "../../src/core/cron";
+import { listPackageSummaries } from "../../src/core/packages";
+import { addPackageToMeta, readPackagesMeta, writeManifest } from "../../src/core/storage";
+import { identityOf } from "../records";
+
+// The valid npm names `@a/b__c` and `@a__b/c` encode to the same R2 keys, so they share the
+// manifest prefix. These tests cover the meta (`_meta/packages.json`) paths that read it.
+
+function manifestOf(eco: "npm" | "composer", name: string, version: string): Manifest {
+  return {
+    eco,
+    name,
+    version,
+    files: [{ name: "a.tgz", size: 3, sha256: "a".repeat(64), role: "archive" }],
+    published: "2026-10-01T00:00:00Z",
+    publishedBy: "ci",
+    yanked: false,
+    native: { name, version },
+  };
+}
+
+describe("old-format meta entries under a shared prefix", () => {
+  async function seedLegacy(first: string, second: string): Promise<void> {
+    await writeManifest(env, manifestOf("npm", first, "1.0.0"));
+    await writeManifest(env, manifestOf("npm", second, "2.0.0"));
+    await addPackageToMeta(env, "npm", first, { versions: 1, updated: "2026-10-01T00:00:00Z" });
+  }
+
+  it("lists only the package's own versions in the summaries", async () => {
+    const first = "@y1/b__c";
+    await seedLegacy(first, "@y1__b/c");
+    const reader = identityOf("someone", "read", [{ eco: "npm", package: first, versions: "*" }]);
+    const mine = (await listPackageSummaries(env, reader)).filter((p) => p.eco === "npm");
+    expect(mine).toEqual([
+      { eco: "npm", name: first, versions: [{ version: "1.0.0", yanked: false }] },
+    ]);
+  });
+
+  it("upgrades the entry from the package's own manifests only", async () => {
+    const first = "@y5/b__c";
+    await seedLegacy(first, "@y5__b/c");
+    expect(await upgradePackageEntries(env)).toBeGreaterThanOrEqual(1);
+    const entry = (await readPackagesMeta(env)).npm[first];
+    expect(entry?.names).toEqual(["1.0.0"]);
+    expect(entry?.versions).toBe(1);
+  });
+});

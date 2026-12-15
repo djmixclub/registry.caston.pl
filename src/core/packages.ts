@@ -25,7 +25,9 @@ import { isAllowed, isDependencyOnly, isPackageAllowed, type Grant } from "./gra
 import { withPublicGrants } from "./public";
 import {
   listManifests,
+  encodePackageName,
   listVersionNames,
+  mayShareKeys,
   readManifest,
   readPackagesMeta,
   type DepsGraph,
@@ -342,6 +344,11 @@ export async function getPackage(
   return view;
 }
 
+/** Whether another package's keys may be this package's (see `mayShareKeys`). */
+function mayShare(adapter: Adapter, name: string): boolean {
+  return mayShareKeys(adapter.eco, encodePackageName(name));
+}
+
 /**
  * The packages of the home page and the admin's list, without their manifests: `admin` sees
  * every package, `read` those with a version its explicit grants cover. A package whose entry in
@@ -371,8 +378,18 @@ export async function listPackageSummaries(
         const entry = meta[adapter.eco][name];
         const stored = entry?.names;
         // An entry from an older release has no version numbers: read them from the bucket.
-        const all =
-          stored ?? (await listVersionNames(env, adapter.eco, name, adapter.compareVersions));
+        // Keys encode `/` as `__`, so in a slash-named ecosystem a name with `_` can share its
+        // prefix with another package: only the manifests that name this package count, which
+        // costs reading them. Any other prefix belongs to one package, and listing it is enough.
+        let owned: Manifest[] | undefined;
+        let all = stored;
+        if (all === undefined && mayShare(adapter, name)) {
+          owned = (await listManifests(env, adapter.eco, name, adapter.compareVersions)).filter(
+            (m) => ownsManifest(adapter, name, m),
+          );
+          all = owned.map((m) => m.version);
+        }
+        all ??= await listVersionNames(env, adapter.eco, name, adapter.compareVersions);
         const versions = admin
           ? [...all]
           : all.filter((version) =>
@@ -386,7 +403,12 @@ export async function listPackageSummaries(
           listed = entry.display ?? name;
           yanked = entry.latestYanked ?? false;
         } else {
-          const manifest = await readManifest(env, adapter.eco, name, top);
+          let manifest = owned?.find((m) => m.version === top) ?? null;
+          if (owned === undefined) {
+            manifest = await readManifest(env, adapter.eco, name, top);
+            // A manifest of another package under a shared prefix is as good as missing.
+            if (manifest !== null && !ownsManifest(adapter, name, manifest, top)) manifest = null;
+          }
           if (manifest !== null) listed = listedName(adapter, name, [manifest]);
           yanked = manifest?.yanked ?? false;
         }

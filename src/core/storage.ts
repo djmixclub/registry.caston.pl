@@ -47,6 +47,16 @@ export function encodePackageName(name: string): string {
 const FLAT_NAMES: ReadonlySet<Eco> = new Set<Eco>(["cargo", "nuget", "swift", "maven"]);
 
 /**
+ * Whether the encoded name of a package may be another package's too. In the slash-named
+ * ecosystems `/` becomes `__`, so `@a__b/c` and `@a/b__c` share keys, and a `_` beside the
+ * separator moves it (`a_/b` and `a/_b`). Only an encoded name with no `_` beyond the single
+ * separator is certain; flat ecosystems encode nothing.
+ */
+export function mayShareKeys(eco: Eco, encoded: string): boolean {
+  return !FLAT_NAMES.has(eco) && encoded.replace(NAME_SEPARATOR, "").includes("_");
+}
+
+/**
  * Reverses {@link encodePackageName}. Composer and npm names contain exactly one `/`, so only
  * the first `__` is turned back into `/`; cargo, NuGet, swift (`scope.name`) and maven
  * (`group:artifact`) names never contain `/` and are returned as they are (they may contain

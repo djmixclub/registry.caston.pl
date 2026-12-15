@@ -8,6 +8,7 @@ import { ADAPTERS } from "../adapters/index";
 import { ECOS } from "../adapters/types";
 import type { Env } from "../env";
 import { getCredential, listCredentials, putCredential, type AuthRecordEntry } from "./auth";
+import { ownsManifest } from "./identity";
 import { repairPackages } from "./settle";
 import { syncGhRepoIndex } from "./ghindex";
 import {
@@ -105,7 +106,10 @@ export async function upgradePackageEntries(
   const upgrades = [];
   for (const { eco, name, updated } of old) {
     const adapter = ADAPTERS[eco];
-    const manifests = await listManifests(env, eco, name, adapter.compareVersions);
+    // Keys are shared by packages whose names encode alike: only this package's manifests count.
+    const manifests = (await listManifests(env, eco, name, adapter.compareVersions)).filter((m) =>
+      ownsManifest(adapter, name, m),
+    );
     if (manifests.length === 0) continue;
     upgrades.push({
       eco,
