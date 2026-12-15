@@ -733,15 +733,22 @@ export async function upgradePackagesMeta(
   return replaced;
 }
 
-/** Removes the entry of one package (a no-op when it is not listed). */
-export function removePackageFromMeta(
+/**
+ * Removes the entry of one package (a no-op when it is not listed) and returns the entry it
+ * removed, so that a caller restoring the package later can keep its `updated` from going back.
+ */
+export async function removePackageFromMeta(
   env: StorageEnv,
   eco: Eco,
   name: string,
-): Promise<PackagesMeta> {
-  return updateMeta(env, (meta) => {
+): Promise<PackageMetaEntry | undefined> {
+  let removed: PackageMetaEntry | undefined;
+  await updateMeta(env, (meta) => {
+    // The update may run several times; only the last run is the one that was written.
+    removed = meta[eco][name];
     meta[eco] = Object.fromEntries(Object.entries(meta[eco]).filter(([n]) => n !== name));
   });
+  return removed;
 }
 
 function rfc3339(date: Date): string {

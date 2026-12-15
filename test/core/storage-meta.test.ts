@@ -239,8 +239,8 @@ describe("packages meta", () => {
     expect(Object.keys(meta.composer)).toEqual(["acme/cli", "acme/sdk"]);
     expect(meta.npm).toEqual({ "@acme/sdk": entry });
 
-    await removePackageFromMeta(env, "composer", "acme/sdk");
-    await removePackageFromMeta(env, "cargo", "missing");
+    expect(await removePackageFromMeta(env, "composer", "acme/sdk")).toEqual(entry);
+    expect(await removePackageFromMeta(env, "cargo", "missing")).toBeUndefined();
     expect((await readPackagesMeta(env)).composer).toEqual({ "acme/cli": entry });
   });
 

@@ -147,6 +147,8 @@ export async function settlePackage(
   const known = new Set(options.indexKeys ?? []);
   // Sticky across rounds: a write of an earlier round may be stale whatever a later one does.
   let wrote = false;
+  // The newest `updated` of a meta entry removed by an earlier round.
+  let floor: string | undefined;
   try {
     for (let round = 0; round < ROUNDS; round++) {
       const { manifests, fingerprint, keys } = await listManifestsWithFingerprint(
@@ -201,13 +203,20 @@ export async function settlePackage(
       }
 
       if (manifests.length > 0) {
+        // A removal in an earlier round may have taken the entry of a newer publish; never
+        // restore it with an earlier time than it had.
+        const time = rfc3339(now);
+        const updated = floor !== undefined && floor > time ? floor : time;
         wrote = true;
-        await addPackageToMeta(env, eco, name, packageMetaEntry(adapter, manifests, rfc3339(now)), {
+        await addPackageToMeta(env, eco, name, packageMetaEntry(adapter, manifests, updated), {
           touch: options.touch,
         });
       } else if (keys.length === 0) {
         wrote = true;
-        await removePackageFromMeta(env, eco, name);
+        const removed = await removePackageFromMeta(env, eco, name);
+        if (removed !== undefined && (floor === undefined || removed.updated > floor)) {
+          floor = removed.updated;
+        }
       }
 
       if ((await manifestFingerprint(env, eco, name)) === fingerprint) {

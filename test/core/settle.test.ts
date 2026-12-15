@@ -661,6 +661,25 @@ describe("operations that overlap a rebuild", () => {
     expect(await markerKeys()).toEqual([]);
   });
 
+  it("a removal that takes the entry of a newer publish does not move `updated` back", async () => {
+    const name = unique();
+    await seedAll(name, ["1.0.0"]);
+    const land = once(async () => {
+      const uploadId = await prepare(name, "3.0.0");
+      await commit(env, publisher(), { uploadId }, T2, BASE);
+    });
+    const racing = hooked({
+      get: async (key) => {
+        if (key === "_meta/packages.json") await land();
+      },
+    });
+    await deleteVersion(racing, "composer", name, "1.0.0", T1, BASE);
+    const entry = (await readPackagesMeta(env)).composer[name];
+    expect(entry?.names).toEqual(["3.0.0"]);
+    expect(entry?.updated).toBe("2026-11-02T10:00:00Z");
+    expect(await offered(name)).toEqual(["3.0.0"]);
+  });
+
   it("repairs a stale index from a marker and keeps markers it cannot handle", async () => {
     const wipeMarkers = async () => {
       const listed = await env.R2_BUCKET.list({ prefix: "_meta/repair/" });
