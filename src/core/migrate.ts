@@ -9,25 +9,8 @@ import { ADAPTERS } from "../adapters/index";
 import { ECOS } from "../adapters/types";
 import type { Env } from "../env";
 import { SCHEMA_VERSION } from "../version";
-import {
-  CRED_PREFIX,
-  clearCredentialCache,
-  toCredentialRecord,
-  listCredentials,
-  putCredential,
-} from "./auth";
-import { hasGrantSyntax } from "./grantStorage";
+import { listCredentials } from "./auth";
 import { rebuildGhRepoIndex } from "./ghindex";
-import {
-  PUBLIC_ACCESS_KEY,
-  PUBLIC_REPOSITORIES_KEY,
-  readPublicAccess,
-  readPublicRepositories,
-  resetPublicCache,
-  resetPublicRepositoriesCache,
-  upgradePublicAccessValue,
-  upgradePublicRepositoriesValue,
-} from "./public";
 import { PACKAGES_META_KEY, rebuildDepsGraph, rebuildPackagesMeta } from "./storage";
 
 export type MigrateEnv = Pick<Env, "AUTH" | "R2_BUCKET">;
@@ -50,94 +33,6 @@ export type MigrationOutcome = void | "incomplete";
 export interface Migration {
   to: number;
   run(env: MigrateEnv): Promise<MigrationOutcome>;
-}
-
-/** KV key holding the `cred:` listing cursor of migration 5 between invocations. */
-export const GRANT_MIGRATION_CURSOR_KEY = "migrate:5:cursor";
-
-/** Page size and per-invocation budget of migration 5; mutable so that tests can shrink them. */
-export const grantMigrationLimits = {
-  /**
-   * Keys per `AUTH.list` page. An unmarked record costs two KV operations (read, write), so a
-   * page stays within the 50 subrequests of one free-plan invocation.
-   */
-  pageSize: 10,
-  /** Credential records visited per invocation before migration 5 reports `"incomplete"`. */
-  budget: 10,
-};
-
-/** Rewrites a raw `public-access` / `public-repositories` value in the shared syntax, if needed. */
-async function convertPublicValue(
-  env: MigrateEnv,
-  key: string,
-  upgrade: (raw: unknown) => unknown,
-): Promise<void> {
-  const text = await env.AUTH.get(key, "text");
-  if (text === null) return;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return;
-  }
-  const upgraded = upgrade(raw);
-  if (upgraded !== null) await env.AUTH.put(key, JSON.stringify(upgraded));
-}
-
-/**
- * Migration 5 (grants in the shared version syntax, docs/spec.md "Grants"): walks the raw
- * `cred:` keys page by page, persisting the listing cursor, and writes every unmarked record back
- * through `putCredential` (the read translates it). Records already marked are skipped and ones
- * that are no credential are left alone. After the last page it converts `public-access` and
- * `public-repositories` from their raw values. Stops with `"incomplete"` after the budget.
- */
-async function migrateGrantSyntax(env: MigrateEnv): Promise<MigrationOutcome> {
-  const { pageSize, budget } = grantMigrationLimits;
-  const saved = await env.AUTH.get(GRANT_MIGRATION_CURSOR_KEY, "text");
-  let cursor: string | undefined = saved === null || saved === "" ? undefined : saved;
-  let visited = 0;
-  let persisted = saved !== null;
-  let restarted = false;
-  for (;;) {
-    let page: KVNamespaceListResult<unknown>;
-    try {
-      page = await env.AUTH.list({ prefix: CRED_PREFIX, limit: pageSize, cursor });
-    } catch (error) {
-      // A saved cursor KV no longer accepts must not wedge the migration: drop it and restart the
-      // listing (marked records are skipped), once. Without a saved cursor the failure propagates.
-      if (cursor === undefined || cursor !== saved || restarted) throw error;
-      restarted = true;
-      await env.AUTH.delete(GRANT_MIGRATION_CURSOR_KEY);
-      persisted = false;
-      cursor = undefined;
-      continue;
-    }
-    for (const key of page.keys) {
-      visited++;
-      const text = await env.AUTH.get(key.name, "text");
-      if (text === null) continue;
-      let raw: unknown;
-      try {
-        raw = JSON.parse(text);
-      } catch {
-        continue;
-      }
-      if (hasGrantSyntax(raw)) continue;
-      // `null` (not a credential record) stays as it is; it grants nothing in 0.5.0 either.
-      // The value just read is converted, so a record costs one read and one write.
-      const record = toCredentialRecord(raw, key.name.slice(CRED_PREFIX.length));
-      if (record !== null) await putCredential(env, record);
-    }
-    if (page.list_complete) break;
-    cursor = page.cursor;
-    await env.AUTH.put(GRANT_MIGRATION_CURSOR_KEY, cursor);
-    persisted = true;
-    if (visited >= budget) return "incomplete";
-  }
-  await convertPublicValue(env, PUBLIC_ACCESS_KEY, upgradePublicAccessValue);
-  await convertPublicValue(env, PUBLIC_REPOSITORIES_KEY, upgradePublicRepositoriesValue);
-  if (persisted) await env.AUTH.delete(GRANT_MIGRATION_CURSOR_KEY);
-  return undefined;
 }
 
 /** Every migration, in ascending `to` order. */
@@ -170,19 +65,23 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // 4: credential records hold `roles` and `grants: { read, publish }` (docs/spec.md
-    // "Credentials"). Records are read in the current shape whatever is stored, so writing
-    // each one back converts `kind` + a flat `grants` list; secrets keep no `scope` (all roles).
+    // "Credentials"). A no-op: `toCredentialRecord` reads every stored shape (`kind` + a flat
+    // `grants` list, records without `scope`) in the current form, and the record is stored in
+    // that form by its next normal write. Nothing is rewritten here on purpose: KV has no atomic
+    // lock and no compare-and-swap, so a run that lost the lock could put a stale copy over
+    // newer data (a revoked grant, a one-time-code step).
     to: 4,
-    async run(env) {
-      for (const record of await listCredentials(env)) await putCredential(env, record);
-    },
+    run: () => Promise.resolve(),
   },
   {
-    // 5: grants hold `versions` in the shared syntax (docs/spec.md "Grants"): records are marked
-    // `grantSyntax: 2`, translated 0.5.0 grants that narrowed or could not be carried over are
-    // reported in `migrationIssues`. Resumable: see `migrateGrantSyntax`.
+    // 5: grants hold `versions` in the shared syntax (docs/spec.md "Grants"). A no-op for the
+    // same reason as 4: records without the `grantSyntax` marker are translated on every read
+    // (`toCredentialRecord`, the `public-access` / `public-repositories` readers), including the
+    // reported `migrationIssues`, and the converted form is persisted by the next normal write
+    // of the record (an edit, a secret change, a recorded one-time-code step, the cleanup).
+    // The entry stays so that `schema_version` advances to 5 and the numbering is stable.
     to: 5,
-    run: migrateGrantSyntax,
+    run: () => Promise.resolve(),
   },
 ];
 
@@ -250,23 +149,7 @@ export async function runMigrations(
     if ((await env.AUTH.get(MIGRATE_LOCK_KEY)) === token) await env.AUTH.delete(MIGRATE_LOCK_KEY);
   }
   if (incomplete) return { status: "incomplete", from, to: ran.at(-1) ?? from, ran };
-  if (ran.includes(5)) await refreshGrantCaches(env);
   return { status: "migrated", from, to: target, ran };
-}
-
-/**
- * After this isolate ran migration 5: forgets the credential and public caches, which may hold
- * values read before the migration (`publicSiteFor` primes the repositories before it runs), and
- * reads both public keys fresh.
- */
-async function refreshGrantCaches(env: MigrateEnv): Promise<void> {
-  clearCredentialCache();
-  resetPublicCache();
-  resetPublicRepositoriesCache();
-  await Promise.all([
-    readPublicAccess(env, { fresh: true }),
-    readPublicRepositories(env, { fresh: true }),
-  ]);
 }
 
 let migrated = false;

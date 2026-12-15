@@ -3,7 +3,8 @@
  * `public-access`, `public-repositories`) carries `"grantSyntax": 2` and, when something needs
  * the admin's attention, `migrationIssues`. A container without the marker is a 0.5.0 value whose
  * `versions` are in the ecosystem's native syntax: the read funnels translate it in memory with
- * `migrateLegacyGrants`, and the migration persists the same translation. Nothing here ever
+ * `migrateLegacyGrants`, and the next normal write of the container stores that translation (no
+ * migration rewrites stored values). Nothing here ever
  * hands legacy text to the shared parser.
  */
 

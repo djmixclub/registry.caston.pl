@@ -1,6 +1,6 @@
 /**
  * The `503 migration_in_progress` gate (docs/api.md, error codes): while this isolate has not
- * finished migration 5 every route answers 503 with `Retry-After`, except the version endpoint,
+ * finished the migrations (another isolate holds the lock) every route answers 503 with `Retry-After`, except the version endpoint,
  * static files and what an admin needs to confirm the bucket.
  */
 
@@ -8,20 +8,13 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { clearCredentialCache } from "../../src/core/auth";
 import { INSTALLATION_ID_KEY, clearBucketCache } from "../../src/core/bucket";
-import {
-  GRANT_MIGRATION_CURSOR_KEY,
-  MIGRATE_LOCK_KEY,
-  SCHEMA_VERSION_KEY,
-  grantMigrationLimits,
-  resetMigrationState,
-} from "../../src/core/migrate";
+import { MIGRATE_LOCK_KEY, SCHEMA_VERSION_KEY, resetMigrationState } from "../../src/core/migrate";
 import { INSTALLATION_MARKER_KEY } from "../../src/core/storage";
 import { SCHEMA_VERSION } from "../../src/version";
 import worker from "../../src/index";
 import type { Env } from "../../src/env";
 import { call, credential, ORIGIN, type ErrorBody } from "./helpers";
 
-const DEFAULT_LIMITS = { ...grantMigrationLimits };
 const KEY_ENTRY = {
   type: "key",
   hash: "sha256:" + "0".repeat(64),
@@ -81,7 +74,6 @@ async function downgradeToSchema4(): Promise<void> {
 beforeEach(async () => {
   // Initialise the installation (bucket marker, schema) once, then pretend it is a 0.5.0 one.
   await env.AUTH.delete(MIGRATE_LOCK_KEY);
-  await env.AUTH.delete(GRANT_MIGRATION_CURSOR_KEY);
   await env.AUTH.delete(INSTALLATION_ID_KEY);
   await env.R2_BUCKET.delete(INSTALLATION_MARKER_KEY);
   for (const key of (await env.AUTH.list({ prefix: "cred:" })).keys)
@@ -93,17 +85,14 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  Object.assign(grantMigrationLimits, DEFAULT_LIMITS);
   await env.AUTH.delete(MIGRATE_LOCK_KEY);
-  await env.AUTH.delete(GRANT_MIGRATION_CURSOR_KEY);
 });
 
-describe("while migration 5 is incomplete", () => {
+describe("while another isolate holds the migration lock", () => {
   beforeEach(async () => {
-    await seedLegacy(7);
-    grantMigrationLimits.pageSize = 2;
-    grantMigrationLimits.budget = 2;
+    await seedLegacy(3);
     await downgradeToSchema4();
+    await env.AUTH.put(MIGRATE_LOCK_KEY, "someone-else", { expirationTtl: 60 });
   });
 
   it("answers native, API and panel requests with 503 and Retry-After", async () => {
@@ -163,45 +152,19 @@ describe("while migration 5 is incomplete", () => {
     expect((await send("GET", "/app.css")).status).toBe(200);
   });
 
-  it("makes progress with every request and serves normally once done", async () => {
-    const statuses: number[] = [];
-    for (let i = 0; i < 20; i++) {
-      const res = await send("GET", "/composer/packages.json");
-      statuses.push(res.status);
-      if (res.status !== 503) break;
-    }
-    expect(statuses.length).toBeGreaterThan(2);
-    expect(statuses.slice(0, -1).every((s) => s === 503)).toBe(true);
-    expect(statuses.at(-1)).not.toBe(503);
-    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
-    expect(await env.AUTH.get(GRANT_MIGRATION_CURSOR_KEY)).toBeNull();
-    const record = (await env.AUTH.get("cred:old-06", "json")) as {
-      grantSyntax: number;
-      grants: { read: { versions: string }[] };
-    };
-    expect(record.grantSyntax).toBe(2);
-    expect(record.grants.read[0]?.versions).toBe("2.*");
-  });
-});
-
-describe("while another isolate holds the migration lock", () => {
-  it("answers 503 migration_in_progress until the lock is gone", async () => {
-    await downgradeToSchema4();
-    await env.AUTH.put(MIGRATE_LOCK_KEY, "someone-else", { expirationTtl: 60 });
-
-    const res = await send("GET", "/composer/packages.json");
-    expect(res.status).toBe(503);
-    expect(res.headers.get("retry-after")).toBe("5");
-    expect((await failure(res)).error).toBe("migration_in_progress");
-    expect((await call("GET", "/api/v1/version")).status).toBe(200);
+  it("serves normally once the lock is gone and leaves the stored records alone", async () => {
+    const before = await env.AUTH.get("cred:old-02", "text");
+    expect((await send("GET", "/composer/packages.json")).status).toBe(503);
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("4");
 
     await env.AUTH.delete(MIGRATE_LOCK_KEY);
     expect((await send("GET", "/composer/packages.json")).status).not.toBe(503);
     expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
+    expect(await env.AUTH.get("cred:old-02", "text")).toBe(before);
   });
 });
 
-describe("a bucket problem while migration 5 is pending", () => {
+describe("a bucket problem while the schema is below 5", () => {
   /** The installation used another bucket and still holds schema 4 data. */
   async function pendingWithBadBucket(): Promise<string> {
     const admin = await credential("root", "admin");
@@ -251,9 +214,10 @@ describe("a bucket problem while migration 5 is pending", () => {
     const done = await call("GET", "/api/v1/whoami", { token: admin });
     expect(done.status).toBe(200);
     expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
+    // The migration writes no credential: the record is converted on read.
     expect(
-      ((await env.AUTH.get("cred:old-00", "json")) as { grantSyntax: number }).grantSyntax,
-    ).toBe(2);
+      ((await env.AUTH.get("cred:old-00", "json")) as { grantSyntax?: number }).grantSyntax,
+    ).toBeUndefined();
     const signedOut = await send("POST", "/logout", { headers: { ...FORM, cookie } });
     expect(signedOut.status).toBe(303);
   });

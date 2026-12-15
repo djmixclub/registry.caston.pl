@@ -207,15 +207,6 @@ export function storedPublicAccess(access: PublicAccess): StoredPublicAccess {
   };
 }
 
-/**
- * The 0.6.0 form of a raw `public-access` value (migration 5): `null` when it is already marked
- * or is not an object, so there is nothing to write.
- */
-export function upgradePublicAccessValue(raw: unknown): StoredPublicAccess | null {
-  if (!isRecord(raw) || hasGrantSyntax(raw)) return null;
-  return storedPublicAccess(parsePublicAccess(raw));
-}
-
 const publicCache = new IsolateCache<PublicAccess>();
 
 /** Forgets the isolate's copy of the public grants (tests). */
@@ -435,15 +426,6 @@ export function storedPublicRepositories(
     })),
     grantSyntax: GRANT_SYNTAX,
   };
-}
-
-/**
- * The 0.6.0 form of a raw `public-repositories` value (migration 5): `null` when it is already
- * marked or is not an object, so there is nothing to write.
- */
-export function upgradePublicRepositoriesValue(raw: unknown): StoredPublicRepositories | null {
-  if (!isRecord(raw) || hasGrantSyntax(raw)) return null;
-  return storedPublicRepositories(parsePublicRepositories(raw));
 }
 
 const repositoriesCache = new IsolateCache<PublicRepository[]>();

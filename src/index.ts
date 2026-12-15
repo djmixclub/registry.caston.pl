@@ -121,10 +121,8 @@ function servedWhileMigrating(
   // Sign-out only clears the cookie; it writes no `cred:` record.
   if (method === "POST" && path === "/logout") return true;
   if (!bucketProblemFound) return false;
-  // Sign-in is for the bucket repair only: the one-time-code step read-modify-writes the
-  // `cred:` record (`totp.last_step`), and migration 5 in another isolate could overwrite that
-  // with its converted copy, making a code replayable. No migration runs while the bucket has
-  // a problem.
+  // Sign-in is for the bucket repair only: a one-time-code step read-modify-writes the `cred:`
+  // record (`totp.last_step`), and no migration runs while the bucket has a problem.
   if (method === "POST" && (path === "/login" || path === "/login/code")) return true;
   if (method === "GET" && path === "/login/code") return true;
   return method === "GET" && (path === "/" || path === "/admin/packages");

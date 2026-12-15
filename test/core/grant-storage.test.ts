@@ -25,15 +25,11 @@ import {
   addPublicGrant,
   PUBLIC_ACCESS_KEY,
   PUBLIC_REPOSITORIES_KEY,
-  parsePublicAccess,
-  parsePublicRepositories,
   readPublicAccess,
   readPublicGrants,
   readPublicRepositories,
   resetPublicCache,
   resetPublicRepositoriesCache,
-  upgradePublicAccessValue,
-  upgradePublicRepositoriesValue,
   writePublicGrants,
   writePublicRepositories,
 } from "../../src/core/public";
@@ -413,20 +409,6 @@ describe("public-access", () => {
     await writePublicGrants(env, [], Date.now(), []);
     expect(await env.AUTH.get(PUBLIC_ACCESS_KEY, "json")).toEqual({ grants: [], grantSyntax: 2 });
   });
-
-  it("offers the migration a raw-to-stored conversion that is skipped for marked values", () => {
-    const raw = { grants: [{ eco: "npm", package: "@acme/a", versions: "^1.2" }] };
-    const stored = upgradePublicAccessValue(raw);
-    expect(stored).toEqual({
-      grants: [{ eco: "npm", package: "@acme/a", versions: ">=1.2.0 <2.0.0", transitive: false }],
-      grantSyntax: 2,
-    });
-    expect(upgradePublicAccessValue(stored)).toBeNull();
-    expect(upgradePublicAccessValue(null)).toBeNull();
-    expect(upgradePublicAccessValue([])).toBeNull();
-    // The conversion is what reading translates to, so a resumed migration changes nothing.
-    expect(parsePublicAccess(stored).grants).toEqual(parsePublicAccess(raw).grants);
-  });
 });
 
 describe("public-repositories", () => {
@@ -499,15 +481,6 @@ describe("public-repositories", () => {
     );
     const [docs] = await readPublicRepositories(env, { fresh: true });
     expect(docs?.grants.map((g) => g.package)).toEqual(["@a/b"]);
-  });
-
-  it("offers the migration a raw-to-stored conversion", () => {
-    const stored = upgradePublicRepositoriesValue(legacyRepos);
-    expect(stored?.grantSyntax).toBe(2);
-    expect(stored?.repositories.map((r) => r.id)).toEqual(["docs", "sdk"]);
-    expect(upgradePublicRepositoriesValue(stored)).toBeNull();
-    expect(upgradePublicRepositoriesValue("x")).toBeNull();
-    expect(parsePublicRepositories(stored)).toEqual(parsePublicRepositories(legacyRepos));
   });
 });
 
