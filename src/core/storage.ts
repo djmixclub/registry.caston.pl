@@ -115,8 +115,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 async function readJson(env: StorageEnv, key: string): Promise<unknown> {
   const object = await env.R2_BUCKET.get(key);
   if (object === null) return null;
+  // A body that cannot be read is a failure to report, not a missing or malformed object.
+  const text = await object.text();
   try {
-    return JSON.parse(await object.text()) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
     return null;
   }
