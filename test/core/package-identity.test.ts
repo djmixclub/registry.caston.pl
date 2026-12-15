@@ -87,10 +87,14 @@ describe("a name that aliases another package's keys", () => {
     expect(await metaNames()).not.toContain(ALIAS);
   });
 
-  it("does not list the other package's versions to a reader of the alias", async () => {
+  it("does not list the other package's versions under the alias", async () => {
     await seed(REAL, [["3.0.0", false]]);
-    const reader = identityOf("app", "read", [{ eco: "generic", package: "acme*", versions: "*" }]);
-    expect(await code(getPackage(env, reader, "generic", ALIAS))).toBe("not_found");
+    // Identities that do see the real package's manifests: an admin, and a grant matching both.
+    const admin = identityOf("root", "admin");
+    const wide = identityOf("app", "read", [{ eco: "generic", package: "*", versions: "*" }]);
+    expect((await getPackage(env, admin, "generic", REAL)).versions).not.toHaveLength(0);
+    expect(await code(getPackage(env, admin, "generic", ALIAS))).toBe("not_found");
+    expect(await code(getPackage(env, wide, "generic", ALIAS))).toBe("not_found");
   });
 
   it("keeps the real name working", async () => {
