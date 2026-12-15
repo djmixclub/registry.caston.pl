@@ -306,10 +306,16 @@ describe("browser login with the yank role", () => {
     expect(issued.kind).toBe("yank");
 
     const who = await call("GET", "/api/v1/whoami", { token: issued.token });
-    expect(await who.json()).toMatchObject({
+    // Stored grants carry the default `transitive` flag.
+    const stored = [{ ...ALL, transitive: true }];
+    const whoBody = await who.json<{ access: unknown }>();
+    expect(whoBody).toMatchObject({
+      kind: "yank",
+      grants: stored,
       roles: ["yank"],
       ops: [{ op: "yank", eco: "composer", package: "acme/login", version: "1.0.0" }],
     });
+    expect(whoBody.access).toEqual({ yank: stored });
     expect(
       (await call("POST", yankUrl("acme/login", "1.1.0"), { token: issued.token })).status,
     ).toBe(403);
