@@ -1252,8 +1252,8 @@ promoted, together with the digests computed on the way, before the digests are 
 manifest and the index is rebuilt; a failure to write it does not stop the commit. When writing
 the digests into the manifest fails, the commit tries to leave a repair marker (the hourly
 cleanup then indexes the version, without the digests) and answers the error; when the rebuild
-fails (`500 internal_error`), the result stays pending. If the first write of the record failed
-and a later step fails too, the commit tries once more to record it before it answers the error;
+fails (`500 internal_error`), the result stays pending. When the first write of the record
+failed, the commit tries once more to record its result before it answers (an error or `201`);
 only when that fails as well does a repeat answer `409 version_exists` (`409 file_exists` or
 `version_closed` for an append) although the version is stored, and `backfill-digests` (6.11.1)
 adds the digests. A repeated `commit` with the same `uploadId` otherwise fills the stored digests
@@ -1264,10 +1264,10 @@ version deleted and republished meanwhile keeps its own), finishes the rebuild a
 write is settled as deleted, and the commit answers `201`. A repeated `commit` that has to finish
 runs the same checks as a first commit (role, grants, scopes, and `400 invalid_request` while the
 ecosystem is not enabled), and its result stays unsettled until the rebuild succeeds; a repeat of
-a settled commit checks nothing. A failure of the final write that marks the result settled,
-on a first commit or a repeat, does not fail the commit: it answers `201` and the result stays
-pending, so a repeat finishes (again) and returns the same body. The hourly cleanup repairs the
-index in any case (docs/spec.md, Concurrency).
+a settled commit checks nothing. A failure of the final write that marks the result settled, on
+a first commit or a repeat, does not fail the commit: it answers `201`, and a stored pending
+result stays pending, so a repeat finishes (again) and returns the same body. The hourly cleanup
+repairs the index in any case (docs/spec.md, Concurrency).
 
 ### 6.6 `GET /api/v1/packages`
 

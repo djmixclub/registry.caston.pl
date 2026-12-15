@@ -495,14 +495,23 @@ async function rollbackAndSettle(
   throw err;
 }
 
+/** The final form of a pending result: the same record without the digests and the flag. */
+function settledResult(pending: StagingResult): StagingResult {
+  return {
+    publishedBy: pending.publishedBy,
+    committedAt: pending.committedAt,
+    response: pending.response,
+  };
+}
+
 /**
  * The tail of a commit whose files are promoted and whose pending result is `pending`: records
  * the digests in the manifest, rebuilds the derived state and marks the result settled
- * (best effort: a failure leaves it pending and a retry replays it). `manifest` is `null` when
- * the version is gone, which is also what a delete racing the digest write amounts to: the
- * settle then removes what is derived from it. A failed digest write leaves a repair marker
- * with `markOnDigestFailure`, so the version is indexed (without the digests) even when no
- * retry comes.
+ * (best effort: a failure leaves a stored result pending, so a retry replays it); tells whether
+ * the settled result was stored. `manifest` is `null` when the version is gone, which is also
+ * what a delete racing the digest write amounts to: the settle then removes what is derived
+ * from it. A failed digest write leaves a repair marker with `markOnDigestFailure`, so the
+ * version is indexed (without the digests) even when no retry comes.
  */
 async function finishCommit(
   env: PublishEnv,
@@ -515,7 +524,7 @@ async function finishCommit(
   mode: { fillOnly: boolean; markOnDigestFailure: boolean },
   now: Date,
   publicUrl: string,
-): Promise<void> {
+): Promise<boolean> {
   if (manifest !== null) {
     const stored = manifest;
     try {
@@ -552,13 +561,7 @@ async function finishCommit(
       marker: "always",
     });
   }
-  await tryWrite(() =>
-    writeStagingResult(env, uploadId, {
-      publishedBy: pending.publishedBy,
-      committedAt: pending.committedAt,
-      response: pending.response,
-    }),
-  );
+  return tryWrite(() => writeStagingResult(env, uploadId, settledResult(pending)));
 }
 
 /**
@@ -724,8 +727,9 @@ export async function commit(
     ...(computed.size > 0 ? { digests: Object.fromEntries(computed) } : {}),
   };
   const recorded = await tryWrite(() => writeStagingResult(env, uploadId, pending));
+  let settled: boolean;
   try {
-    await finishCommit(
+    settled = await finishCommit(
       env,
       adapter,
       uploadId,
@@ -743,6 +747,10 @@ export async function commit(
     // error has usually passed.
     if (!recorded) await tryWrite(() => writeStagingResult(env, uploadId, pending));
     throw err;
+  }
+  // The rebuild succeeded but nothing was stored at all: record the settled result once more.
+  if (!recorded && !settled) {
+    await tryWrite(() => writeStagingResult(env, uploadId, settledResult(pending)));
   }
   return response;
 }

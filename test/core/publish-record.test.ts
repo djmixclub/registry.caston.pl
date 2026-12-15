@@ -248,6 +248,30 @@ describe("recording a commit once its files are stored", () => {
     expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
   });
 
+  it("records the settled result when both the pending and the final write fail", async () => {
+    const name = unique();
+    const { uploadId } = await prepare(name, "1.0.0");
+    // Puts of the result: the pending record, the final write, then the extra attempt.
+    let failures = 2;
+    const flaky = hooked({
+      put: async (key) => {
+        if (key === resultKey(uploadId) && failures > 0) {
+          failures -= 1;
+          throw new Error("R2 down");
+        }
+      },
+    });
+    const res = await commit(flaky, publisher(), { uploadId }, NOW, BASE);
+    expect(failures).toBe(0);
+    expect(res.version).toBe("1.0.0");
+    expect((await offered(name)).map((v) => v.version)).toEqual(["1.0.0"]);
+    const stored = await readStagingResult(env, uploadId);
+    expect(stored).not.toBeNull();
+    expect(stored?.settled).toBeUndefined();
+    expect(stored?.response).toEqual({ ...res });
+    expect(await commit(env, publisher(), { uploadId }, T1, BASE)).toEqual(res);
+  });
+
   it("a resume fills digests only into files with the bytes they were computed from", async () => {
     const name = unique();
     const { uploadId } = await prepare(name, "1.0.0");
