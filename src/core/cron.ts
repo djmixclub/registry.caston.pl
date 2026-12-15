@@ -19,7 +19,7 @@ import {
   upgradePackagesMeta,
 } from "./storage";
 
-export type CronEnv = Pick<Env, "AUTH" | "R2_BUCKET" | "ECOSYSTEMS">;
+export type CronEnv = Pick<Env, "AUTH" | "R2_BUCKET" | "ECOSYSTEMS" | "PUBLIC_URL">;
 
 /** Age after which a staging upload (committed or not) is removed. */
 export const STAGING_MAX_AGE_MS = 24 * 60 * 60 * 1000;

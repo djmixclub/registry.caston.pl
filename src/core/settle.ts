@@ -6,6 +6,7 @@
 import { getAdapter } from "../adapters/index";
 import type { Adapter, Eco, IndexContext, Manifest } from "../adapters/types";
 import type { Env } from "../env";
+import { configuredPublicUrl } from "./config";
 import { ValidationError } from "./errors";
 import {
   addPackageToMeta,
@@ -280,11 +281,12 @@ async function readRepairCursor(
  * writes must not depend on the markers it started from. Markers of disabled
  * ecosystems are kept. Retained markers would fill the first page for good, so a run that
  * leaves more markers behind stores a cursor (`_meta/repair-cursor.json`) and the next run
- * continues after it; the run that reaches the end starts over. Returns how many packages were
- * repaired.
+ * continues after it; the run that reaches the end starts over. Packages are rebuilt with the
+ * current `PUBLIC_URL` (the URL recorded in the newest marker only when it is not set). Returns
+ * how many packages were repaired.
  */
 export async function repairPackages(
-  env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS">,
+  env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS" | "PUBLIC_URL">,
   now: Date,
   limit = 50,
 ): Promise<number> {
@@ -317,7 +319,7 @@ export async function repairPackages(
 }
 
 async function repairPage(
-  env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS">,
+  env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS" | "PUBLIC_URL">,
   objects: readonly { key: string }[],
   now: Date,
 ): Promise<number> {
@@ -355,7 +357,10 @@ async function repairPage(
     const adapter = getAdapter(env, newest.eco);
     if (adapter === null) continue;
     try {
-      await settlePackage(env, adapter, newest.name, { publicUrl: newest.publicUrl }, now, {
+      // A marker may outlive a change of PUBLIC_URL: the current setting wins over the URL
+      // recorded, which is only the fallback when the setting is absent.
+      const publicUrl = configuredPublicUrl(env) ?? newest.publicUrl;
+      await settlePackage(env, adapter, newest.name, { publicUrl }, now, {
         deps: "all",
         touch: false,
         indexKeys: [...new Set(markers.flatMap((m) => m.indexKeys))],

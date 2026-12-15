@@ -1017,6 +1017,39 @@ describe("operations that overlap a rebuild", () => {
       expect(await markerKeys(markerPrefix(name))).toEqual([]);
     });
 
+    it("rebuilds with the current PUBLIC_URL, and the recorded one when it is not set", async () => {
+      await clearRepair();
+      const name = unique();
+      await seedAll(name, ["1.0.0"]);
+      const old = "https://old.example.com";
+      const recorded = () =>
+        env.R2_BUCKET.put(
+          `${markerPrefix(name)}${crypto.randomUUID()}.json`,
+          JSON.stringify({
+            eco: "composer",
+            name,
+            publicUrl: old,
+            indexKeys: [indexKeyOf(name)],
+            at: "2026-11-01T00:00:00Z",
+          }),
+        );
+      const body = async () => (await readIndex(env, indexKeyOf(name)))?.body ?? "";
+      expect(await body()).toContain(BASE);
+
+      await recorded();
+      const current = { ...only, PUBLIC_URL: "https://new.example.com/" };
+      expect(await repairPackages(current, T1)).toBe(1);
+      expect(await body()).toContain("https://new.example.com/");
+      expect(await body()).not.toContain(old);
+      expect(await body()).not.toContain(BASE);
+
+      await recorded();
+      expect(await repairPackages({ ...only, PUBLIC_URL: "  " }, T2)).toBe(1);
+      expect(await body()).toContain(old);
+      expect(await body()).not.toContain("new.example.com");
+      expect(await markerKeys(markerPrefix(name))).toEqual([]);
+    });
+
     it("creates and deletes nothing when there are no markers and no cursor", async () => {
       await clearRepair();
       const before = (await env.R2_BUCKET.list({ prefix: "_meta/" })).objects.map((o) => o.key);
