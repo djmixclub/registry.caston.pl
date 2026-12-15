@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { createCredential, expireSecret } from "../../src/core/admin";
+import { createCredential, expireSecret, updateGrants } from "../../src/core/admin";
 import { handlePanel } from "../../src/panel";
 import { totpCode, totpStep } from "../../src/core/totp";
 import { VERSION } from "../../src/version";
@@ -751,6 +751,47 @@ describe("browser login for yank and delete", () => {
     ).json<{ auth: { id: string }[] }>();
     await expireSecret(env, who.project, record.auth[0]?.id ?? "", {}, new Date());
     expect((await call("GET", "/api/v1/whoami", { token: issued.token })).status).toBe(401);
+  });
+});
+
+describe("a yank approved by a login token", () => {
+  const target = (version: string) => ({ eco: "composer", package: "acme/narrow", version });
+
+  it("is refused once the credential's yank grants were narrowed after the approval", async () => {
+    const token = await publisherToken();
+    for (const v of ["1.0.0", "1.1.0", "2.0.0"]) {
+      expect((await publishComposer(token, "acme/narrow", v)).status).toBe(201);
+    }
+    const project = unique("yanker");
+    await createCredential(
+      env,
+      {
+        project,
+        roles: ["yank"],
+        yank_grants: [{ eco: "composer", package: "acme/*", versions: "1.*" }],
+        secret: { type: "login", password: PASSWORD },
+      },
+      new Date(),
+    );
+    const issued = await issueAdminToken("yank", [target("1.0.0"), target("1.1.0")], { project });
+    const yank = (version: string) =>
+      call("POST", `/api/v1/packages/composer/acme%2Fnarrow/${version}/yank`, {
+        token: issued.token,
+      });
+    // While the grant covers it, the approved yank works.
+    expect((await yank("1.0.0")).status).toBe(200);
+    // The grant is narrowed to another range: the token no longer carries the right.
+    await updateGrants(env, project, {
+      yank_grants: [{ eco: "composer", package: "acme/*", versions: "2.*" }],
+    });
+    const refused = await yank("1.1.0");
+    expect(refused.status).toBe(403);
+    expect((await refused.json<ErrorBody>()).message).toContain("yank grants do not cover");
+    expect(await packageVersions(await adminToken(), "acme/narrow")).toEqual({
+      "1.0.0": true,
+      "1.1.0": false,
+      "2.0.0": false,
+    });
   });
 });
 

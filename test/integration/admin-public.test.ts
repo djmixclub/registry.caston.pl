@@ -60,14 +60,14 @@ describe("/admin/public", () => {
       await call("GET", "/admin/public/default?tab=entry", { headers: { cookie: adminCookie } })
     ).text();
     expect(entry).toContain(`<code>${ORIGIN}/public/composer</code>`);
-    expect(html).toContain('<input type="hidden" name="versions" value="^1.0">');
+    expect(html).toContain('<input type="hidden" name="versions" value="1.*">');
   });
 
   it("adds a dependency with Add to public, once", async () => {
     await writePublicGrants(env, [
       { eco: "composer", package: "acme/app", versions: "*", transitive: false },
     ]);
-    const fields = { eco: "composer", package: "acme/core", versions: "^1.0" };
+    const fields = { eco: "composer", package: "acme/core", versions: "1.*" };
     const first = await fetchForm(adminCookie, fields, ORIGIN);
     expect(first.status).toBe(303);
     expect(first.headers.get("location")).toBe("/admin/public/default?notice=added");
@@ -78,7 +78,7 @@ describe("/admin/public", () => {
       {
         eco: "composer",
         package: "acme/core",
-        versions: "^1.0",
+        versions: "1.*",
         transitive: false,
         dependency: true,
       },
@@ -98,7 +98,7 @@ describe("/admin/public", () => {
       ORIGIN,
     );
     expect(bad.status).toBe(400);
-    expect(await bad.text()).toContain("not a valid composer version constraint");
+    expect(await bad.text()).toContain("Grant `versions` is invalid");
     const cross = await fetchForm(
       adminCookie,
       { eco: "composer", package: "acme/core", versions: "*" },
@@ -174,13 +174,13 @@ describe("Make public", () => {
           origin: ORIGIN,
           "content-type": "application/x-www-form-urlencoded",
         },
-        body: "eco=composer&package=acme%2Fcore&versions=%5E1.0&versions=%5E1.2",
+        body: "eco=composer&package=acme%2Fcore&versions=1.*&versions=%3E%3D1.2.0%20%3C2.0.0",
         redirect: "manual",
       }),
     );
     expect(res.status).toBe(303);
     const grants = await readPublicGrants(env, { fresh: true });
-    expect(grants.map((g) => g.versions)).toEqual(["*", "^1.0", "^1.2"]);
+    expect(grants.map((g) => g.versions)).toEqual(["*", "1.*", ">=1.2.0 <2.0.0"]);
     expect(grants.slice(1).every((g) => g.dependency === true)).toBe(true);
   });
 });

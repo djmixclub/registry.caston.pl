@@ -6,7 +6,7 @@
 import { getAdapter } from "../adapters/index";
 import type { Env } from "../env";
 import type { AdminOp, Identity, Kind, RoleGrants } from "./auth";
-import { coversAllVersions, isAllowed } from "./grants";
+import { compileGrants } from "./grants";
 
 /**
  * Whether roles and grants allow one yank or delete. `admin` may do both anywhere. Otherwise the
@@ -21,20 +21,25 @@ export function mayModify(
 ): boolean {
   if (roles.includes("admin")) return true;
   if (!roles.includes(op.op)) return false;
-  const list = grants[op.op];
-  if (op.version === undefined) return coversAllVersions(list, op.eco, op.package);
   const adapter = getAdapter(env, op.eco);
-  return adapter !== null && isAllowed(list, op.eco, op.package, op.version, adapter.satisfies);
+  if (adapter === null) return false;
+  const granted = compileGrants(grants[op.op], adapter);
+  // `op.version` may be raw (a path segment): the exact `=` form compares stored identities.
+  return op.version === undefined
+    ? granted.coversAll(op.package)
+    : granted.allows(op.package, op.version);
 }
 
 /**
- * Whether the caller of a yank or delete route may perform it. A login token (`ops`) was checked
- * against the grants when it was approved and against its operations by the router, so it passes.
+ * Whether the caller of a yank or delete route may perform it. Every caller is checked against
+ * its CURRENT grants, a login token (`ops`) included: it was approved against the grants of that
+ * moment, and the router only checks that the operation is one it was approved for, so a grant
+ * narrowed in between still refuses it.
  */
 export function identityMayModify(
   env: Pick<Env, "ECOSYSTEMS">,
-  identity: Pick<Identity, "roles" | "grants" | "ops">,
+  identity: Pick<Identity, "roles" | "grants">,
   op: Pick<AdminOp, "op" | "eco" | "package" | "version">,
 ): boolean {
-  return identity.ops !== undefined || mayModify(env, identity.roles, identity.grants, op);
+  return mayModify(env, identity.roles, identity.grants, op);
 }

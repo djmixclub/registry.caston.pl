@@ -10,7 +10,7 @@ import { ORIGIN, credential, publishComposer, publishFiles, setPublicGrants } fr
 let admin: string;
 
 const GRANTS = [
-  { eco: "composer", package: "acme/open", versions: "^1" },
+  { eco: "composer", package: "acme/open", versions: "1.*" },
   { eco: "composer", package: "acme/app", transitive: true },
   { eco: "generic", package: "tools/cli" },
 ];

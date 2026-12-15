@@ -104,7 +104,7 @@ beforeAll(async () => {
     { eco: "nuget", package: "acme.*", versions: "*" },
   ]);
   reader = await credential("nuget-app", "read", [
-    { eco: "nuget", package: "Acme.Sdk", versions: "[1.0,2.0)" },
+    { eco: "nuget", package: "Acme.Sdk", versions: ">=1.0 <2.0 @pre" },
   ]);
   searcher = await credential("nuget-search", "read", [
     { eco: "nuget", package: "ACME.*", versions: "*", transitive: false },

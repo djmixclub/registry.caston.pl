@@ -292,6 +292,7 @@ describe("migration 4", () => {
       roles: ["read"],
       auth: [key],
       grants: { read: grants, publish: [], yank: [], delete: [] },
+      grantSyntax: 2,
     });
     expect(await stored("m4-pub")).toMatchObject({
       roles: ["publish"],

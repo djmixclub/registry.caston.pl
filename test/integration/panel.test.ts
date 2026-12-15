@@ -273,7 +273,7 @@ describe("views", () => {
       token: adminToken,
     });
     const reader = await credential("panel-shop", "read", [
-      { eco: "composer", package: "acme/sdk", versions: "^1.1" },
+      { eco: "composer", package: "acme/sdk", versions: ">=1.1.0 <2.0.0" },
       { eco: "composer", package: "acme/billing", versions: "*" },
     ]);
     readerCookie = await login(reader);
@@ -459,7 +459,7 @@ describe("credential forms", () => {
         ["read_grant", "0"],
         ["read_grant_eco", "composer"],
         ["read_grant_package", "acme/sdk"],
-        ["read_grant_versions", "^1.1"],
+        ["read_grant_versions", ">=1.1.0 <2.0.0"],
         ["read_grant", "added-1"],
         ["read_grant_eco", "composer"],
         ["read_grant_package", "acme/billing"],
@@ -487,7 +487,7 @@ describe("credential forms", () => {
     expect(message).toMatch(/Login:\s+form-shop/);
     expect(message).toContain(token);
     expect(message).toContain("Read access");
-    expect(message).toContain("Composer: acme/sdk (versions ^1.1)");
+    expect(message).toContain("Composer: acme/sdk (versions &gt;=1.1.0 &lt;2.0.0)");
     expect(message).toContain("Composer: acme/billing (all versions)");
     expect(message).toContain("Using Composer packages");
     expect(message).not.toContain("Publish access");
@@ -504,7 +504,7 @@ describe("credential forms", () => {
       roles: ["read"],
       auth: [{ type: "key", description: "CI of the shop", scope: ["read"] }],
       grants: [
-        { eco: "composer", package: "acme/sdk", versions: "^1.1", transitive: false },
+        { eco: "composer", package: "acme/sdk", versions: ">=1.1.0 <2.0.0", transitive: false },
         { eco: "composer", package: "acme/billing", versions: "*", transitive: true },
       ],
     });

@@ -84,7 +84,7 @@ beforeAll(async () => {
   admin = await credential("cargo-admin", "admin");
   ci = await credential("cargo-ci", "publish", [{ eco: "cargo", package: "*", versions: "*" }]);
   reader = await credential("cargo-reader", "read", [
-    { eco: "cargo", package: "acme-core", versions: ">=1.4, <2" },
+    { eco: "cargo", package: "acme-core", versions: ">=1.4.0 <2.0.0" },
   ]);
   const published: [string, string, Json][] = [
     ["acme-core", "1.0.0", {}],

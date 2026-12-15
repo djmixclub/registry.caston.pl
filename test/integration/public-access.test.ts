@@ -151,7 +151,7 @@ describe("the dependencies of the public versions", () => {
   it("marks versions public grants already cover", async () => {
     await put([
       { eco: "composer", package: "acme/a" },
-      { eco: "composer", package: "acme/b", versions: "^1.4" },
+      { eco: "composer", package: "acme/b", versions: ">=1.4.0 <2.0.0" },
     ]);
     const deps = (await view()).dependencies;
     expect(deps.map((d) => [d.name, d.missing])).toEqual([

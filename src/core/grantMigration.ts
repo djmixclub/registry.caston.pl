@@ -7,7 +7,7 @@
  */
 
 import { ADAPTERS } from "../adapters/index";
-import type { Adapter } from "../adapters/types";
+import { isEco, type Adapter } from "../adapters/types";
 import type { GrantRole } from "./auth";
 import type { Grant } from "./grants";
 import {
@@ -109,6 +109,13 @@ export interface MigratedGrants {
   issues: MigrationIssue[];
 }
 
+/** Whether a stored value has the fields the translation reads. */
+function isGrantShaped(value: unknown): value is Grant {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { eco, package: pkg, versions } = value as Record<string, unknown>;
+  return isEco(eco) && typeof pkg === "string" && typeof versions === "string";
+}
+
 const ROLES: readonly GrantRole[] = ["read", "publish", "yank", "delete"];
 
 /**
@@ -122,6 +129,9 @@ export function migrateLegacyGrants(lists: LegacyGrantLists): MigratedGrants {
   const issues: MigrationIssue[] = [];
   for (const role of ROLES) {
     (lists[role] ?? []).forEach((original, index) => {
+      // A stored entry that is no grant at all (not an object, unknown ecosystem, `versions`
+      // missing) matched nothing in 0.5.0 either: it is left out, the indexes stay put.
+      if (!isGrantShaped(original)) return;
       const result = translateLegacyGrant(original, ADAPTERS[original.eco]);
       if (result.grant !== null) grants[role].push(result.grant);
       if (result.status === "equivalent") return;

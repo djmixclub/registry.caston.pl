@@ -1197,17 +1197,13 @@ const adminDefaultRegistry = adminRoute(async (r, _identity, ctx) =>
 const addPublicPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
   try {
-    // "Make public" names every constraint the packages require: one grant each.
-    let added = false;
-    for (const versions of formVersions(form)) {
-      added =
-        (await addPublicGrant(
-          r.env,
-          (form.get("eco") ?? "").trim(),
-          (form.get("package") ?? "").trim(),
-          versions,
-        )) || added;
-    }
+    // "Make public" names every constraint the packages require: validated together, written once.
+    const added = await addPublicGrant(
+      r.env,
+      (form.get("eco") ?? "").trim(),
+      (form.get("package") ?? "").trim(),
+      formVersions(form),
+    );
     return redirect(`${DEFAULT_REGISTRY_HREF}?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;
@@ -1215,13 +1211,19 @@ const addPublicPost = adminRoute(async (r, _identity, ctx) => {
   }
 });
 
-/** The `versions` of an "Add to public" form: one or more constraints, `*` when none. */
+/**
+ * The `versions` of an "Add to public" form: one or more grant expressions. An empty selection
+ * is an error, never the grant `*`: nothing is written.
+ */
 function formVersions(form: URLSearchParams): string[] {
   const all = form
     .getAll("versions")
     .map((v) => v.trim())
     .filter((v) => v !== "");
-  return all.length === 0 ? ["*"] : [...new Set(all)];
+  if (all.length === 0) {
+    throw new ValidationError("invalid_request", "Select at least one version expression to add.");
+  }
+  return [...new Set(all)];
 }
 
 /** The hosts of a form field, separated by spaces, commas or lines. */
@@ -1264,18 +1266,14 @@ const addRepositoryGrantPost = adminRoute(async (r, _identity, ctx) => {
   const form = (await readForm(r.request)) ?? new URLSearchParams();
   const id = r.params.id ?? "";
   try {
-    let added: boolean | null = false;
-    for (const versions of formVersions(form)) {
-      const one = await addRepositoryGrant(
-        r.env,
-        id,
-        (form.get("eco") ?? "").trim(),
-        (form.get("package") ?? "").trim(),
-        versions,
-      );
-      if (one === null) return notFoundPage(ctx);
-      added = one || added;
-    }
+    const added = await addRepositoryGrant(
+      r.env,
+      id,
+      (form.get("eco") ?? "").trim(),
+      (form.get("package") ?? "").trim(),
+      formVersions(form),
+    );
+    if (added === null) return notFoundPage(ctx);
     return redirect(`${repositoryHref(id)}?notice=${added ? "added" : "present"}`);
   } catch (err) {
     if (!(err instanceof ValidationError)) throw err;

@@ -208,7 +208,7 @@ function parseWithAdapter(adapter: Adapter, input: PublishInit): Manifest {
 }
 
 function requireGrant(identity: Identity, adapter: Adapter, m: Manifest): void {
-  if (!isAllowed(identity.grants.publish, adapter.eco, m.name, m.version, adapter.satisfies)) {
+  if (!isAllowed(identity.grants.publish, adapter.eco, m.name, m.version, adapter)) {
     throw new ValidationError(
       "forbidden",
       `This credential may not publish ${m.name} ${m.version}.`,

@@ -176,8 +176,9 @@ function kindHintFor(auth: ApiRoute["auth"]): KindHint {
 
 /**
  * Throws `403 forbidden` unless the caller's grants allow the yank or delete: an `admin` may do
- * both anywhere, a `yank` or `delete` credential only what its grants of that role cover. A
- * login token was checked when it was approved and by the router against its operations.
+ * both anywhere, a `yank` or `delete` credential only what its grants of that role cover now. A
+ * login token was approved against the grants of that moment and is checked by the router against
+ * its operations, but its credential's current grants decide here too.
  */
 function requireMayModify(
   c: ApiContext,
@@ -503,7 +504,7 @@ const ANONYMOUS: Identity = {
   project: "",
   roles: ["read"],
   grants: emptyGrants(),
-  record: { project: "", roles: ["read"], auth: [], grants: emptyGrants() },
+  record: { project: "", roles: ["read"], auth: [], grants: emptyGrants(), migrationIssues: [] },
   entryId: "",
 };
 

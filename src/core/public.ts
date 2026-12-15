@@ -6,8 +6,8 @@
  * `include_public` adds to a credential's own. An empty list means public access is off.
  */
 
-import { ADAPTERS, enabledAdapters, validateRange } from "../adapters/index";
-import type { Adapter, Eco } from "../adapters/types";
+import { ADAPTERS, enabledAdapters } from "../adapters/index";
+import { isEco, type Adapter, type Eco } from "../adapters/types";
 import type { Env } from "../env";
 import { emptyGrants, hasRole, includesPublicGrants, isSlug, type CredentialRecord } from "./auth";
 import {
@@ -18,7 +18,28 @@ import {
   type VersionRef,
 } from "./closure";
 import { ValidationError } from "./errors";
-import { foldCase, isAllowed, validateGrant, type Grant } from "./grants";
+import {
+  compileGrants,
+  foldCase,
+  isValidPackagePattern,
+  validateGrant,
+  type CompiledGrants,
+  type Grant,
+} from "./grants";
+import type { MigrationIssue } from "./grantMigration";
+import {
+  formatGrantVersions,
+  isAllVersions,
+  matchesGrantVersions,
+  parseGrantVersions,
+} from "./grantVersions";
+import {
+  GRANT_SYNTAX,
+  hasGrantSyntax,
+  migrateStoredLists,
+  readMigrationIssues,
+  storedIssues,
+} from "./grantStorage";
 import { IsolateCache } from "./isolatecache";
 
 /** KV key of the public grants. */
@@ -69,9 +90,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 export function validatePublicGrant(value: unknown): Grant {
   if (isRecord(value) && value.transitive === undefined) {
-    return validateGrant({ ...value, transitive: false }, validateRange);
+    return validateGrant({ ...value, transitive: false });
   }
-  return validateGrant(value, validateRange);
+  return validateGrant(value);
 }
 
 /** Validates a list of public grants; throws `400 invalid_request`. */
@@ -82,24 +103,107 @@ export function validatePublicGrants(value: unknown): Grant[] {
   return value.map(validatePublicGrant);
 }
 
-/**
- * The public grants of a stored value: the valid entries, each with `transitive` explicit (an
- * absent one reads as `false`); anything unreadable is dropped rather than opened.
- */
-export function normalizePublicGrants(value: unknown): Grant[] {
-  if (!isRecord(value) || !Array.isArray(value.grants)) return [];
-  const grants: Grant[] = [];
-  for (const entry of value.grants) {
-    try {
-      grants.push(validatePublicGrant(entry));
-    } catch {
-      // A grant that no longer validates (an unknown ecosystem, say) opens nothing.
-    }
-  }
-  return grants;
+/** The public grants of one container and what the admin has to look at. */
+export interface PublicAccess {
+  /** Active grants only. */
+  grants: Grant[];
+  /** 0.5.0 grants the migration narrowed or could not translate (docs/spec.md, "Grants"). */
+  migrationIssues: MigrationIssue[];
 }
 
-const publicCache = new IsolateCache<Grant[]>();
+/** `public-access` as stored (0.6.0): the grants, the syntax marker and the issues when any. */
+export interface StoredPublicAccess {
+  grants: Grant[];
+  grantSyntax: typeof GRANT_SYNTAX;
+  migrationIssues?: MigrationIssue[];
+}
+
+/**
+ * A 0.5.0 public grant as 0.5.0 read it (an absent `transitive` was `false`), `versions` still in
+ * the ecosystem's native syntax; `null` when the entry is not a grant at all (it opened nothing).
+ */
+function legacyPublicGrant(entry: unknown): Grant | null {
+  if (!isRecord(entry)) return null;
+  const { eco, package: pkg, versions = "*", transitive, dependency } = entry;
+  if (
+    !isEco(eco) ||
+    typeof pkg !== "string" ||
+    !isValidPackagePattern(pkg) ||
+    typeof versions !== "string" ||
+    (transitive !== undefined && typeof transitive !== "boolean") ||
+    (dependency !== undefined && typeof dependency !== "boolean")
+  ) {
+    return null;
+  }
+  return {
+    eco,
+    package: pkg,
+    versions,
+    transitive: transitive === true,
+    ...(dependency === true ? { dependency: true } : {}),
+  };
+}
+
+/**
+ * The public grants of one stored list. A marked list holds grants in the shared syntax: the
+ * valid entries are used (each with `transitive` explicit, absent reads as `false`), anything
+ * that no longer validates opens nothing. An unmarked list is a 0.5.0 one: every entry, valid in
+ * 0.5.0 or not, is translated from its raw native `versions` (never validated with the new
+ * grammar first), and what cannot be carried over becomes an issue; the issue id is
+ * `read-<index in the stored list>`.
+ */
+function readGrantList(list: unknown, marked: boolean, stored: unknown): PublicAccess {
+  if (!Array.isArray(list)) return { grants: [], migrationIssues: [] };
+  if (marked) {
+    const grants: Grant[] = [];
+    for (const entry of list) {
+      try {
+        grants.push(validatePublicGrant(entry));
+      } catch {
+        // A grant that no longer validates (an unknown ecosystem, say) opens nothing.
+      }
+    }
+    return { grants, migrationIssues: readMigrationIssues(stored) };
+  }
+  // Entries that are no grants stay as `null` so that the issue ids keep the stored indexes.
+  const raw = list.map(legacyPublicGrant) as unknown as Grant[];
+  const migrated = migrateStoredLists({ read: raw });
+  return { grants: migrated.grants.read, migrationIssues: migrated.issues };
+}
+
+/** What a stored `public-access` value holds: marked values as stored, 0.5.0 ones translated. */
+export function parsePublicAccess(value: unknown): PublicAccess {
+  if (!isRecord(value)) return { grants: [], migrationIssues: [] };
+  return readGrantList(value.grants, hasGrantSyntax(value), value.migrationIssues);
+}
+
+/**
+ * The public grants of a stored value (marked values as stored, 0.5.0 ones translated); `[]`
+ * when it is unreadable.
+ */
+export function normalizePublicGrants(value: unknown): Grant[] {
+  return parsePublicAccess(value).grants;
+}
+
+/** The stored form of the public grants (always marked; issues only when there are any). */
+export function storedPublicAccess(access: PublicAccess): StoredPublicAccess {
+  return {
+    grants: access.grants.map((g) => ({ ...g, transitive: g.transitive === true })),
+    grantSyntax: GRANT_SYNTAX,
+    ...storedIssues(access.migrationIssues),
+  };
+}
+
+/**
+ * The 0.6.0 form of a raw `public-access` value (migration 5): `null` when it is already marked
+ * or is not an object, so there is nothing to write.
+ */
+export function upgradePublicAccessValue(raw: unknown): StoredPublicAccess | null {
+  if (!isRecord(raw) || hasGrantSyntax(raw)) return null;
+  return storedPublicAccess(parsePublicAccess(raw));
+}
+
+const publicCache = new IsolateCache<PublicAccess>();
 
 /** Forgets the isolate's copy of the public grants (tests). */
 export function resetPublicCache(): void {
@@ -114,39 +218,56 @@ export interface ReadPublicOptions {
 }
 
 /**
- * The public grants; `[]` (public access off) when the value is missing or unreadable. Served
- * from the isolate cache for up to 60 seconds unless `fresh`; {@link writePublicGrants} updates
- * it.
+ * The public grants with their migration issues; empty (public access off) when the value is
+ * missing or unreadable. Served from the isolate cache for up to 60 seconds unless `fresh`;
+ * {@link writePublicGrants} updates it.
  */
-export async function readPublicGrants(
+export async function readPublicAccess(
   env: PublicEnv,
   options: ReadPublicOptions = {},
-): Promise<Grant[]> {
+): Promise<PublicAccess> {
   const now = options.now ?? Date.now();
   const cached = options.fresh ? undefined : publicCache.get(PUBLIC_ACCESS_KEY, now);
   if (cached !== undefined) return cached;
   const text = await env.AUTH.get(PUBLIC_ACCESS_KEY, "text");
-  let grants: Grant[] = [];
+  let access: PublicAccess = { grants: [], migrationIssues: [] };
   if (text !== null) {
     try {
-      grants = normalizePublicGrants(JSON.parse(text));
+      access = parsePublicAccess(JSON.parse(text));
     } catch {
-      grants = [];
+      access = { grants: [], migrationIssues: [] };
     }
   }
-  publicCache.set(PUBLIC_ACCESS_KEY, grants, now);
-  return grants;
+  publicCache.set(PUBLIC_ACCESS_KEY, access, now);
+  return access;
 }
 
-/** Writes the public grants (no TTL) and caches them in this isolate. */
+/** The active public grants; `[]` (public access off) when the value is missing or unreadable. */
+export async function readPublicGrants(
+  env: PublicEnv,
+  options: ReadPublicOptions = {},
+): Promise<Grant[]> {
+  return (await readPublicAccess(env, options)).grants;
+}
+
+/**
+ * Writes the public grants (no TTL, marked as grants in the shared syntax) and caches them in
+ * this isolate. `migrationIssues` are stored as given; when omitted the stored ones are kept.
+ */
 export async function writePublicGrants(
   env: PublicEnv,
   grants: readonly Grant[],
   now: number = Date.now(),
+  migrationIssues?: readonly MigrationIssue[],
 ): Promise<void> {
-  const stored = grants.map((g) => ({ ...g, transitive: g.transitive === true }));
-  await env.AUTH.put(PUBLIC_ACCESS_KEY, JSON.stringify({ grants: stored }));
-  publicCache.set(PUBLIC_ACCESS_KEY, stored, now);
+  const issues = migrationIssues ?? (await readPublicAccess(env, { fresh: true })).migrationIssues;
+  const stored = storedPublicAccess({ grants: [...grants], migrationIssues: [...issues] });
+  await env.AUTH.put(PUBLIC_ACCESS_KEY, JSON.stringify(stored));
+  publicCache.set(
+    PUBLIC_ACCESS_KEY,
+    { grants: stored.grants, migrationIssues: stored.migrationIssues ?? [] },
+    now,
+  );
 }
 
 /** The anonymous identity whose `read` grants are the public grants. */
@@ -210,6 +331,8 @@ export interface PublicRepository {
   hosts: string[];
   /** Grants in the shape of the public grants, `transitive` off unless set. */
   grants: Grant[];
+  /** 0.5.0 grants of this repository the migration narrowed or could not translate. */
+  migrationIssues: MigrationIssue[];
 }
 
 /** A DNS host name, optionally with a port: lower case, labels of letters, digits and dashes. */
@@ -244,20 +367,70 @@ export function repositoryIdentity(repository: PublicRepository): AccessIdentity
   return publicIdentity(repository.grants, repositoryProject(repository.id));
 }
 
-/** One stored repository, or `null` when it does not validate (it is then left out). */
-function readRepository(value: unknown): PublicRepository | null {
+/**
+ * One stored repository, or `null` when it does not validate (it is then left out). `marked`:
+ * the container holds grants in the shared syntax.
+ */
+function readRepository(value: unknown, marked: boolean): PublicRepository | null {
   if (!isRecord(value) || typeof value.id !== "string" || !isSlug(value.id)) return null;
   const hosts = Array.isArray(value.hosts)
     ? value.hosts.map(normalizeHost).filter((h): h is string => h !== null)
     : [];
   const name =
     typeof value.name === "string" && value.name.trim() !== "" ? value.name.trim() : value.id;
+  const { grants, migrationIssues } = readGrantList(value.grants, marked, value.migrationIssues);
+  return { id: value.id, name, hosts, grants, migrationIssues };
+}
+
+/** `public-repositories` as stored (0.6.0): the marker sits on the container. */
+export interface StoredPublicRepositories {
+  repositories: (Omit<PublicRepository, "migrationIssues"> & {
+    migrationIssues?: MigrationIssue[];
+  })[];
+  grantSyntax: typeof GRANT_SYNTAX;
+}
+
+/**
+ * The repositories of a stored value, sorted by id: valid ones only, a host claimed twice
+ * served by the first repository; marked values as stored, 0.5.0 ones translated.
+ */
+export function parsePublicRepositories(value: unknown): PublicRepository[] {
+  const repositories: PublicRepository[] = [];
+  const list = isRecord(value) && Array.isArray(value.repositories) ? value.repositories : [];
+  const marked = hasGrantSyntax(value);
+  const seen = new Set<string>();
+  for (const entry of list) {
+    const repository = readRepository(entry, marked);
+    if (repository === null || repositories.some((r) => r.id === repository.id)) continue;
+    repository.hosts = repository.hosts.filter((h) => !seen.has(h));
+    for (const h of repository.hosts) seen.add(h);
+    repositories.push(repository);
+  }
+  return repositories.sort((a, b) => byteOrder(a.id, b.id));
+}
+
+/** The stored form of the repositories (marked; issues per repository, only when any). */
+export function storedPublicRepositories(
+  repositories: readonly PublicRepository[],
+): StoredPublicRepositories {
+  const sorted = [...repositories].sort((a, b) => byteOrder(a.id, b.id));
   return {
-    id: value.id,
-    name,
-    hosts,
-    grants: normalizePublicGrants({ grants: value.grants }),
+    repositories: sorted.map(({ migrationIssues, ...rest }) => ({
+      ...rest,
+      grants: rest.grants.map((g) => ({ ...g, transitive: g.transitive === true })),
+      ...storedIssues(migrationIssues),
+    })),
+    grantSyntax: GRANT_SYNTAX,
   };
+}
+
+/**
+ * The 0.6.0 form of a raw `public-repositories` value (migration 5): `null` when it is already
+ * marked or is not an object, so there is nothing to write.
+ */
+export function upgradePublicRepositoriesValue(raw: unknown): StoredPublicRepositories | null {
+  if (!isRecord(raw) || hasGrantSyntax(raw)) return null;
+  return storedPublicRepositories(parsePublicRepositories(raw));
 }
 
 const repositoriesCache = new IsolateCache<PublicRepository[]>();
@@ -283,21 +456,11 @@ export async function readPublicRepositories(
   let repositories: PublicRepository[] = [];
   if (text !== null) {
     try {
-      const value: unknown = JSON.parse(text);
-      const list = isRecord(value) && Array.isArray(value.repositories) ? value.repositories : [];
-      const seen = new Set<string>();
-      for (const entry of list) {
-        const repository = readRepository(entry);
-        if (repository === null || repositories.some((r) => r.id === repository.id)) continue;
-        repository.hosts = repository.hosts.filter((h) => !seen.has(h));
-        for (const h of repository.hosts) seen.add(h);
-        repositories.push(repository);
-      }
+      repositories = parsePublicRepositories(JSON.parse(text));
     } catch {
       repositories = [];
     }
   }
-  repositories.sort((a, b) => byteOrder(a.id, b.id));
   repositoriesCache.set(PUBLIC_REPOSITORIES_KEY, repositories, now);
   return repositories;
 }
@@ -309,7 +472,7 @@ export async function writePublicRepositories(
   now: number = Date.now(),
 ): Promise<void> {
   const sorted = [...repositories].sort((a, b) => byteOrder(a.id, b.id));
-  await env.AUTH.put(PUBLIC_REPOSITORIES_KEY, JSON.stringify({ repositories: sorted }));
+  await env.AUTH.put(PUBLIC_REPOSITORIES_KEY, JSON.stringify(storedPublicRepositories(sorted)));
   repositoriesCache.set(PUBLIC_REPOSITORIES_KEY, sorted, now);
 }
 
@@ -350,30 +513,53 @@ export async function createPublicRepository(
 }
 
 /**
+ * Validates "Add to public" proposals (`transitive: false`, a dependency grant each) and drops
+ * the repeats within them; every proposal is checked before anything is written.
+ */
+function proposalGrants(eco: string, name: string, versions: string | readonly string[]): Grant[] {
+  const texts = typeof versions === "string" ? [versions] : versions;
+  if (texts.length === 0) {
+    throw new ValidationError("invalid_request", "Give at least one version expression to add.");
+  }
+  const grants: Grant[] = [];
+  for (const text of texts) {
+    const grant = validatePublicGrant({
+      eco,
+      package: name,
+      versions: text,
+      transitive: false,
+      dependency: true,
+    });
+    if (!hasGrant(grants, grant.eco, grant.package, grant.versions)) grants.push(grant);
+  }
+  return grants;
+}
+
+/** The proposals that are not in `existing` yet. */
+function newGrants(existing: readonly Grant[], proposals: readonly Grant[]): Grant[] {
+  return proposals.filter((g) => !hasGrant(existing, g.eco, g.package, g.versions));
+}
+
+/**
  * "Add to public" for one public repository, like {@link addPublicGrant}: `null` when the
- * repository does not exist, otherwise whether the grant was added.
+ * repository does not exist, otherwise whether a grant was added.
  */
 export async function addRepositoryGrant(
   env: PublicEnv,
   id: string,
   eco: string,
   name: string,
-  versions: string,
+  versions: string | readonly string[],
 ): Promise<boolean | null> {
-  const grant = validatePublicGrant({
-    eco,
-    package: name,
-    versions,
-    transitive: false,
-    dependency: true,
-  });
+  const proposals = proposalGrants(eco, name, versions);
   const repositories = await readPublicRepositories(env, { fresh: true });
   const repository = repositories.find((r) => r.id === id);
   if (repository === undefined) return null;
-  if (hasGrant(repository.grants, grant.eco, grant.package, grant.versions)) return false;
+  const added = newGrants(repository.grants, proposals);
+  if (added.length === 0) return false;
   await writePublicRepositories(
     env,
-    repositories.map((r) => (r.id === id ? { ...r, grants: [...r.grants, grant] } : r)),
+    repositories.map((r) => (r.id === id ? { ...r, grants: [...r.grants, ...added] } : r)),
   );
   return true;
 }
@@ -458,7 +644,7 @@ export function parseRepositoryBody(
   }
   const grants =
     body.grants === undefined ? (current?.grants ?? []) : validatePublicGrants(body.grants);
-  return { id, name, hosts, grants };
+  return { id, name, hosts, grants, migrationIssues: current?.migrationIssues ?? [] };
 }
 
 /**
@@ -488,11 +674,21 @@ export async function markPublic<
     return [...packages];
   }
   if (registries.length === 0) return [...packages];
+  // Each registry's grants are parsed once per ecosystem, not once per package.
+  const compiled = registries.map((r) => {
+    const byEco = new Map<Eco, CompiledGrants>();
+    return (eco: Eco): CompiledGrants => {
+      let hit = byEco.get(eco);
+      if (hit === undefined) byEco.set(eco, (hit = compileGrants(r.grants, ADAPTERS[eco])));
+      return hit;
+    };
+  });
   return packages.map((p) => {
-    const { satisfies } = ADAPTERS[p.eco];
     const publicIn = registries
-      .filter((r) =>
-        p.versions.some((v) => isAllowed(r.grants, p.eco, p.name, v.version, satisfies)),
+      .filter((_, i) =>
+        p.versions.some((v) =>
+          (compiled[i] as (eco: Eco) => CompiledGrants)(p.eco).allows(p.name, v.version),
+        ),
       )
       .map((r) => r.label);
     return publicIn.length === 0 ? p : { ...p, public: true, publicIn };
@@ -520,8 +716,8 @@ function ecosystemDependencies(
   const { adapter } = graph;
   const eco = adapter.eco;
   const own = grants.filter((g) => g.eco === eco);
-  const covered = (name: string, version: string) =>
-    isAllowed(own, eco, name, version, adapter.satisfies);
+  const compiled = compileGrants(own, adapter);
+  const covered = (name: string, version: string) => compiled.allows(name, version);
   const sources: VersionRef[] = Object.keys(graph.graph).flatMap((name) =>
     graph
       .versions(name)
@@ -579,67 +775,91 @@ export async function publicDependencies(
   return lists.flat();
 }
 
-/** Whether a constraint means every version (`*` or empty), as grants read it. */
-function allVersions(constraint: string): boolean {
-  const c = constraint.trim();
-  return c === "*" || c === "";
+/**
+ * The canonical text of a grant `versions` expression of an ecosystem (what grants store); the
+ * trimmed text itself when it does not parse, so that it is never equal to a stored one.
+ */
+function canonicalVersions(eco: Eco, versions: string): string {
+  const parsed = parseGrantVersions(versions, ADAPTERS[eco]);
+  return parsed.ok ? formatGrantVersions(parsed.value) : versions.trim();
 }
 
-/** Whether the list holds a grant for exactly this package and constraint. */
+/**
+ * Whether the list holds a grant for exactly this package and expression (compared in canonical
+ * form, so `1.*  ||  2.*` and `1.* || 2.*` are the same). Only active grants are in a list;
+ * inactive ones (migration issues) never take part.
+ */
 export function hasGrant(
   grants: readonly Grant[],
   eco: Eco,
   name: string,
   versions: string,
 ): boolean {
+  const wanted = canonicalVersions(eco, versions);
   return grants.some(
     (g) =>
       g.eco === eco &&
       foldCase(eco, g.package) === foldCase(eco, name) &&
-      g.versions.trim() === versions.trim(),
+      canonicalVersions(eco, g.versions) === wanted,
   );
 }
 
 /**
- * The constraints of a dependency that "Add to public" offers (docs/spec.md, `/admin/public`):
- * those that are valid grant constraints of the ecosystem, admit a version anonymous clients
- * cannot reach yet and are not a public grant of the package already.
+ * The grant expression a dependency constraint of a manifest becomes, translated by the
+ * ecosystem's adapter (a native `*` or empty constraint is `>=0.0.0`, never the literal `*`,
+ * which would also open prereleases and future breaking releases); `null` when it cannot be
+ * expressed in the grant syntax.
+ */
+export function constraintToGrantVersions(eco: Eco, constraint: string): string | null {
+  const adapter = ADAPTERS[eco];
+  const native = constraint.trim() === "" ? "*" : constraint.trim();
+  const translated = adapter.translateLegacyVersions(native);
+  if (translated.status === "unsupported" || translated.versions === null) return null;
+  const parsed = parseGrantVersions(translated.versions, adapter);
+  if (!parsed.ok || isAllVersions(parsed.value)) return null;
+  return formatGrantVersions(parsed.value);
+}
+
+/**
+ * The grant expressions of a dependency that "Add to public" proposes (docs/spec.md,
+ * `/admin/public`): its declared constraints translated into the grant syntax (those that cannot
+ * be are not proposed), keeping those that cover a version anonymous clients cannot reach yet
+ * and are not a public grant of the package already. Canonical and distinct, in constraint order.
  */
 export function addableConstraints(dep: PublicDependency, grants: readonly Grant[]): string[] {
   const adapter = ADAPTERS[dep.eco];
-  // A constraint for every version becomes the grant `*`, offered once.
-  const candidates = [...new Set(dep.constraints.map((c) => (allVersions(c) ? "*" : c.trim())))];
-  return candidates.filter((constraint) => {
-    const every = constraint === "*";
-    if (!every && !adapter.validateRange(constraint)) return false;
-    if (!dep.missing.some((v) => every || adapter.satisfies(v, constraint))) return false;
-    return !hasGrant(grants, dep.eco, dep.name, constraint);
+  const candidates = new Set<string>();
+  for (const constraint of dep.constraints) {
+    const versions = constraintToGrantVersions(dep.eco, constraint);
+    if (versions !== null) candidates.add(versions);
+  }
+  return [...candidates].filter((versions) => {
+    const parsed = parseGrantVersions(versions, adapter);
+    if (!parsed.ok) return false;
+    if (!dep.missing.some((v) => matchesGrantVersions(parsed.value, v, adapter))) return false;
+    return !hasGrant(grants, dep.eco, dep.name, versions);
   });
 }
 
 /**
- * Adds one public grant (`transitive: false`) unless the same package and constraint is a
- * public grant already; returns whether it was added. Throws `400 invalid_request` for a grant
- * that does not validate. The list is read from KV, not the isolate cache, so that two quick
- * additions do not undo each other here.
+ * Adds public grants (`transitive: false`, dependency grants) for one package unless the same
+ * package and expression is a public grant already; returns whether any was added. Every
+ * proposal is validated first (`400 invalid_request` for one that does not validate) and the
+ * grants are written once. The list is read from KV, not the isolate cache, so that two quick
+ * additions do not undo each other here; the migration issues are kept.
  */
 export async function addPublicGrant(
   env: PublicEnv,
   eco: string,
   name: string,
-  versions: string,
+  versions: string | readonly string[],
 ): Promise<boolean> {
   // Added for a public package that needs it: listed under that package's dependencies.
-  const grant = validatePublicGrant({
-    eco,
-    package: name,
-    versions,
-    transitive: false,
-    dependency: true,
-  });
-  const grants = await readPublicGrants(env, { fresh: true });
-  if (hasGrant(grants, grant.eco, grant.package, grant.versions)) return false;
-  await writePublicGrants(env, [...grants, grant]);
+  const proposals = proposalGrants(eco, name, versions);
+  const access = await readPublicAccess(env, { fresh: true });
+  const added = newGrants(access.grants, proposals);
+  if (added.length === 0) return false;
+  await writePublicGrants(env, [...access.grants, ...added], Date.now(), access.migrationIssues);
   return true;
 }
 

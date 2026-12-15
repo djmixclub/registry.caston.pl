@@ -29,7 +29,7 @@ describe("credentials API", () => {
       body: {
         project: "shop",
         kind: "read",
-        grants: [{ eco: "composer", package: "acme/*", versions: "^1.0" }],
+        grants: [{ eco: "composer", package: "acme/*", versions: "1.*" }],
       },
     });
     expect(created.status).toBe(201);

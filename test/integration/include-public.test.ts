@@ -182,6 +182,7 @@ describe("a secret scoped to another role of a credential with include_public", 
         yank: [{ eco: "cargo", package: "acme-own", versions: "*", transitive: true }],
         delete: [],
       },
+      migrationIssues: [],
       include_public: true,
     });
     const token = `incl-mixed:${secret}`;

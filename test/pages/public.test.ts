@@ -28,7 +28,15 @@ function registry(extra: Partial<RegistryPageData> = {}): string {
 describe("the list of public registries", () => {
   const page = publicRegistriesPage(ctx, {
     defaultRegistry: { grants: 2, base: BASE },
-    repositories: [{ id: "acme-sdk", name: "Acme SDK", hosts: ["sdk.example.com"], grants: [] }],
+    repositories: [
+      {
+        id: "acme-sdk",
+        name: "Acme SDK",
+        hosts: ["sdk.example.com"],
+        grants: [],
+        migrationIssues: [],
+      },
+    ],
   });
 
   it("lists the default registry first, then the others, with their state", () => {
@@ -100,6 +108,7 @@ describe("the page of one public registry", () => {
       name: "Acme SDK",
       hosts: ["sdk.example.com", "sdk.example.org"],
       grants: [{ eco: "npm" as const, package: "@acme/sdk", versions: "*", transitive: false }],
+      migrationIssues: [],
     };
     const common = {
       repository,

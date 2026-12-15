@@ -71,6 +71,7 @@ describe("the public repositories API", () => {
       name: "Scratch",
       hosts: ["scratch.example.com"],
       grants: [],
+      migrationIssues: [],
     });
     const again = await call("POST", "/api/v1/public-repositories", {
       token: admin,
@@ -235,7 +236,7 @@ describe("a public repository on its own host", () => {
     const added = await form("/admin/public/repositories/docs/add", {
       eco: "composer",
       package: "acme/sdk",
-      versions: "^1.0",
+      versions: "1.*",
     });
     expect(added.headers.get("location")).toBe("/admin/public/repositories/docs?notice=added");
     const docs = (await readPublicRepositories(env, { fresh: true })).find((r) => r.id === "docs");
@@ -244,7 +245,7 @@ describe("a public repository on its own host", () => {
       {
         eco: "composer",
         package: "acme/sdk",
-        versions: "^1.0",
+        versions: "1.*",
         transitive: false,
         dependency: true,
       },

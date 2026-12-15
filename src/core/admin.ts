@@ -4,7 +4,7 @@
  * check that the identity is an `admin`; these functions only validate input and act.
  */
 
-import { getAdapter, validateRange } from "../adapters/index";
+import { getAdapter } from "../adapters/index";
 import type { Adapter, Eco, Manifest, ManifestFile } from "../adapters/types";
 import type { Env } from "../env";
 import { tokenPrefix } from "./config";
@@ -525,7 +525,7 @@ function parseRoleGrants(
     yank: [...base.yank],
     delete: [...base.delete],
   };
-  const check = (value: unknown) => validateGrants(value, validateRange);
+  const check = (value: unknown, role?: GrantRole) => validateGrants(value, role);
   if (roles.length === 1 && roles[0] === "admin") {
     for (const field of ["grants", ...GRANT_ROLES.map((role) => `${role}_grants`)]) {
       if (body[field] !== undefined && check(body[field]).length > 0) {
@@ -545,12 +545,12 @@ function parseRoleGrants(
           "`yank_grants` and `delete_grants`.",
       );
     }
-    next[only as GrantRole] = check(body.grants);
+    next[only as GrantRole] = check(body.grants, only as GrantRole);
   } else {
     for (const role of GRANT_ROLES) {
       const value = body[`${role}_grants`];
       if (value === undefined) continue;
-      const grants = check(value);
+      const grants = check(value, role);
       if (!roles.includes(role) && grants.length > 0) {
         invalid(`This credential has no ${role} role, so it takes no \`${role}_grants\`.`);
       }
@@ -625,12 +625,18 @@ async function storeNewCredential(
   // `null`: a credential without a secret yet; one is added later (6.17).
   if (secretSpec === null) {
     if (roles.includes("admin")) invalid("An admin credential needs a secret.");
-    const record = withIncludePublic({ project, roles, auth: [], grants }, includePublic);
+    const record = withIncludePublic(
+      { project, roles, auth: [], grants, migrationIssues: [] },
+      includePublic,
+    );
     await writeCredential(env, null, record);
     return { credential: await toCredential(record) };
   }
   const { entry, secret, login } = await newAuthEntry(env, project, secretSpec, roles, [], now);
-  const record = withIncludePublic({ project, roles, auth: [entry], grants }, includePublic);
+  const record = withIncludePublic(
+    { project, roles, auth: [entry], grants, migrationIssues: [] },
+    includePublic,
+  );
   await writeCredential(env, null, record);
   const credential = await toCredential(record);
   if (login !== undefined) return { credential, login };

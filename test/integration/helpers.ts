@@ -45,6 +45,7 @@ export async function credential(
       },
     ],
     grants: roleGrants(kind, kind === "admin" ? [] : grants),
+    migrationIssues: [],
   });
   return `${project}:${secret}`;
 }
