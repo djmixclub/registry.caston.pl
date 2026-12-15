@@ -12,6 +12,7 @@ import {
   manifestKey,
   readDepsGraph,
   readIndex,
+  readManifest,
   readPackagesMeta,
   readStagingResult,
   stagingKey,
@@ -573,6 +574,103 @@ describe("operations that overlap a rebuild", () => {
     expect(await offered(name)).toContain("2.0.0");
     expect((await readStagingResult(env, uploadId))?.settled).toBeUndefined();
     expect(await commit(env, publisher(), { uploadId }, T2, BASE)).toEqual(retry);
+  });
+
+  describe("a commit whose promotion fails", () => {
+    const finalKey = (name: string) => fileKey("composer", name, "2.0.0", "lib.zip");
+
+    it("rebuilds after the rollback when a rebuild indexed its manifest", async () => {
+      const name = unique();
+      await seedAll(name, ["1.0.0"]);
+      const uploadId = await prepare(name, "2.0.0");
+      const racing = hooked({
+        put: onceFor(
+          async () => {
+            // Its rebuild indexes the provisional manifest of 2.0.0.
+            await yank(env, "composer", name, "1.0.0", T1, BASE);
+            throw new Error("R2 down");
+          },
+          (key) => key === finalKey(name),
+        ),
+      });
+      expect(await code(commit(racing, publisher(), { uploadId }, NOW, BASE))).toBe(
+        "upload_mismatch",
+      );
+      expect(await readManifest(env, "composer", name, "2.0.0")).toBeNull();
+      expect(await offered(name)).not.toContain("2.0.0");
+      expect((await readPackagesMeta(env)).composer[name]?.names).toEqual(["1.0.0"]);
+      expect(Object.keys((await readDepsGraph(env, "composer"))[name] ?? {})).toEqual(["1.0.0"]);
+    });
+
+    it("leaves nothing of a version that deletePackage rebuilt while it was provisional", async () => {
+      const name = unique();
+      await seedAll(name, ["1.0.0"]);
+      await env.R2_BUCKET.delete(manifestKey("composer", name, "1.0.0"));
+      const uploadId = await prepare(name, "2.0.0");
+      let reached: () => void = () => undefined;
+      const atPromotion = new Promise<void>((resolve) => (reached = resolve));
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const second = hooked({
+        put: async (key) => {
+          if (key !== finalKey(name)) return;
+          // The manifest exists now; the delete's rebuild may run before promotion fails.
+          reached();
+          await gate;
+          throw new Error("R2 down");
+        },
+      });
+      let commitRun: Promise<unknown> = Promise.resolve();
+      const start = once(async () => {
+        commitRun = commit(second, publisher(), { uploadId }, NOW, BASE);
+        commitRun.catch(() => undefined);
+        await atPromotion;
+      });
+      const racing = hooked({
+        get: async (key) => {
+          if (key === "_meta/packages.json") await start();
+        },
+      });
+      await deletePackage(racing, "composer", name, BASE, T1);
+      // Its rebuild has run with the provisional manifest in place.
+      release();
+      expect(await code(commitRun)).toBe("upload_mismatch");
+      expect(await indexFiles(name)).toEqual([]);
+      expect((await readPackagesMeta(env)).composer[name]).toBeUndefined();
+      expect((await readDepsGraph(env, "composer"))[name]).toBeUndefined();
+    });
+
+    it("leaves a marker when the rebuild after the rollback fails, and reports the original", async () => {
+      await clearRepair();
+      const name = unique();
+      await seedAll(name, ["1.0.0"]);
+      const uploadId = await prepare(name, "2.0.0");
+      let failed = false;
+      const racing = hooked({
+        put: onceFor(
+          async () => {
+            await yank(env, "composer", name, "1.0.0", T1, BASE);
+            failed = true;
+            throw new Error("R2 down");
+          },
+          (key) => key === finalKey(name),
+        ),
+        list: async (p) => {
+          if (failed && p === manifestPrefix(name)) throw new Error("list down");
+        },
+      });
+      expect(await code(commit(racing, publisher(), { uploadId }, NOW, BASE))).toBe(
+        "upload_mismatch",
+      );
+      expect(await offered(name)).toContain("2.0.0");
+      expect(await markerKeys(markerPrefix(name))).not.toEqual([]);
+
+      expect(await repairPackages({ ...env, ECOSYSTEMS: "composer" }, T2)).toBe(1);
+      expect(await offered(name)).not.toContain("2.0.0");
+      expect((await readPackagesMeta(env)).composer[name]?.names).toEqual(["1.0.0"]);
+      expect(Object.keys((await readDepsGraph(env, "composer"))[name] ?? {})).toEqual(["1.0.0"]);
+      await clearRepair();
+    });
   });
 
   it("deleteVersion leaves a marker when verification fails after a publish landed", async () => {

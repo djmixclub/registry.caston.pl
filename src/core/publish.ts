@@ -422,8 +422,47 @@ async function settleCommitted(
     target: { version: manifest.version },
     deps: "target",
     touch: true,
-    indexKeys: adapter.buildIndex(manifest.name, [manifest], { publicUrl }).map((f) => f.key),
+    indexKeys: indexKeysOf(adapter, manifest, publicUrl),
   });
+}
+
+function indexKeysOf(adapter: Adapter, manifest: Manifest, publicUrl: string): string[] {
+  return adapter.buildIndex(manifest.name, [manifest], { publicUrl }).map((f) => f.key);
+}
+
+/**
+ * Undoes the manifest write of a commit whose promotion failed, then rebuilds: a rebuild that
+ * ran while the manifest existed (a delete, a reindex, a yank, another publish) may have
+ * indexed it. When the rollback itself fails nothing is rebuilt, since that would index the
+ * orphaned manifest; the original error is reported either way.
+ */
+async function rollbackAndSettle(
+  env: PublishEnv,
+  adapter: Adapter,
+  manifest: Manifest,
+  publicUrl: string,
+  now: Date,
+  rollback: () => Promise<unknown>,
+  err: unknown,
+): Promise<never> {
+  try {
+    await rollback();
+  } catch {
+    throw err;
+  }
+  try {
+    await settlePackage(env, adapter, manifest.name, { publicUrl }, now, {
+      target: { version: manifest.version },
+      deps: "target",
+      // A failed publication is not a change of the package.
+      touch: false,
+      indexKeys: indexKeysOf(adapter, manifest, publicUrl),
+      marker: "always",
+    });
+  } catch {
+    // A repair marker was left; the original error is the one to report.
+  }
+  throw err;
 }
 
 /** Finishes the rebuild of a commit whose settle failed, then marks its result settled. */
@@ -523,8 +562,16 @@ export async function commit(
       try {
         computed = await promoteFiles(env, adapter, uploadId, manifest, parsed.files, digests);
       } catch (err) {
-        await deleteVersion(env, manifest.eco, manifest.name, manifest.version);
-        throw err;
+        const failed = manifest;
+        return rollbackAndSettle(
+          env,
+          adapter,
+          failed,
+          publicUrl,
+          now,
+          () => deleteVersion(env, failed.eco, failed.name, failed.version),
+          err,
+        );
       }
     }
   }
@@ -539,8 +586,16 @@ export async function commit(
     try {
       computed = await promoteFiles(env, adapter, uploadId, manifest, parsed.files, digests);
     } catch (err) {
-      await revertAppend(env, manifest, parsed.files);
-      throw err;
+      const failed = manifest;
+      return rollbackAndSettle(
+        env,
+        adapter,
+        failed,
+        publicUrl,
+        now,
+        () => revertAppend(env, failed, parsed.files),
+        err,
+      );
     }
   }
   manifest = await recordDigests(env, manifest, computed);
