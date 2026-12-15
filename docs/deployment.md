@@ -776,7 +776,8 @@ would only become worthwhile if the registry needed queries such as search or re
 **R2 is the source of truth.** Each version is a `manifest.json` and its files under
 `<eco>/pkg/<name>/<version>/`. Everything else in the bucket is derived from the manifests:
 the indexes under `<eco>/index/`, `_meta/packages.json` and the dependency graphs
-`_meta/deps/<eco>.json`. **The manifests are the only
+`_meta/deps/<eco>.json`. The repair markers under `_meta/repair/` and `_meta/repair-cursor.json`
+are transient (the hourly cleanup consumes them) and need no backup. **The manifests are the only
 durable data contract** – future releases may change index formats, but they will always read
 the manifests.
 

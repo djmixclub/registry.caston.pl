@@ -24,12 +24,20 @@ out breaking changes and changes that require a data migration in their own sect
   leave its index, dependency graph or `_meta/packages.json` entry out of date. Each request
   checks after its writes that the manifests it built from are still the stored ones (by their
   etags) and rebuilds again when they are not. A failed read of a manifest aborts the request
-  before anything is written or deleted. A request whose rebuild does not settle answers `500`
-  and leaves a repair marker under `_meta/repair/` that the hourly cleanup settles, and a
-  `commit` that answered `500` that way finishes its rebuild when repeated with the same
-  `uploadId` instead of answering `409 version_exists`.
+  before anything is written or deleted. A request whose rebuild fails after it started writing,
+  or after it changed a manifest first, or does not settle (`500`), leaves a repair marker under
+  `_meta/repair/`; a delete writes its marker before it deletes anything. The hourly cleanup
+  settles the marked packages, up to 50 markers a run, continuing where the previous run stopped
+  and keeping the markers it cannot handle yet. A `commit` that answered `500` finishes its
+  rebuild when repeated with the same `uploadId`, after the same grant and scope checks as a
+  first commit, instead of answering `409 version_exists`.
+- A commit whose file copy fails removes its manifest and rebuilds the package, so a version that
+  never finished publishing does not stay in an index another request built meanwhile.
+- A yank, unyank or delete login token is checked against the credential's current grants on
+  every request, so narrowing the grants after an approval takes effect.
 - A yank or unyank that changes nothing writes nothing, and the `updated` time of a package
-  never moves backwards when requests overlap.
+  never moves backwards when requests overlap, also when one of them removed and re-created the
+  package's entry.
 
 ## [0.5.0] - 2026-11-30
 
