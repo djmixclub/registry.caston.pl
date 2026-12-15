@@ -25,8 +25,10 @@ import { presignPut, sha256HexToBase64 } from "./presign";
 import {
   appendFilesToManifest,
   deleteVersion,
+  encodePackageName,
   headStaged,
   isManifest,
+  mayShareKeys,
   manifestExists,
   manifestKey,
   packagePrefix,
@@ -262,17 +264,15 @@ async function checkAppend(env: PublishEnv, m: Manifest, now: Date): Promise<Man
   return existing;
 }
 
-/** Ecosystems whose names contain `/`, which {@link encodePackageName} turns into `__`. */
-const SLASH_NAMES: ReadonlySet<string> = new Set(["composer", "npm", "generic"]);
-
 /**
  * Refuses a name whose storage keys hold another package's manifests. `/` becomes `__` in a
- * key, so `@a/b__c` and `@a__b/c` share theirs. Without `_` the encoding is injective (every
- * `__` run is a `/`), and ecosystems whose names have no `/` are not encoded at all, so only
- * names with `_` in the others can collide and pay for the listing and the read.
+ * key, so `@a/b__c` and `@a__b/c` share theirs. Only an encoded name in which `__` occurs at
+ * more than one position can be decoded in more than one way (see `mayShareKeys`); every
+ * other name owns its keys, and ecosystems whose names have no `/` are not encoded at all,
+ * so only the names that can collide pay for the listing and the read.
  */
 async function checkKeysUnshared(env: PublishEnv, m: Manifest): Promise<void> {
-  if (!SLASH_NAMES.has(m.eco) || !m.name.includes("_")) return;
+  if (!mayShareKeys(m.eco, encodePackageName(m.name))) return;
   const prefix = packagePrefix(m.eco, m.name);
   let cursor: string | undefined;
   do {

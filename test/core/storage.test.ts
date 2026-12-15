@@ -16,6 +16,7 @@ import {
   listPackageNames,
   manifestExists,
   manifestKey,
+  mayShareKeys,
   packagePrefix,
   readIndex,
   readManifest,
@@ -72,6 +73,21 @@ describe("keys", () => {
     expect(decodePackageName("@acme__my__sdk", "npm")).toBe("@acme/my__sdk");
     expect(decodePackageName("acme__sdk")).toBe("acme/sdk");
     expect(decodePackageName("foo__bar", "cargo")).toBe("foo__bar");
+  });
+
+  it.each<[Eco, string, boolean]>([
+    ["npm", "@a__b__c", true],
+    ["generic", "a___b", true],
+    ["composer", "my_vendor__pkg", false],
+    ["npm", "@a__b_c", false],
+    ["npm", "@a__bc", false],
+    ["generic", "my_pkg", false],
+    ["cargo", "a__b__c", false],
+    ["nuget", "a___b", false],
+    ["swift", "a__b__c", false],
+    ["maven", "a___b", false],
+  ])("mayShareKeys(%s, %j) is %s", (eco, encoded, expected) => {
+    expect(mayShareKeys(eco, encoded)).toBe(expected);
   });
 
   it("leaves `.` and `:` of swift and maven names alone", () => {

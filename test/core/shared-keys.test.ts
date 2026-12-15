@@ -179,3 +179,47 @@ describe("a delete that fails before removing anything", () => {
     expect(await updated()).toBe("2026-11-01T10:00:00Z");
   });
 });
+
+describe("init for a name that cannot share its keys", () => {
+  function counting(): { bucket: R2Bucket; calls: string[] } {
+    const calls: string[] = [];
+    const bucket = new Proxy(env.R2_BUCKET, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          if (prop === "list" || prop === "get") calls.push(String(prop));
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    return { bucket, calls };
+  }
+
+  it.each([
+    ["npm", "@z1/b_c", "b_c-1.0.0.tgz"],
+    ["composer", "z1/my_pkg", "my_pkg-1.0.0.zip"],
+  ])("does not list or read the shared keys of %s %s", async (eco, name, file) => {
+    const publisher = identityOf("ci", "publish", [
+      { eco: eco as "npm" | "composer", package: "*", versions: "*" },
+    ]);
+    const { bucket, calls } = counting();
+    const manifest =
+      eco === "npm"
+        ? { name, version: "1.0.0" }
+        : { name, version: "1.0.0", dist: { type: "zip" } };
+    await init(
+      { ...env, R2_BUCKET: bucket },
+      publisher,
+      {
+        eco,
+        name,
+        version: "1.0.0",
+        files: [{ name: file, size: 3, sha256: "a".repeat(64) }],
+        manifest,
+      },
+      T0,
+    );
+    expect(calls).toEqual([]);
+  });
+});

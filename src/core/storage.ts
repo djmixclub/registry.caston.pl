@@ -48,12 +48,13 @@ const FLAT_NAMES: ReadonlySet<Eco> = new Set<Eco>(["cargo", "nuget", "swift", "m
 
 /**
  * Whether the encoded name of a package may be another package's too. In the slash-named
- * ecosystems `/` becomes `__`, so `@a__b/c` and `@a/b__c` share keys, and a `_` beside the
- * separator moves it (`a_/b` and `a/_b`). Only an encoded name with no `_` beyond the single
- * separator is certain; flat ecosystems encode nothing.
+ * ecosystems `/` becomes `__`, so `@a__b/c` and `@a/b__c` share keys. A key decodes in more
+ * than one way only when `__` occurs at more than one position, overlapping runs counted
+ * (`___`, or `__` twice: `@a__b__c`, `a___b`); with a single position the `/` must be there.
+ * Flat ecosystems encode nothing.
  */
 export function mayShareKeys(eco: Eco, encoded: string): boolean {
-  return !FLAT_NAMES.has(eco) && encoded.replace(NAME_SEPARATOR, "").includes("_");
+  return !FLAT_NAMES.has(eco) && /___|__.*__/.test(encoded);
 }
 
 /**
