@@ -22,10 +22,12 @@ out breaking changes and changes that require a data migration in their own sect
 
 - npm names with `_` can share R2 keys (`@a__b/c` and `@a/b__c` both encode to `@a__b__c`).
   `publish/init` now refuses such a name when the keys already hold another package's
-  manifests (`400 invalid_request`, without naming the other package). A rebuild uses only the
-  package's own manifests and, while another package's are present, neither writes nor deletes
-  the index files. An npm packument and version document are served only for the package they
-  name (`404` otherwise).
+  manifests (`400 invalid_request`, without naming the other package), and `publish/commit`
+  checks again. Where both packages are already stored, a rebuild, a package delete, the package
+  list and the rebuilt `_meta/packages.json` use only each package's own manifests. The shared
+  index files are written by the package rebuilt last, handed to the other package when one has
+  no versions left, and never deleted while another package's manifest is present. An npm
+  packument and version document are served only for the package they name (`404` otherwise).
 - A stored JSON object whose body cannot be read is an error (`500`), no longer a missing
   object, so a repeated commit answers `500` and keeps its result pending; only a body that is
   not JSON counts as missing or invalid.

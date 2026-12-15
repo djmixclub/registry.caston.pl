@@ -72,9 +72,11 @@ stored form, and the version) and answer `404 not_found` for an alias, before th
 anything.
 
 Two valid npm names can share their keys: `@a__b/c` and `@a/b__c` both encode to `@a__b__c`.
-`publish/init` refuses a name whose keys already hold the other package's manifests (6.4), a
-rebuild of a package ignores the other's manifests, and the packument and version document are
-served only for the package they name (`404` otherwise).
+`publish/init` (6.4) and `publish/commit` (6.5) refuse a name whose keys already hold the other
+package's manifests. Data stored before this check can hold both: a rebuild, a package delete
+(6.10) and the package list use only the package's own manifests, the index files they share are
+written by the package rebuilt last, and the packument and version document are served only for
+the package they name (`404` otherwise).
 
 ### 1.4 Evaluation order
 
@@ -1240,8 +1242,10 @@ Errors:
 - `400 upload_incomplete`: at least one staged file is missing (its `PUT` never completed).
   Nothing is published and the upload stays as it was: the client may finish the missing
   `PUT`s while the URLs are valid and commit again, or start again from `init`.
-- `400 invalid_request`: a repeated `commit` that has to finish its rebuild (below) while the
-  ecosystem is not enabled; the result stays unsettled.
+- `400 invalid_request`: the storage keys of a name containing `_` now hold another package's
+  manifests (an upload without `append`, 1.3; nothing is published), or a repeated `commit` that
+  has to finish its rebuild (below) while the ecosystem is not enabled (the result stays
+  unsettled).
 - `403 forbidden`: the credential's `publish` grants or the login token's scopes (2.6) do not cover
   the package and version, also on a repeated `commit` that has to finish its rebuild.
 - `404 not_found`: `uploadId` unknown, expired (cleaned up) or created by another credential.
@@ -1468,8 +1472,10 @@ cleanup settles and removes a leftover marker.
 ### 6.10 `DELETE /api/v1/packages/<eco>/<name>`
 
 Role `delete` (with a `delete` grant for the package that covers all versions, `versions: *`,
-5.1) or `admin`; `403 forbidden` otherwise. No body. Deletes every version, the package's indexes and its entry in
-`_meta/packages.json`. Confirmation (typing the name) is the client's responsibility.
+5.1) or `admin`; `403 forbidden` otherwise. No body. Deletes every version, the package's
+indexes and its entry in `_meta/packages.json`. When another package's manifests share the
+storage keys (1.3), only this package's versions are deleted and the shared index files go to
+the other package. Confirmation (typing the name) is the client's responsibility.
 
 Response `200`:
 
@@ -1477,8 +1483,8 @@ Response `200`:
 { "eco": "composer", "name": "acme/sdk", "deletedVersions": ["1.2.0", "1.1.0"] }
 ```
 
-Errors: `404 not_found` (also when the stored manifests belong to another package, 1.3). After a
-`500` the versions may already be deleted; the hourly cleanup completes the rebuild of the
+Errors: `404 not_found` (also when none of the stored manifests belongs to the package, 1.3).
+After a `500` the versions may already be deleted; the hourly cleanup completes the rebuild of the
 index, and a leftover repair marker of a finished delete is settled and removed by it too.
 
 ### 6.11 `POST /api/v1/packages/<eco>/<name>/reindex`
