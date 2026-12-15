@@ -44,9 +44,9 @@ out breaking changes and changes that require a data migration in their own sect
 - The error codes `gone` (`410`, with `details.replacement`) and `migration_in_progress`
   (`503`, `Retry-After: 5`): while a data migration has not finished, every request except
   `GET /api/v1/version`, the bucket repair (`POST /api/v1/bucket/accept` and
-  `POST /admin/bucket/accept`), the panel's sign-in and sign-out (`POST /login`,
-  `GET` and `POST /login/code`, `POST /logout`), `GET /` and `GET /admin/packages` while
-  a bucket problem exists, and the static files is answered with it, and the hourly cleanup
+  `POST /admin/bucket/accept`), the panel's sign-out (`POST /logout`), its sign-in
+  (`POST /login`, `GET` and `POST /login/code`) and `GET /` and `GET /admin/packages`, both
+  only while a bucket problem exists, and the static files is answered with it, and the hourly cleanup
   skips its run.
 
 ### Changed
@@ -90,10 +90,13 @@ out breaking changes and changes that require a data migration in their own sect
   `migrate:5:cursor`) and can be interrupted; every request while it is unfinished advances
   it, so a large namespace needs many requests, and until it finishes the Worker answers
   `503 migration_in_progress`. If KV rejects a saved cursor, the migration drops it and
-  restarts the listing once. It writes each credential record once plus a few keys, so on the
-  free plan (1,000 KV writes a day) a large namespace can take several days. Values without the marker are translated when
-  read, so restoring 0.5.0 records later is safe (delete `schema_version` to run the migration
-  again).
+  restarts the listing once. It costs about 12 KV writes for 10 credentials, so on the
+  free plan (1,000 KV writes a day) roughly 800 credentials a day can be converted and a
+  large namespace can take several days. If the migration fails (for example the write quota is
+  used up), the exempt routes are still served and everything else answers
+  `500 internal_error` until a later request succeeds. Values without the marker are translated
+  when read, so restoring 0.5.0 records later is safe (set `schema_version` to `4` and delete
+  `migrate:5:cursor` to run the migration again).
 - **Back up the `cred:` keys, `public-access`, `public-repositories` and `schema_version`
   before upgrading, and do not serve traffic with 0.5 and 0.6 Workers at the same time.** An
   older Worker cannot read converted records: roll back only by restoring that backup. See

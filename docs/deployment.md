@@ -616,28 +616,33 @@ rather than just merging it:
 3. **Expect `503` while it runs.** Until the migration has finished, the Worker answers
    `503 migration_in_progress` with `Retry-After: 5` to everything (installs, publishes, the
    API including `/api/v2`, the panel) except `GET /api/v1/version`, the bucket repair
-   (`POST /api/v1/bucket/accept` and `POST /admin/bucket/accept`), signing in and out of the
-   panel (`POST /login`, `GET` and `POST /login/code`, `POST /logout`), the pages with the
-   bucket banner (`GET /` and `GET /admin/packages`, only while there is a bucket problem) and
-   the static files such as `/app.css`. Package managers and CI see those requests fail until
-   it is done, and the hourly cleanup skips its run. Choose a quiet moment.
+   (`POST /api/v1/bucket/accept` and `POST /admin/bucket/accept`), signing out of the panel
+   (`POST /logout`), signing in (`POST /login`, `GET` and `POST /login/code`, only while there
+   is a bucket problem, when no migration runs), the pages with the bucket banner (`GET /` and
+   `GET /admin/packages`, also only while there is a bucket problem) and the static files such
+   as `/app.css`. Otherwise signing in answers `503` too, because a sign-in can write the
+   credential record that the migration rewrites. Package managers and CI see those requests
+   fail until it is done, and the hourly cleanup skips its run. Choose a quiet moment.
 4. **Do not run 0.5 and 0.6 side by side.** Between the first request to 0.6 and the end of the
    migration, a 0.5 Worker (a second deployment, a preview, a stale route) must not serve
    traffic: it cannot read converted records, and a write by it could be lost or restore an
    old-syntax grant. KV has no transactions, so there is a small window you can only avoid by
    upgrading everything at once.
 5. **Mind the request count and the KV write quota.** The migration lists the credentials 10
-   keys at a time and converts at most 10 records per request (one read and one write for each,
-   which fits the 50 subrequests of a free-plan invocation), then reports that it is
+   keys at a time and converts at most 10 records per request, then reports that it is
    incomplete. Every request that arrives while it is unfinished advances it (one at a time
    per isolate, with a lock across isolates), so a namespace with many credentials needs
-   that many requests; a client that retries after `Retry-After: 5` keeps it going. It writes
-   each credential record once, plus a few more keys (the public settings and its progress
-   marker). On the free plan, which allows 1,000 KV writes a day
-   ([free plan limits](#8-cloudflare-free-plan-limits)), a large namespace can need several
-   days, and the registry answers `503` until the migration finishes. If KV rejects the saved
-   listing position, the migration drops it and restarts the listing once (converted records
-   are skipped). If the wait is not acceptable, switch to Workers Paid for the upgrade.
+   that many requests; a client that retries after `Retry-After: 5` keeps it going. One
+   request costs one lock write, at most 10 record writes (only records not yet converted), one
+   write of the listing position (not on the last page), one lock delete, one list call and
+   about 10 record reads: about 12 writes for every 10 credentials, plus a few writes at the
+   end (the public settings). On the free plan, which allows 1,000 KV writes, 1,000 deletes
+   and 1,000 list calls a day ([free plan limits](#8-cloudflare-free-plan-limits)), the writes
+   run out first, at roughly 800 credentials a day; a larger namespace needs several days. If
+   the quota runs out, every write fails until 00:00 UTC and the migration fails (see
+   Troubleshooting); it continues from where it stopped. If KV rejects the saved listing
+   position, the migration drops it and restarts the listing once (converted records are
+   skipped). If the wait is not acceptable, switch to Workers Paid for the upgrade.
 6. **Update `sreg` clients that manage grants.** Credential and public-access operations are
    only on `/api/v2` now; the same paths on `/api/v1` answer `410 gone` and name the
    replacement. This is an exception to the usual one-minor-release rule for the old API
@@ -646,11 +651,17 @@ rather than just merging it:
    them.
 
 **Rolling back to 0.5.** The migration rewrites records in a format 0.5 cannot read, so
-rolling the code back is not enough. Restore the backup of `cred:` keys, `public-access` and
-`public-repositories` and `schema_version` that you took before the upgrade, then deploy 0.5. Changes made to credentials after the upgrade are lost. If you
-restore 0.5 records into a 0.6 registry later, that is safe: a record without the new format
-marker is translated every time it is read, never with the new syntax read as old, and
-deleting `schema_version` runs the migration again to rewrite them.
+rolling the code back is not enough. Restore the backup of `cred:` keys, `public-access`,
+`public-repositories` and `schema_version` that you took before the upgrade, **delete every
+`cred:` key that is not in the backup** (a credential created after the upgrade stays in the
+0.6 format, and 0.5 would read its shared-syntax `versions` as native syntax), delete
+`migrate:5:cursor` and `migrate:lock`, then deploy 0.5. Changes made to credentials after the
+upgrade are lost. If you restore 0.5 records into a 0.6 registry later, that is safe: a record
+without the new format marker is translated every time it is read, never with the new syntax
+read as old. To have 0.6 rewrite them, set `schema_version` to `4` and delete
+`migrate:5:cursor`: the next request runs migration 5 again. Do not delete `schema_version`
+for this, because that runs migrations 1 to 4 again, including the rebuild of every dependency
+graph from R2 (migration 3), which can fail on a large registry (see Troubleshooting).
 
 **After the migration: review inactive and narrowed grants.** Grants that were converted to
 something narrower stay active; grants that could not be converted are inactive and open
@@ -934,12 +945,15 @@ the manifests.
   npx wrangler kv key get --namespace-id <id> --remote schema_version > schema_version.txt
   ```
 
-  After restoring `cred:` keys into a namespace, delete its `schema_version` key: the
-  migrations then run again on the next request and rebuild the `gh-repo:` index. Records
-  from 0.5.0 are safe to restore into a 0.6 registry: a record without the grant syntax marker
-  is translated when it is read and rewritten by migration 5, which never widens access. To go
-  back to a 0.5 Worker, restore the keys you exported before upgrading ([Upgrading to
-  0.6.0](#upgrading-to-060)).
+  After restoring `cred:` keys into a namespace, delete the `cred:` keys that are not in the
+  backup and the keys `migrate:5:cursor` and `migrate:lock`. Records from 0.5.0 are safe to
+  restore into a 0.6 registry: a record without the grant syntax marker is translated when it
+  is read and rewritten by migration 5, which never widens access. To have 0.6 rewrite them,
+  set `schema_version` to `4` (and delete `migrate:5:cursor`); deleting `schema_version`
+  instead runs migrations 1 to 4 again, including the rebuild of every dependency graph from
+  R2, which can fail on a large registry. Deleting it is only needed to rebuild the
+  `gh-repo:` index. To go back to a 0.5 Worker, restore the keys you exported before
+  upgrading ([Upgrading to 0.6.0](#upgrading-to-060)).
 
 - **Restore** by copying the `<eco>/pkg/` prefixes back into the bucket and running
   **Reindex** for each package (the Packages page, or
@@ -1096,14 +1110,18 @@ and lists the error of each attempt. Set
 - `413 payload_too_large` when publishing: a file is larger than `MAX_UPLOAD_BYTES`.
 - `409 version_exists`: versions are immutable. Publish a new version, or pass
   `--skip-existing` (the action's default) to make re-runs succeed.
-- `500` "Data migration failed; try again later.": a migration could not finish (usually a
-  temporary KV error). The next request retries it; check the logs if it persists.
+- `500` "Data migration failed; try again later.": a migration threw (usually a temporary KV
+  error, for example the free-plan KV write quota is used up, which makes every write fail
+  until 00:00 UTC). The routes that are served during a migration (see above) still answer;
+  everything else answers this `500`, not `503`, until a later request succeeds. Each request
+  retries the migration and it continues from the saved position. Check the logs if it
+  persists.
 - `503 migration_in_progress` (with `Retry-After: 5`): a migration, in 0.6.0 the grant conversion
   of [Upgrading to 0.6.0](#upgrading-to-060), has not finished. This is expected after an
-  upgrade and ends on its own; on the free plan a large registry may wait for the KV write quota
-  to reset. Only `GET /api/v1/version`, the sign-in and sign-out of the panel, the bucket repair,
-  the bucket banner pages (while there is a bucket problem) and static files are answered
-  meanwhile. While the R2 bucket has a problem (`bucket_mismatch`) no migration runs at all, and
+  upgrade and ends on its own; on the free plan a large registry may need several days because
+  of the KV write quota (while it is used up, the answer is the `500` above). Only
+  `GET /api/v1/version`, `POST /logout`, the bucket repair, the sign-in and the bucket banner
+  pages (both only while there is a bucket problem) and static files are answered meanwhile. While the R2 bucket has a problem (`bucket_mismatch`) no migration runs at all, and
   the routes that use the bucket answer `bucket_mismatch` first: confirm or fix the bucket,
   then the migration starts. If it never ends, check the logs for the `500` above.
 - `410 gone` from `/api/v1/credentials`, `/api/v1/public-access` or

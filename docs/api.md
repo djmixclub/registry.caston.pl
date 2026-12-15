@@ -102,8 +102,8 @@ separately, so `%2F` inside `<name>` never splits the segment.
 The Worker processes an `/api/v1` or `/api/v2` request in this order and answers with the
 first failure:
 
-0. Bucket check, only for the package and publish endpoints (`/api/v1/packages…`,
-   `/api/v1/publish/…`) and the native protocols → `503 bucket_mismatch` (6.23). It comes
+0. Bucket check, only for `/api/v1/packages…`, `/api/v1/publish/…` and the native protocols
+   (no other `/api/v1` path and no `/api/v2` path) → `503 bucket_mismatch` (6.23). It comes
    before the migration gate: while the bucket has a problem no migration runs, so these routes
    answer `bucket_mismatch`, never `migration_in_progress`.
 1. Migration gate: while a data migration has not finished, every request except the ones
@@ -548,8 +548,10 @@ included (a non-JSON client gets the status); API responses also carry `X-Min-Cl
 - `GET /api/v1/version` (the API has no `HEAD` routes, so a `HEAD` there is the usual
   `404 not_found`);
 - `POST /api/v1/bucket/accept` (6.23) and `POST /admin/bucket/accept`, the panel's equivalent;
-- `POST /login`, `GET` and `POST /login/code` (the one-time-code step of sign-in) and
-  `POST /logout`;
+- `POST /logout`;
+- `POST /login`, `GET` and `POST /login/code` (the one-time-code step of sign-in), only while
+  a bucket problem exists (no migration runs then; a sign-in can write the credential record
+  that the migration rewrites);
 - `GET /` and `GET /admin/packages`, only while a bucket problem exists (they show the bucket
   banner);
 - `GET` and `HEAD` of a single-segment static file (`/app.css`, `/favicon.svg`, …), also on a
@@ -557,7 +559,9 @@ included (a non-JSON client gets the status); API responses also carry `X-Min-Cl
 
 While the bucket has a problem no migration runs, and the routes that use the bucket answer
 `bucket_mismatch` first (1.4). The condition is temporary: retry. A migration that really
-fails is `500 internal_error`, not this code.
+fails (for example the KV write quota is used up) is `500 internal_error` ("Data migration
+failed; try again later.") for every request that is not exempt, not this code; the exempt
+requests are still served, and a later request retries the migration.
 
 ## 5. Common types
 
