@@ -45,6 +45,17 @@ describe("a bucket that is not the installation's own", () => {
     }
   });
 
+  it("does not treat /api/v2 paths as bucket routes", async () => {
+    const admin = await credential("root", "admin");
+    await swapBucket();
+    const v2 = await call("GET", "/api/v2/packages/npm/x", { token: admin });
+    expect(v2.status).toBe(404);
+    expect((await failure(v2)).error).toBe("not_found");
+    const v1 = await call("GET", "/api/v1/packages/npm/x", { token: admin });
+    expect(v1.status).toBe(503);
+    expect((await failure(v1)).error).toBe("bucket_mismatch");
+  });
+
   it("answers the native protocols with 503 too", async () => {
     await swapBucket();
     const res = await exports.default.fetch(new Request(`${ORIGIN}/composer/packages.json`));

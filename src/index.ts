@@ -81,8 +81,10 @@ async function route(
  * endpoints do not, so an admin can still sign in and fix the bucket.
  */
 function usesBucket(env: Env, url: URL, site: PublicRepository | null): boolean {
-  // A public repository's host has no API: its `/api/v1/…` is a plain `404`.
-  if (isApiPath(url.pathname) && site === null) {
+  // A public repository's host has no API: its `/api/v1/…` is a plain `404`. `/api/v2` has no
+  // package or publish routes at all.
+  if (isApiPath(url.pathname)) {
+    if (site !== null || !url.pathname.startsWith("/api/v1/")) return false;
     const rest = apiRest(url.pathname) ?? "";
     return rest === "/packages" || rest.startsWith("/packages/") || rest.startsWith("/publish/");
   }
