@@ -8,6 +8,7 @@ import type { Adapter, Eco, IndexContext, Manifest } from "../adapters/types";
 import type { Env } from "../env";
 import { configuredPublicUrl } from "./config";
 import { ValidationError } from "./errors";
+import { ownsManifest } from "./identity";
 import {
   addPackageToMeta,
   deleteIndexFiles,
@@ -160,12 +161,19 @@ export async function settlePackage(
   let floor: string | undefined;
   try {
     for (let round = 0; round < ROUNDS; round++) {
-      const { manifests, fingerprint, keys } = await listManifestsWithFingerprint(
-        env,
-        eco,
-        name,
-        adapter.compareVersions,
+      const listed = await listManifestsWithFingerprint(env, eco, name, adapter.compareVersions);
+      const { fingerprint } = listed;
+      // R2 keys encode a name lossily (`@a/b__c` and `@a__b/c` share them), so the prefix may
+      // hold another package's manifests. Those stay in the fingerprint (a change of them still
+      // redoes the round) but count as absent for everything else.
+      const manifests = listed.manifests.filter((m) => ownsManifest(adapter, name, m));
+      const foreign = listed.manifests.length !== manifests.length;
+      const foreignKeys = new Set(
+        listed.manifests
+          .filter((m) => !manifests.includes(m))
+          .map((m) => manifestKey(eco, name, m.version)),
       );
+      const keys = listed.keys.filter((k) => !foreignKeys.has(k));
       const listedTarget =
         target === undefined ? undefined : manifests.find((m) => m.version === target.version);
       const targetPresent =
@@ -183,7 +191,11 @@ export async function settlePackage(
         );
       }
 
-      if (manifests.length > 0) {
+      // The index keys come from the encoded name, so with another package's manifests under
+      // the prefix they are that package's: they are neither written nor deleted.
+      if (foreign) {
+        // Nothing to do for the index files.
+      } else if (manifests.length > 0) {
         const files = adapter.buildIndex(name, manifests, ctx);
         for (const f of files) known.add(f.key);
         wrote = true;

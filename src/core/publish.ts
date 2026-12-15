@@ -20,6 +20,7 @@ import { requireRole, type Identity } from "./auth";
 import { appendWindowHours, maxUploadBytes, presignConfig } from "./config";
 import { ValidationError } from "./errors";
 import { foldCase, isAllowed } from "./grants";
+import { ownsManifest } from "./identity";
 import { presignPut, sha256HexToBase64 } from "./presign";
 import {
   appendFilesToManifest,
@@ -28,6 +29,7 @@ import {
   isManifest,
   manifestExists,
   manifestKey,
+  packagePrefix,
   promoteStagedWithDigests,
   readManifest,
   readStagingMeta,
@@ -260,6 +262,44 @@ async function checkAppend(env: PublishEnv, m: Manifest, now: Date): Promise<Man
   return existing;
 }
 
+/** Ecosystems whose names contain `/`, which {@link encodePackageName} turns into `__`. */
+const SLASH_NAMES: ReadonlySet<string> = new Set(["composer", "npm", "generic"]);
+
+/**
+ * Refuses a name whose storage keys hold another package's manifests. `/` becomes `__` in a
+ * key, so `@a/b__c` and `@a__b/c` share theirs. Without `_` the encoding is injective (every
+ * `__` run is a `/`), and ecosystems whose names have no `/` are not encoded at all, so only
+ * names with `_` in the others can collide and pay for the listing and the read.
+ */
+async function checkKeysUnshared(env: PublishEnv, m: Manifest): Promise<void> {
+  if (!SLASH_NAMES.has(m.eco) || !m.name.includes("_")) return;
+  const prefix = packagePrefix(m.eco, m.name);
+  let cursor: string | undefined;
+  do {
+    const page = await env.R2_BUCKET.list({ prefix, ...(cursor === undefined ? {} : { cursor }) });
+    for (const { key } of page.objects) {
+      const rest = key.slice(prefix.length).split("/");
+      if (rest.length !== 2 || rest[1] !== "manifest.json") continue;
+      const object = await env.R2_BUCKET.get(key);
+      if (object === null) continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(await object.text());
+      } catch {
+        continue;
+      }
+      if (isManifest(value) && !ownsManifest(adapterFor(env, m.eco), m.name, value)) {
+        throw new ValidationError(
+          "invalid_request",
+          "This name shares its storage keys with another package; publish under another name.",
+        );
+      }
+      return;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor !== undefined);
+}
+
 /**
  * `POST /api/v1/publish/init`: validates the declaration, checks the `publish` grant and
  * immutability, stores the declaration in staging and presigns one `PUT` per file.
@@ -275,6 +315,7 @@ export async function init(
   const adapter = adapterFor(env, input.eco);
   const parsed = parseWithAdapter(adapter, input);
   requireGrant(identity, adapter, parsed);
+  await checkKeysUnshared(env, parsed);
   if (input.append) await checkAppend(env, parsed, now);
   else if (await manifestExists(env, parsed.eco, parsed.name, parsed.version)) {
     throw new ValidationError("version_exists");
