@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ADAPTERS } from "../../src/adapters/index";
 import type { Eco } from "../../src/adapters/types";
-import { compileGrants, validateGrant } from "../../src/core/grants";
+import { compileGrants, validateGrant, type Grant } from "../../src/core/grants";
 import {
   MAX_GRANT_VERSIONS_CLAUSES,
   MAX_GRANT_VERSIONS_LENGTH,
@@ -58,18 +58,42 @@ describe("the limits apply to the canonical text", () => {
     expect(list.grants).toEqual([grant]);
   });
 
-  it("makes a 0.5.0 translation with an over-long canonical text unsupported", () => {
-    const legacy = Array.from({ length: 60 }, (_, i) => `1.0.${i}-beta.${100 + i}`).join(" || ");
-    for (const eco of ["npm", "cargo"] as const) {
-      const result = translateLegacyGrant({ eco, package: "x", versions: legacy }, ADAPTERS[eco]);
-      if (result.grant !== null) {
-        const parsed = parseGrantVersions(result.grant.versions, ADAPTERS[eco]);
-        expect(parsed.ok).toBe(true);
-      } else {
-        expect(result.status).toBe("unsupported");
-        expect(result.reason).toBeTruthy();
-      }
+  // Translator output is already canonical, so only hand-written input reaches the
+  // canonical-length branch (the validateGrant test above); a translation is refused by the
+  // raw-length check.
+  it("makes a 0.5.0 translation that is over the limit unsupported", () => {
+    const alternatives = (count: number) =>
+      Array.from({ length: count }, (_, i) => `1.0.${i}-beta.${100 + i}`).join(" || ");
+    const inputs = {
+      npm: alternatives(60),
+      maven: Array.from({ length: 60 }, (_, i) => `[1.${i}.0,1.${i}.5)`).join(","),
+      nuget: `[1.0.0-${"a".repeat(1100)}]`,
+    } as const;
+    expect(inputs.npm.length).toBe(1126);
+    for (const eco of ["npm", "maven", "nuget"] as const) {
+      const result = translateLegacyGrant(
+        { eco, package: "x", versions: inputs[eco] },
+        ADAPTERS[eco],
+      );
+      expect(result.status).toBe("unsupported");
+      expect(result.grant).toBeNull();
+      expect(result.reason).toContain("expression too long (more than 1024 characters)");
     }
+  });
+
+  it("translates an expression just under the limit and round-trips it", () => {
+    const legacy = Array.from({ length: 50 }, (_, i) => `1.0.${i}-beta.${100 + i}`).join(" || ");
+    const result = translateLegacyGrant(
+      { eco: "npm", package: "x", versions: legacy },
+      ADAPTERS.npm,
+    );
+    expect(result.status).toBe("equivalent");
+    expect(result.grant).not.toBeNull();
+    const grant = validateGrant(result.grant as Grant);
+    expect(grant.versions.length).toBeLessThanOrEqual(MAX_GRANT_VERSIONS_LENGTH);
+    const parsed = parseGrantVersions(grant.versions, ADAPTERS.npm);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(formatGrantVersions(parsed.value)).toBe(grant.versions);
   });
 
   it("still limits the clause count", () => {
