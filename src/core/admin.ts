@@ -43,6 +43,7 @@ import {
 import { ValidationError } from "./errors";
 import { syncGhRepoIndex } from "./ghindex";
 import { validateGrants } from "./grants";
+import { ownsManifest } from "./identity";
 import { deleteRepairMarker, settlePackage, writeRepairMarker } from "./settle";
 import {
   deleteVersion as deleteVersionObjects,
@@ -149,7 +150,10 @@ async function setYanked(
     env,
     manifestKey(adapter.eco, name, version),
     (current) => {
-      if (current === null) throw notFound("Version not found.");
+      // A manifest under the key that names another package is an alias: refuse it unchanged.
+      if (current === null || !ownsManifest(adapter, name, current, version)) {
+        throw notFound("Version not found.");
+      }
       // Already in the requested state: `current` is returned, so nothing is written. The
       // last invocation is the one that was written (or skipped).
       changed = current.yanked !== yanked;
@@ -207,7 +211,9 @@ export async function deleteVersion(
   const version = requireVersion(adapter, rawVersion);
   const name = storedName(adapter, rawName);
   const manifest = await readManifest(env, adapter.eco, name, version);
-  if (manifest === null) throw notFound("Version not found.");
+  if (manifest === null || !ownsManifest(adapter, name, manifest, version)) {
+    throw notFound("Version not found.");
+  }
   // A retry of this delete answers 404, so if anything fails once the manifest may be gone,
   // only a marker can still repair the derived state. The one written first covers an isolate
   // that dies mid-request; the hourly repair may consume it while this request still runs, so
@@ -244,6 +250,7 @@ export async function deletePackage(
   const manifests = await listManifests(env, adapter.eco, name, adapter.compareVersions);
   const listed = Object.hasOwn((await readPackagesMeta(env))[adapter.eco], name);
   if (manifests.length === 0 && !listed) throw notFound("Package not found.");
+  if (!manifests.every((m) => ownsManifest(adapter, name, m))) throw notFound("Package not found.");
   const indexKeys = manifests.flatMap((m) => indexKeysOf(adapter, name, m, publicUrl));
   // As in deleteVersion: the marker precedes the destructive step, and a failure adds one.
   const markerKey =
@@ -286,6 +293,8 @@ export async function reindex(
 ): Promise<{ eco: Eco; name: string; manifests: number }> {
   const adapter = requireAdapter(env, eco);
   const name = storedName(adapter, rawName);
+  const listed = await listManifests(env, adapter.eco, name, adapter.compareVersions);
+  if (!listed.every((m) => ownsManifest(adapter, name, m))) throw notFound("Package not found.");
   const { manifests } = await settlePackage(env, adapter, name, { publicUrl }, now, {
     deps: "all",
     touch: true,

@@ -20,6 +20,7 @@ import {
   type VersionRef,
 } from "./closure";
 import { ValidationError } from "./errors";
+import { ownsManifest } from "./identity";
 import { isAllowed, isDependencyOnly, isPackageAllowed, type Grant } from "./grants";
 import { withPublicGrants } from "./public";
 import {
@@ -267,7 +268,10 @@ async function packageView(
   identity: AccessIdentity,
   name: string,
 ): Promise<PackageView> {
-  const manifests = await listManifests(env, adapter.eco, name, adapter.compareVersions);
+  // Manifests under the same R2 keys that belong to another package (an alias) are not its own.
+  const manifests = (await listManifests(env, adapter.eco, name, adapter.compareVersions)).filter(
+    (m) => ownsManifest(adapter, name, m),
+  );
   const visible = visibleManifests(identity, adapter, manifests);
   const view: PackageView = {
     eco: adapter.eco,

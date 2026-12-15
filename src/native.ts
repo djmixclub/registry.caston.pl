@@ -32,6 +32,7 @@ import { archiveFileOf, PUBLIC_PREFIX, RawIndexBody } from "./adapters/types";
 import { authenticate, hasRole, type Identity } from "./core/auth";
 import { accessFor, allowsVersion, type Access, type AccessIdentity } from "./core/closure";
 import { presignConfig, publicUrl } from "./core/config";
+import { ownsManifest } from "./core/identity";
 import { ValidationError } from "./core/errors";
 import type { Grant } from "./core/grants";
 import { errorResponse } from "./core/http";
@@ -306,7 +307,9 @@ async function serveFile(
     throw notFound();
   }
   const manifest = await readManifest(env, adapter.eco, route.name, route.version);
-  if (manifest === null) throw notFound();
+  if (manifest === null || !ownsManifest(adapter, route.name, manifest, route.version)) {
+    throw notFound();
+  }
   const selected = selectFile(adapter, manifest, route, mode.base);
   if (selected === null) throw notFound();
   const key = adapter.fileKey(manifest, selected.file);
