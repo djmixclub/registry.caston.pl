@@ -314,8 +314,10 @@ export async function reindex(
 ): Promise<{ eco: Eco; name: string; manifests: number }> {
   const adapter = requireAdapter(env, eco);
   const name = storedName(adapter, rawName);
-  // settlePackage leaves out the manifests of another package under the same keys; a name that
-  // owns none of them is not found (and nothing was written for it).
+  // settlePackage leaves out the manifests of another package under the same keys. A name that
+  // owns none of them is not found, but the settle first hands the shared index files to the
+  // single other package under the keys (built from its own manifests, written with
+  // skipUnchanged), so the owner's data is correct and only then does this answer 404.
   const { manifests } = await settlePackage(env, adapter, name, { publicUrl }, now, {
     deps: "all",
     touch: true,
