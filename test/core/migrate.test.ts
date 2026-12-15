@@ -730,6 +730,66 @@ describe("migration 5", () => {
     expect(await dump()).toEqual(uninterrupted);
   });
 
+  it("drops a saved cursor the KV list rejects and restarts the listing", async () => {
+    await seedRaw(rawSeed());
+    await env.AUTH.put(GRANT_MIGRATION_CURSOR_KEY, "stale-cursor");
+    const auth = env.AUTH;
+    const stub = new Proxy(auth, {
+      get(target, prop) {
+        if (prop === "list") {
+          return (opts: KVNamespaceListOptions) => {
+            if (opts.cursor === "stale-cursor") throw new Error("invalid cursor");
+            return target.list(opts);
+          };
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const stubbed = { ...env, AUTH: stub } as typeof env;
+    expect((await runMigrations(stubbed)).ran).toEqual([5]);
+    expect(await env.AUTH.get(GRANT_MIGRATION_CURSOR_KEY)).toBeNull();
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
+  });
+
+  it("restarts at most once when the listing hands back the cursor it rejects", async () => {
+    await seedRaw(rawSeed());
+    await env.AUTH.put(GRANT_MIGRATION_CURSOR_KEY, "stale-cursor");
+    let lists = 0;
+    const stub = new Proxy(env.AUTH, {
+      get(target, prop) {
+        if (prop === "list") {
+          return (opts: KVNamespaceListOptions) => {
+            lists++;
+            if (opts.cursor === "stale-cursor") return Promise.reject(new Error("invalid cursor"));
+            // The first page from the start leads straight back to the rejected cursor.
+            return Promise.resolve({ keys: [], list_complete: false, cursor: "stale-cursor" });
+          };
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await expect(runMigrations({ ...env, AUTH: stub } as typeof env)).rejects.toThrow(
+      "invalid cursor",
+    );
+    expect(lists).toBe(3);
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("4");
+  });
+
+  it("propagates a list failure when there is no saved cursor", async () => {
+    await seedRaw(rawSeed());
+    const stub = new Proxy(env.AUTH, {
+      get(target, prop) {
+        if (prop === "list") return () => Promise.reject(new Error("boom"));
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await expect(runMigrations({ ...env, AUTH: stub } as typeof env)).rejects.toThrow("boom");
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("4");
+  });
+
   it("writes each unmarked record once and never rewrites marked ones", async () => {
     const seed = rawSeed();
     await seedRaw(seed);

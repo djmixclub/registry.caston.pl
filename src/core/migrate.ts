@@ -97,8 +97,21 @@ async function migrateGrantSyntax(env: MigrateEnv): Promise<MigrationOutcome> {
   let cursor: string | undefined = saved === null || saved === "" ? undefined : saved;
   let visited = 0;
   let persisted = saved !== null;
+  let restarted = false;
   for (;;) {
-    const page = await env.AUTH.list({ prefix: CRED_PREFIX, limit: pageSize, cursor });
+    let page: KVNamespaceListResult<unknown>;
+    try {
+      page = await env.AUTH.list({ prefix: CRED_PREFIX, limit: pageSize, cursor });
+    } catch (error) {
+      // A saved cursor KV no longer accepts must not wedge the migration: drop it and restart the
+      // listing (marked records are skipped), once. Without a saved cursor the failure propagates.
+      if (cursor === undefined || cursor !== saved || restarted) throw error;
+      restarted = true;
+      await env.AUTH.delete(GRANT_MIGRATION_CURSOR_KEY);
+      persisted = false;
+      cursor = undefined;
+      continue;
+    }
     for (const key of page.keys) {
       visited++;
       const text = await env.AUTH.get(key.name, "text");
