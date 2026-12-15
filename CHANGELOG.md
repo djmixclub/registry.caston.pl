@@ -47,6 +47,8 @@ out breaking changes and changes that require a data migration in their own sect
   removing its own repair marker fails; the hourly repair settles and removes a leftover marker.
 - A repair that fails after it started writing, or does not settle, leaves a fresh marker of its
   own, because a marker it read may belong to a request that finished and removed it meanwhile.
+  The fresh marker replaces the markers it read (it carries their index keys), so a package whose
+  repair keeps failing keeps one marker.
   The repair rebuilds with the current `PUBLIC_URL`, and uses the URL recorded in the marker only
   when `PUBLIC_URL` is not set.
 - The `updated` time of a package entry keeps the removed entry's later time also when another

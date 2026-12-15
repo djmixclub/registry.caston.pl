@@ -402,7 +402,7 @@ describe("settlePackage", () => {
     expect((await readPackagesMeta(env)).composer[name]).toEqual(entryAt("2026-11-02T10:00:00Z"));
   });
 
-  it("keeps the original marker and adds a fresh one when the repair keeps being overtaken", async () => {
+  it("replaces the original marker with a fresh one when the repair keeps being overtaken", async () => {
     await clearRepair();
     const name = unique();
     const [one] = await store(name, ["1.0.0"]);
@@ -427,8 +427,71 @@ describe("settlePackage", () => {
     });
     expect(await repairPackages({ ...busy, ECOSYSTEMS: "composer" }, T1)).toBe(0);
     const left = await markerKeys();
-    expect(left).toContain(key);
-    expect(left).toHaveLength(2);
+    expect(left).toHaveLength(1);
+    expect(left).not.toContain(key);
+    await clearRepair();
+  });
+
+  it("keeps one marker, with the original keys, while a repair keeps failing after writing", async () => {
+    await clearRepair();
+    const name = unique();
+    const [one] = await store(name, ["1.0.0"]);
+    const original = keysOf(one as Manifest);
+    await env.R2_BUCKET.put(
+      `${markerPrefix(name)}${crypto.randomUUID()}.json`,
+      JSON.stringify({
+        eco: "composer",
+        name,
+        publicUrl: BASE,
+        indexKeys: original,
+        at: "2026-11-01T00:00:00Z",
+      }),
+    );
+    let broken = true;
+    const bad = hooked({
+      put: async (k) => {
+        if (broken && k === "_meta/packages.json") throw new Error("boom");
+      },
+    });
+    for (let i = 0; i < 4; i++) {
+      const at = new Date(T1.getTime() + i * 3600_000);
+      expect(await repairPackages({ ...bad, ECOSYSTEMS: "composer" }, at)).toBe(0);
+      const keys = await markerKeys(markerPrefix(name));
+      expect(keys).toHaveLength(1);
+      const object = await env.R2_BUCKET.get(keys[0] as string);
+      if (object === null) throw new Error("marker");
+      const stored = JSON.parse(await object.text()) as { indexKeys: string[] };
+      for (const k of original) expect(stored.indexKeys).toContain(k);
+    }
+    broken = false;
+    expect(await repairPackages({ ...bad, ECOSYSTEMS: "composer" }, T2)).toBe(1);
+    expect(await markerKeys(markerPrefix(name))).toEqual([]);
+  });
+
+  it("keeps the original marker and adds none when the repair fails before writing", async () => {
+    await clearRepair();
+    const name = unique();
+    const [one] = await store(name, ["1.0.0"]);
+    const key = `${markerPrefix(name)}${crypto.randomUUID()}.json`;
+    await env.R2_BUCKET.put(
+      key,
+      JSON.stringify({
+        eco: "composer",
+        name,
+        publicUrl: BASE,
+        indexKeys: keysOf(one as Manifest),
+        at: "2026-11-01T00:00:00Z",
+      }),
+    );
+    const down = hooked({
+      list: async (p) => {
+        if (p === manifestPrefix(name)) throw new Error("r2 down");
+      },
+    });
+    for (let i = 0; i < 3; i++) {
+      expect(await repairPackages({ ...down, ECOSYSTEMS: "composer" }, T1)).toBe(0);
+      expect(await markerKeys(markerPrefix(name))).toEqual([key]);
+    }
     await clearRepair();
   });
 });
