@@ -57,6 +57,9 @@ const ROUNDS = 5;
 /** Prefix of the repair markers left by a rebuild that did not settle. */
 export const REPAIR_PREFIX = "_meta/repair/";
 
+/** Where the scheduled repair stopped; outside {@link REPAIR_PREFIX} so it is never a marker. */
+export const REPAIR_CURSOR_KEY = "_meta/repair-cursor.json";
+
 /** A rebuild that ran out of rounds; a repair marker was left for the scheduled cleanup. */
 export class SettleExhaustedError extends ValidationError {}
 
@@ -248,19 +251,78 @@ export async function settlePackage(
 }
 
 /**
+ * The stored cursor: whether one exists, and the marker key it points after (none when it is
+ * unreadable or foreign, which means starting from the beginning).
+ */
+async function readRepairCursor(
+  env: Pick<Env, "R2_BUCKET">,
+): Promise<{ present: boolean; after?: string }> {
+  try {
+    const object = await env.R2_BUCKET.get(REPAIR_CURSOR_KEY);
+    if (object === null) return { present: false };
+    try {
+      const value = JSON.parse(await object.text()) as unknown;
+      const after = (value as { after?: unknown } | null)?.after;
+      return typeof after === "string" && after.startsWith(REPAIR_PREFIX)
+        ? { present: true, after }
+        : { present: true };
+    } catch {
+      return { present: true };
+    }
+  } catch {
+    return { present: false };
+  }
+}
+
+/**
  * Settles the packages that have repair markers (left by rebuilds that may be stale), at most
  * `limit` markers per call, and deletes the markers of a package once it settled. A package
  * whose repair fails for any reason keeps all its markers for a later run; markers of disabled
- * ecosystems are kept. Returns how many packages were repaired.
+ * ecosystems are kept. Retained markers would fill the first page for good, so a run that
+ * leaves more markers behind stores a cursor (`_meta/repair-cursor.json`) and the next run
+ * continues after it; the run that reaches the end starts over. Returns how many packages were
+ * repaired.
  */
 export async function repairPackages(
   env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS">,
   now: Date,
   limit = 50,
 ): Promise<number> {
-  const page = await env.R2_BUCKET.list({ prefix: REPAIR_PREFIX, limit });
+  const { present, after } = await readRepairCursor(env);
+  let page = await env.R2_BUCKET.list({
+    prefix: REPAIR_PREFIX,
+    limit,
+    ...(after === undefined ? {} : { startAfter: after }),
+  });
+  if (page.objects.length === 0 && after !== undefined) {
+    page = await env.R2_BUCKET.list({ prefix: REPAIR_PREFIX, limit });
+  }
+  const last = page.objects[page.objects.length - 1]?.key;
+  try {
+    return await repairPage(env, page.objects, now);
+  } finally {
+    // Best effort: a cursor that cannot be stored only means the next run starts over.
+    try {
+      if (page.truncated && last !== undefined) {
+        await env.R2_BUCKET.put(REPAIR_CURSOR_KEY, JSON.stringify({ after: last }), {
+          httpMetadata: { contentType: "application/json" },
+        });
+      } else if (present) {
+        await env.R2_BUCKET.delete(REPAIR_CURSOR_KEY);
+      }
+    } catch {
+      // Ignored.
+    }
+  }
+}
+
+async function repairPage(
+  env: Pick<Env, "R2_BUCKET" | "ECOSYSTEMS">,
+  objects: readonly { key: string }[],
+  now: Date,
+): Promise<number> {
   const groups = new Map<string, { keys: string[]; markers: RepairMarker[] }>();
-  for (const { key } of page.objects) {
+  for (const { key } of objects) {
     // A marker that cannot be read is kept for the next run; only text that does not parse is
     // not a marker and is removed below.
     let text: string;
@@ -278,7 +340,7 @@ export async function repairPackages(
       // Not a marker: removed below.
     }
     if (!isRepairMarker(value)) {
-      await env.R2_BUCKET.delete(key);
+      await deleteBestEffort(env, key);
       continue;
     }
     const id = `${value.eco}\n${value.name}`;
@@ -303,7 +365,22 @@ export async function repairPackages(
       continue;
     }
     repaired += 1;
-    await env.R2_BUCKET.delete(keys);
+    await deleteBestEffort(env, keys);
   }
   return repaired;
+}
+
+/**
+ * Deletes markers; a failure leaves them for a later run (settling is idempotent) and must not
+ * keep the rest of the page from being handled.
+ */
+async function deleteBestEffort(
+  env: Pick<Env, "R2_BUCKET">,
+  keys: string | string[],
+): Promise<void> {
+  try {
+    await env.R2_BUCKET.delete(keys);
+  } catch {
+    // Handled again by a later run.
+  }
 }

@@ -5,7 +5,7 @@ import type { Manifest } from "../../src/adapters/types";
 import { deletePackage, deleteVersion, reindex, unyank, yank } from "../../src/core/admin";
 import { ValidationError } from "../../src/core/errors";
 import { commit, init } from "../../src/core/publish";
-import { repairPackages, settlePackage } from "../../src/core/settle";
+import { REPAIR_CURSOR_KEY, repairPackages, settlePackage } from "../../src/core/settle";
 import {
   encodePackageName,
   fileKey,
@@ -147,7 +147,7 @@ async function markerKeys(prefix = "_meta/repair/"): Promise<string[]> {
 
 async function clearRepair(): Promise<void> {
   const keys = await markerKeys();
-  if (keys.length > 0) await env.R2_BUCKET.delete(keys);
+  await env.R2_BUCKET.delete([...keys, REPAIR_CURSOR_KEY]);
 }
 
 describe("settlePackage", () => {
@@ -678,6 +678,111 @@ describe("operations that overlap a rebuild", () => {
     expect(entry?.names).toEqual(["3.0.0"]);
     expect(entry?.updated).toBe("2026-11-02T10:00:00Z");
     expect(await offered(name)).toEqual(["3.0.0"]);
+  });
+
+  describe("the repair queue", () => {
+    const only = { ...env, ECOSYSTEMS: "composer" };
+    const marker = async (eco: string, pkg: string, keys: string[]): Promise<string> => {
+      const key = `_meta/repair/${eco}/${encodePackageName(pkg)}/${crypto.randomUUID()}.json`;
+      await env.R2_BUCKET.put(
+        key,
+        JSON.stringify({
+          eco,
+          name: pkg,
+          publicUrl: BASE,
+          indexKeys: keys,
+          at: "2026-11-01T00:00:00Z",
+        }),
+      );
+      return key;
+    };
+    const cursor = async (): Promise<unknown> => {
+      const object = await env.R2_BUCKET.get(REPAIR_CURSOR_KEY);
+      return object === null ? null : (JSON.parse(await object.text()) as unknown);
+    };
+    /** A package whose index was emptied and whose marker is stored. */
+    const stale = async (): Promise<string> => {
+      const name = unique();
+      await seedAll(name, ["1.0.0", "1.1.0"]);
+      await env.R2_BUCKET.put(indexKeyOf(name), JSON.stringify({ packages: { [name]: [] } }));
+      await marker("composer", name, [indexKeyOf(name)]);
+      return name;
+    };
+
+    it("moves on past markers it keeps, run after run", async () => {
+      await clearRepair();
+      const first = await marker("cargo", "acme-one", []);
+      const second = await marker("cargo", "acme-two", []);
+      const name = await stale();
+      const lastCargo = [first, second].sort()[1];
+
+      expect(await repairPackages(only, T1, 2)).toBe(0);
+      expect(await offered(name)).toEqual([]);
+      expect(await cursor()).toEqual({ after: lastCargo });
+
+      expect(await repairPackages(only, T2, 2)).toBe(1);
+      expect(await offered(name)).toEqual(["1.0.0", "1.1.0"]);
+      expect(await cursor()).toBeNull();
+      expect(await markerKeys()).toEqual([first, second].sort());
+      await clearRepair();
+    });
+
+    it("starts over when the cursor is stale, invalid or unreadable", async () => {
+      await clearRepair();
+      const name = await stale();
+      await env.R2_BUCKET.put(REPAIR_CURSOR_KEY, JSON.stringify({ after: "_meta/repair/zzz" }));
+      expect(await repairPackages(only, T1)).toBe(1);
+      expect(await offered(name)).toEqual(["1.0.0", "1.1.0"]);
+      expect(await cursor()).toBeNull();
+
+      const other = await stale();
+      await env.R2_BUCKET.put(REPAIR_CURSOR_KEY, "{ nope");
+      expect(await repairPackages(only, T2)).toBe(1);
+      expect(await offered(other)).toEqual(["1.0.0", "1.1.0"]);
+      expect(await cursor()).toBeNull();
+
+      const third = await stale();
+      await env.R2_BUCKET.put(REPAIR_CURSOR_KEY, JSON.stringify({ after: "elsewhere/key" }));
+      expect(await repairPackages(only, T2)).toBe(1);
+      expect(await offered(third)).toEqual(["1.0.0", "1.1.0"]);
+      await clearRepair();
+    });
+
+    it("handles the rest of the page when deleting a package's markers fails", async () => {
+      await clearRepair();
+      const one = await stale();
+      const two = await stale();
+      let failed = false;
+      const flaky = new Proxy(env.R2_BUCKET, {
+        get(target, prop) {
+          const value: unknown = Reflect.get(target, prop, target);
+          if (typeof value !== "function") return value;
+          if (prop !== "delete") return value.bind(target);
+          return async (keys: string | string[]) => {
+            if (!failed && [keys].flat().some((k) => k.startsWith("_meta/repair/"))) {
+              failed = true;
+              throw new Error("r2 down");
+            }
+            return target.delete(keys);
+          };
+        },
+      });
+      // Both settled, so both count; the markers whose deletion failed stay for a later run.
+      expect(await repairPackages({ ...only, R2_BUCKET: flaky }, T1)).toBe(2);
+      expect(await offered(one)).toEqual(["1.0.0", "1.1.0"]);
+      expect(await offered(two)).toEqual(["1.0.0", "1.1.0"]);
+      expect(await markerKeys()).toHaveLength(1);
+      expect(await repairPackages(only, T2)).toBe(1);
+      expect(await markerKeys()).toEqual([]);
+    });
+
+    it("creates and deletes nothing when there are no markers and no cursor", async () => {
+      await clearRepair();
+      const before = (await env.R2_BUCKET.list({ prefix: "_meta/" })).objects.map((o) => o.key);
+      expect(await repairPackages(only, T1)).toBe(0);
+      const after = (await env.R2_BUCKET.list({ prefix: "_meta/" })).objects.map((o) => o.key);
+      expect(after).toEqual(before);
+    });
   });
 
   it("repairs a stale index from a marker and keeps markers it cannot handle", async () => {
