@@ -199,7 +199,11 @@
     if (error) error.hidden = true;
     if (!confirmed(form)) return;
     const build = BODIES[form.getAttribute("data-api-form")];
-    const button = form.querySelector('[type="submit"]');
+    // The form's own button: `form.elements` leaves out buttons of other forms that sit inside
+    // it (the "Mark as reviewed" buttons name their form with `form=`).
+    const button = Array.prototype.find.call(form.elements, function (element) {
+      return element.type === "submit";
+    });
     if (button) button.disabled = true;
     api(
       form.getAttribute("data-api-method"),
@@ -260,6 +264,39 @@
       input.setCustomValidity("");
     });
   }
+
+  // --- Add to public: the warning for the versions the ticked proposals leave out. -------
+  // Every proposal box lists the missing versions it covers (`data-covers`, worked out by the
+  // server); this only subtracts, it knows nothing of the syntax. The server checks the
+  // proposals again when the form is sent.
+  function updateSelectionWarning(form) {
+    const warning = form.querySelector("[data-selection-warning]");
+    if (!warning) return;
+    const covers = function (box) {
+      return (box.getAttribute("data-covers") || "").split(" ").filter(Boolean);
+    };
+    const boxes = Array.prototype.slice.call(form.querySelectorAll('input[name="versions"]'));
+    const reachable = {};
+    const chosen = {};
+    boxes.forEach(function (box) {
+      covers(box).forEach(function (version) {
+        reachable[version] = true;
+        if (box.checked) chosen[version] = true;
+      });
+    });
+    const left = (form.getAttribute("data-missing") || "").split(" ").filter(function (version) {
+      return version && reachable[version] && !chosen[version];
+    });
+    const list = warning.querySelector("[data-selection-list]");
+    if (list) list.textContent = left.join(", ");
+    warning.hidden = left.length === 0;
+  }
+
+  document.addEventListener("change", function (event) {
+    const target = event.target instanceof Element ? event.target : null;
+    const form = target ? target.closest("[data-add-proposals]") : null;
+    if (form) updateSelectionWarning(form);
+  });
 
   // --- Credential forms: grant rows, the kind, the secret type, "Look up". ---------------
   let grantKeys = 0;

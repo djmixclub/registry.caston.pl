@@ -252,6 +252,13 @@ describe("HTML responses", () => {
     expect(script).toContain('document.body.getAttribute("data-page")');
     expect(script).toContain('"X-Requested-With": "fetch"');
   });
+
+  it("disable the form's own button while saving, not a button of another form inside it", async () => {
+    // "Mark as reviewed" buttons sit inside the grants form but belong to other forms.
+    const script = await (await get("/app.js")).text();
+    expect(script).toContain("form.elements");
+    expect(script).toContain('element.type === "submit"');
+  });
 });
 
 describe("views", () => {
@@ -508,6 +515,82 @@ describe("credential forms", () => {
         { eco: "composer", package: "acme/billing", versions: "*", transitive: true },
       ],
     });
+  });
+
+  it("stores full expressions of the create form in canonical form and words them for the handover", async () => {
+    const cookie = await login(adminToken);
+    const res = await adminPost(
+      "/admin/credentials/new",
+      [
+        ["project", "form-expr"],
+        ["roles", "read"],
+        ["roles", "publish"],
+        ["first_secret", "key"],
+        ["scope", "read"],
+        ["scope", "publish"],
+        ["read_grant", "0"],
+        ["read_grant_eco", "npm"],
+        ["read_grant_package", "@acme/sdk"],
+        ["read_grant_versions", "  1.*   ||  2.0.0-beta.*  "],
+        ["read_grant_transitive", "0"],
+        ["read_grant_dependency", "0"],
+        ["publish_grant", "0"],
+        ["publish_grant_eco", "composer"],
+        ["publish_grant_package", "acme/sdk"],
+        ["publish_grant_versions", "1.2.* || 1.5.* @pre"],
+      ],
+      cookie,
+    );
+    expect(res.status).toBe(200);
+    const page = await res.text();
+    const message =
+      /<textarea hidden readonly data-handover-text>([\s\S]*?)<\/textarea>/.exec(page)?.[1] ?? "";
+    expect(message).toContain("npm: @acme/sdk (versions 1.* or 2.0.0-beta.*)");
+    expect(message).toContain("Composer: acme/sdk (versions 1.2.* or 1.5.* @pre)");
+    const stored = await (
+      await call("GET", "/api/v2/credentials/form-expr", { token: adminToken })
+    ).json<{ read_grants: unknown[]; publish_grants: unknown[] }>();
+    expect(stored.read_grants).toEqual([
+      {
+        eco: "npm",
+        package: "@acme/sdk",
+        versions: "1.* || 2.0.0-beta.*",
+        transitive: true,
+        dependency: true,
+      },
+    ]);
+    expect(stored.publish_grants).toMatchObject([{ versions: "1.2.* || 1.5.* @pre" }]);
+  });
+
+  it("shows the server's message when a grant of the create form is invalid, with the rows kept", async () => {
+    const cookie = await login(adminToken);
+    const res = await adminPost(
+      "/admin/credentials/new",
+      [
+        ["project", "form-bad"],
+        ["roles", "read"],
+        ["roles", "publish"],
+        ["read_grant", "0"],
+        ["read_grant_eco", "composer"],
+        ["read_grant_package", "acme/ok"],
+        ["read_grant_versions", "1.*"],
+        ["publish_grant", "0"],
+        ["publish_grant_eco", "composer"],
+        ["publish_grant_package", "acme/sdk"],
+        ["publish_grant_versions", "1.* || ^2.0"],
+      ],
+      cookie,
+    );
+    expect(res.status).toBe(400);
+    const page = await res.text();
+    // The role, the grant, the clause, the reason and an example.
+    expect(page).toContain("`publish` grant 1 (`composer:acme/sdk`)");
+    expect(page).toContain("clause 2 `^2.0`");
+    expect(page).toContain("native `^`/`~` ranges are not supported");
+    expect(page).toContain("Example:");
+    expect(page).toContain('value="1.* || ^2.0"');
+    expect(page).toContain('value="acme/ok"');
+    expect(await env.AUTH.get("cred:form-bad")).toBeNull();
   });
 
   it("create a credential without a secret by default and go to its secrets", async () => {

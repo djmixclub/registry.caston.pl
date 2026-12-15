@@ -78,8 +78,8 @@ const shop: Credential = {
       expires: "2026-10-01T00:00:00Z",
     },
   ],
-  grants: [{ eco: "composer", package: "acme/*", versions: "^1.0", transitive: false }],
-  read_grants: [{ eco: "composer", package: "acme/*", versions: "^1.0", transitive: false }],
+  grants: [{ eco: "composer", package: "acme/*", versions: "1.*", transitive: false }],
+  read_grants: [{ eco: "composer", package: "acme/*", versions: "1.*", transitive: false }],
   publish_grants: [],
   yank_grants: [],
   delete_grants: [],
@@ -423,7 +423,7 @@ describe("new credential form", () => {
         roles: ["publish"],
         grants: {
           read: [],
-          publish: [{ eco: "npm", package: "@acme/*", versions: "^2", transitive: false }],
+          publish: [{ eco: "npm", package: "@acme/*", versions: "2.*", transitive: false }],
           yank: [],
           delete: [],
         },
@@ -504,7 +504,7 @@ describe("credential page", () => {
       'data-api-form="grants" data-api-method="PATCH" data-api-url="/api/v2/credentials/shop"',
     );
     expect(grantsTab).toContain('value="acme/*"');
-    expect(grantsTab).toContain('value="^1.0"');
+    expect(grantsTab).toContain('value="1.*"');
     expect(grantsTab).toContain('<option value="composer" selected>Composer</option>');
     expect(grantsTab).toContain('<template id="grant-row">');
     expect(page).not.toContain('<template id="grant-row">');
@@ -519,7 +519,8 @@ describe("credential page", () => {
     expect(grantsTab).toContain(
       '<button type="button" class="secondary small" data-grants-toggle hidden>',
     );
-    expect(grantsTab).toContain("<code>eco:package[:versions[:transitive]][:dependency]</code>");
+    expect(grantsTab).toContain("<code>eco:package[:versions][:true|:false][:dependency]</code>");
+    expect(grantsTab).toContain('placeholder="npm:@acme/sdk:1.* || 2.0.0-beta.*"');
     // The script is only loaded where grants are edited.
     expect(page).not.toContain("/grants.js");
     expect(secretsTab).not.toContain("/grants.js");

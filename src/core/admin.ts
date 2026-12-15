@@ -44,6 +44,7 @@ import {
 import { ValidationError } from "./errors";
 import { syncGhRepoIndex } from "./ghindex";
 import { validateGrants } from "./grants";
+import { planIssueAction, type IssueAction } from "./grantIssues";
 import { parseResolveMigrationIssues, reconcileMigrationIssues } from "./grantStorage";
 import { rebuildIndex } from "./publish";
 import {
@@ -749,6 +750,32 @@ export async function updateGrants(
   );
   await writeCredential(env, record, updated);
   return toCredential(updated);
+}
+
+/**
+ * The panel's actions on a migration issue of a credential (docs/api.md 5.4), applied as the
+ * `PATCH` the API accepts: "Replace with…" sends the role's active grants plus the corrected
+ * grant together with the issue id (validated like any list, one write, nothing written when it
+ * is invalid); "Mark as reviewed" and "Remove" send the id alone.
+ */
+export async function settleCredentialIssue(
+  env: CredentialAdminEnv,
+  project: string,
+  id: string,
+  action: IssueAction,
+  versions = "",
+  now: Date = new Date(),
+): Promise<Credential> {
+  const record = await requireCredential(env, project);
+  const { issue, replacement } = planIssueAction(record.migrationIssues, id, action, versions);
+  const body: Record<string, unknown> = { resolveMigrationIssues: [id] };
+  if (replacement !== null) {
+    body[`${issue.role}_grants`] = [
+      ...grantsFor(record.roles, record.grants, issue.role),
+      replacement,
+    ];
+  }
+  return updateGrants(env, project, body, now);
 }
 
 /** `DELETE /api/v2/credentials/<project>`; the last admin cannot be deleted (`403`). */

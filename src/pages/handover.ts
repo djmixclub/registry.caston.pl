@@ -55,7 +55,12 @@ function describeGrant(grant: Grant): string {
   if (name === "*") what = "every package";
   else if (name.endsWith("*")) what = `every package whose name starts with ${name.slice(0, -1)}`;
   else what = name;
-  const which = versions === "*" ? "all versions" : `versions ${versions}`;
+  // A full expression reads as its clauses: `versions 1.* or 2.0.0-beta.*`.
+  const clauses = versions
+    .split("||")
+    .map((clause) => clause.trim())
+    .join(" or ");
+  const which = versions === "*" ? "all versions" : `versions ${clauses}`;
   return `${ECO_NAMES[grant.eco]}: ${what} (${which})`;
 }
 

@@ -27,8 +27,10 @@ import {
   type CompiledGrants,
   type Grant,
 } from "./grants";
+import { planIssueAction, type IssueAction } from "./grantIssues";
 import type { MigrationIssue } from "./grantMigration";
 import {
+  describeGrantVersionsError,
   formatGrantVersions,
   isAllVersions,
   matchesGrantVersions,
@@ -830,41 +832,122 @@ export function hasGrant(
   );
 }
 
+/** What a declared constraint becomes as a grant, or why it cannot. */
+export type ConstraintTranslation = { versions: string } | { reason: string };
+
 /**
  * The grant expression a dependency constraint of a manifest becomes, translated by the
  * ecosystem's adapter (a native `*` or empty constraint is `>=0.0.0`, never the literal `*`,
- * which would also open prereleases and future breaking releases); `null` when it cannot be
+ * which would also open prereleases and future breaking releases), or the reason it cannot be
  * expressed in the grant syntax.
  */
-export function constraintToGrantVersions(eco: Eco, constraint: string): string | null {
+export function translateConstraint(eco: Eco, constraint: string): ConstraintTranslation {
   const adapter = ADAPTERS[eco];
   const native = constraint.trim() === "" ? "*" : constraint.trim();
   const translated = adapter.translateLegacyVersions(native);
-  if (translated.status === "unsupported" || translated.versions === null) return null;
+  if (translated.status === "unsupported" || translated.versions === null) {
+    // The translator words its reasons for stored grants ("did not parse in 0.5.0"); a manifest
+    // constraint has no Worker version to speak of.
+    const reason = (translated.reason ?? "it cannot be expressed in the grant syntax").replace(
+      "it did not parse in 0.5.0 and matched no version",
+      "it is not a version requirement the grant syntax can express",
+    );
+    return { reason };
+  }
   const parsed = parseGrantVersions(translated.versions, adapter);
-  if (!parsed.ok || isAllVersions(parsed.value)) return null;
-  return formatGrantVersions(parsed.value);
+  if (!parsed.ok) return { reason: describeGrantVersionsError(parsed.error) };
+  if (isAllVersions(parsed.value)) {
+    return { reason: "it would open every version, prereleases included" };
+  }
+  return { versions: formatGrantVersions(parsed.value) };
+}
+
+/** The grant expression of a constraint, `null` when it cannot be expressed. */
+export function constraintToGrantVersions(eco: Eco, constraint: string): string | null {
+  const translation = translateConstraint(eco, constraint);
+  return "versions" in translation ? translation.versions : null;
+}
+
+/** One grant "Add to public" proposes for a dependency. */
+export interface DependencyProposal {
+  /** The grant expression, canonical. */
+  versions: string;
+  /** The declared constraints (as written) that translate to it. */
+  constraints: string[];
+  /** The versions anonymous clients cannot reach yet that it covers, highest first. */
+  covers: string[];
+  /** Whether the package has this grant already (nothing to add). */
+  granted: boolean;
+}
+
+/** A declared constraint that is not proposed, and why. */
+export interface UntranslatableConstraint {
+  constraint: string;
+  reason: string;
+}
+
+/** What "Add to public" offers for one dependency. */
+export interface DependencyProposals {
+  /** One per distinct expression, in the order of the constraints. */
+  proposals: DependencyProposal[];
+  untranslatable: UntranslatableConstraint[];
+  /** The missing versions no proposal covers: they stay unavailable whatever is added. */
+  uncovered: string[];
 }
 
 /**
- * The grant expressions of a dependency that "Add to public" proposes (docs/spec.md,
- * `/admin/public`): its declared constraints translated into the grant syntax (those that cannot
- * be are not proposed), keeping those that cover a version anonymous clients cannot reach yet
- * and are not a public grant of the package already. Canonical and distinct, in constraint order.
+ * The proposals of a dependency (docs/spec.md, `/admin/public`): every declared constraint
+ * translated into the grant syntax (a constraint that cannot be is listed, never proposed), with
+ * the missing versions each covers (`matchesGrantVersions`) and the missing versions that stay
+ * unreachable when every proposal is added.
  */
-export function addableConstraints(dep: PublicDependency, grants: readonly Grant[]): string[] {
+export function dependencyProposals(
+  dep: PublicDependency,
+  grants: readonly Grant[],
+): DependencyProposals {
   const adapter = ADAPTERS[dep.eco];
-  const candidates = new Set<string>();
+  const proposals: DependencyProposal[] = [];
+  const untranslatable: UntranslatableConstraint[] = [];
+  const seen = new Set<string>();
   for (const constraint of dep.constraints) {
-    const versions = constraintToGrantVersions(dep.eco, constraint);
-    if (versions !== null) candidates.add(versions);
+    if (seen.has(constraint)) continue;
+    seen.add(constraint);
+    const translation = translateConstraint(dep.eco, constraint);
+    if ("reason" in translation) {
+      untranslatable.push({ constraint, reason: translation.reason });
+      continue;
+    }
+    const existing = proposals.find((p) => p.versions === translation.versions);
+    if (existing !== undefined) {
+      existing.constraints.push(constraint);
+      continue;
+    }
+    const parsed = parseGrantVersions(translation.versions, adapter);
+    const covers = parsed.ok
+      ? dep.missing.filter((v) => matchesGrantVersions(parsed.value, v, adapter))
+      : [];
+    proposals.push({
+      versions: translation.versions,
+      constraints: [constraint],
+      covers,
+      granted: hasGrant(grants, dep.eco, dep.name, translation.versions),
+    });
   }
-  return [...candidates].filter((versions) => {
-    const parsed = parseGrantVersions(versions, adapter);
-    if (!parsed.ok) return false;
-    if (!dep.missing.some((v) => matchesGrantVersions(parsed.value, v, adapter))) return false;
-    return !hasGrant(grants, dep.eco, dep.name, versions);
-  });
+  const uncovered = dep.missing.filter((v) => !proposals.some((p) => p.covers.includes(v)));
+  return { proposals, untranslatable, uncovered };
+}
+
+/**
+ * The proposals the server accepts for a dependency right now: those not granted yet that cover
+ * a version anonymous clients cannot reach.
+ */
+export function addableProposals(
+  dep: PublicDependency,
+  grants: readonly Grant[],
+): DependencyProposal[] {
+  return dependencyProposals(dep, grants).proposals.filter(
+    (p) => !p.granted && p.covers.length > 0,
+  );
 }
 
 /**
@@ -887,6 +970,92 @@ export async function addPublicGrant(
   if (added.length === 0) return false;
   await writePublicGrants(env, [...access.grants, ...added], Date.now(), access.migrationIssues);
   return true;
+}
+
+/** What the server needs to recompute the proposals of a dependency. */
+export type ProposalEnv = Pick<Env, "AUTH" | "R2_BUCKET" | "ECOSYSTEMS">;
+
+/**
+ * The proposals of a form post that may be written now ("Add to public", docs/spec.md): the
+ * dependency's proposals are recomputed from the current grants and dependency graph, and every
+ * selected expression must be one of them (compared in canonical form) or a grant of the package
+ * already (then skipped). Anything else is `400 invalid_request` and nothing is written; so is an
+ * empty selection, which never means `*`. Returns the stored name of the dependency and the
+ * canonical expressions still to add, without repeats.
+ */
+async function verifiedProposals(
+  env: ProposalEnv,
+  grants: readonly Grant[],
+  eco: string,
+  name: string,
+  selected: readonly string[],
+): Promise<{ name: string; versions: string[] }> {
+  if (selected.length === 0) {
+    throw new ValidationError("invalid_request", "Select at least one proposal to add.");
+  }
+  // Each expression is validated as the dependency grant it would become.
+  const requested = selected.map((versions) =>
+    validatePublicGrant({ eco, package: name, versions, transitive: false, dependency: true }),
+  );
+  const first = requested[0] as Grant;
+  const dependency = (await publicDependencies(env, grants)).find(
+    (dep) => dep.eco === first.eco && foldCase(dep.eco, dep.name) === foldCase(first.eco, name),
+  );
+  if (dependency === undefined) {
+    throw new ValidationError(
+      "invalid_request",
+      `\`${name}\` is not a dependency of the public packages of this registry; reload the page.`,
+    );
+  }
+  // Only what the page offers: not granted yet and covering a version still unreachable.
+  const proposals = addableProposals(dependency, grants);
+  const versions: string[] = [];
+  for (const grant of requested) {
+    if (hasGrant(grants, dependency.eco, dependency.name, grant.versions)) continue;
+    if (!proposals.some((p) => p.versions === grant.versions)) {
+      throw new ValidationError(
+        "invalid_request",
+        `\`${grant.versions}\` is not a current proposal for \`${dependency.name}\`; reload the page and select again.`,
+      );
+    }
+    if (!versions.includes(grant.versions)) versions.push(grant.versions);
+  }
+  return { name: dependency.name, versions };
+}
+
+/**
+ * "Add to public" for the default registry: adds the selected proposals of a dependency after
+ * verifying them (see {@link verifiedProposals}), `transitive: false`, dependency grants, in one
+ * write. Returns whether anything was added (`false`: all were granted already).
+ */
+export async function addPublicProposals(
+  env: ProposalEnv,
+  eco: string,
+  name: string,
+  selected: readonly string[],
+): Promise<boolean> {
+  const grants = await readPublicGrants(env, { fresh: true });
+  const accepted = await verifiedProposals(env, grants, eco, name, selected);
+  if (accepted.versions.length === 0) return false;
+  return addPublicGrant(env, eco, accepted.name, accepted.versions);
+}
+
+/**
+ * "Add to public" for one public repository, like {@link addPublicProposals}: `null` when the
+ * repository does not exist.
+ */
+export async function addRepositoryProposals(
+  env: ProposalEnv,
+  id: string,
+  eco: string,
+  name: string,
+  selected: readonly string[],
+): Promise<boolean | null> {
+  const repository = (await readPublicRepositories(env, { fresh: true })).find((r) => r.id === id);
+  if (repository === undefined) return null;
+  const accepted = await verifiedProposals(env, repository.grants, eco, name, selected);
+  if (accepted.versions.length === 0) return false;
+  return addRepositoryGrant(env, id, eco, accepted.name, accepted.versions);
 }
 
 /**
@@ -926,4 +1095,49 @@ export async function replacePublicGrants(
   const issues = reconcileMigrationIssues(access.migrationIssues, { read: grants }, resolved);
   await writePublicGrants(env, grants, Date.now(), issues);
   return issues;
+}
+
+/**
+ * The panel's actions on a migration issue of the default registry (docs/api.md 5.4), written
+ * like `PUT /api/v2/public-access` with `resolveMigrationIssues`: "Replace with…" adds the
+ * corrected grant (validated with the list, nothing written when it is invalid) and drops the
+ * issue in one write.
+ */
+export async function settlePublicIssue(
+  env: PublicEnv,
+  id: string,
+  action: IssueAction,
+  versions = "",
+): Promise<void> {
+  const access = await readPublicAccess(env, { fresh: true });
+  const { replacement } = planIssueAction(access.migrationIssues, id, action, versions);
+  const grants =
+    replacement === null ? access.grants : validatePublicGrants([...access.grants, replacement]);
+  await replacePublicGrants(env, grants, [id]);
+}
+
+/**
+ * {@link settlePublicIssue} for one public repository, written like `PATCH
+ * /api/v2/public-repositories/<id>`; `null` when the repository does not exist.
+ */
+export async function settleRepositoryIssue(
+  env: PublicEnv,
+  repositoryId: string,
+  id: string,
+  action: IssueAction,
+  versions: string,
+  mainHost: string,
+): Promise<PublicRepository | null> {
+  const repositories = await readPublicRepositories(env, { fresh: true });
+  const current = repositories.find((r) => r.id === repositoryId);
+  if (current === undefined) return null;
+  const { replacement } = planIssueAction(current.migrationIssues, id, action, versions);
+  const body: Record<string, unknown> = { resolveMigrationIssues: [id] };
+  if (replacement !== null) body.grants = [...current.grants, replacement];
+  const repository = parseRepositoryBody(body, repositories, mainHost, current);
+  await writePublicRepositories(
+    env,
+    repositories.map((r) => (r.id === repository.id ? repository : r)),
+  );
+  return repository;
 }

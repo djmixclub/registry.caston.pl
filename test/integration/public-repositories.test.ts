@@ -42,9 +42,14 @@ beforeAll(async () => {
     { eco: "composer", package: "acme/*", versions: "*" },
     { eco: "cargo", package: "acme-*", versions: "*" },
   ]);
-  for (const name of ["acme/sdk", "acme/secret"]) {
+  for (const name of ["acme/sdk", "acme/secret", "acme/dep-core"]) {
     expect((await publishComposer(ci, name, "1.0.0")).status).toBe(201);
   }
+  // A public package with a dependency, for "Add to public".
+  const app = await publishComposer(ci, "acme/dep-app", "1.0.0", "app", {
+    require: { "acme/dep-core": "^1.0" },
+  });
+  expect(app.status).toBe(201);
   const crate = await publishFiles(
     ci,
     {
@@ -233,18 +238,31 @@ describe("a public repository on its own host", () => {
     const bad = await form("/admin/public/repositories", { id: "dup", hosts: "docs.example.com" });
     expect(bad.status).toBe(400);
     expect(await bad.text()).toContain("public repository docs");
+    // Add to public needs a public package that depends on the package.
+    const patched = await call("PATCH", "/api/v2/public-repositories/docs", {
+      token: admin,
+      body: { grants: [{ eco: "composer", package: "acme/dep-app" }] },
+    });
+    expect(patched.status).toBe(200);
+    const stray = await form("/admin/public/repositories/docs/add", {
+      eco: "composer",
+      package: "acme/dep-core",
+      versions: "*",
+    });
+    expect(stray.status).toBe(400);
     const added = await form("/admin/public/repositories/docs/add", {
       eco: "composer",
-      package: "acme/sdk",
+      package: "acme/dep-core",
       versions: "1.*",
     });
     expect(added.headers.get("location")).toBe("/admin/public/repositories/docs?notice=added");
     const docs = (await readPublicRepositories(env, { fresh: true })).find((r) => r.id === "docs");
     expect(docs?.hosts).toEqual(["docs.example.com", "www.docs.example.com"]);
     expect(docs?.grants).toEqual([
+      { eco: "composer", package: "acme/dep-app", versions: "*", transitive: false },
       {
         eco: "composer",
-        package: "acme/sdk",
+        package: "acme/dep-core",
         versions: "1.*",
         transitive: false,
         dependency: true,
@@ -334,21 +352,24 @@ describe("a public repository on its own host", () => {
     }
   });
 
-  it("treats a NuGet id's case like Add to public does", async () => {
+  it("treats a package's case like Add to public does", async () => {
     await call("POST", "/api/v2/public-repositories", {
       token: admin,
       body: {
-        id: "nuget",
-        hosts: ["nuget.example.com"],
-        grants: [{ eco: "nuget", package: "Acme.Sdk" }],
+        id: "casey",
+        hosts: ["casey.example.com"],
+        grants: [
+          { eco: "composer", package: "acme/dep-app" },
+          { eco: "composer", package: "ACME/Dep-Core", versions: "1.*", dependency: true },
+        ],
       },
     });
-    const again = await form("/admin/public/repositories/nuget/add", {
-      eco: "nuget",
-      package: "acme.sdk",
-      versions: "*",
+    const again = await form("/admin/public/repositories/casey/add", {
+      eco: "composer",
+      package: "acme/dep-core",
+      versions: "1.*",
     });
-    expect(again.headers.get("location")).toBe("/admin/public/repositories/nuget?notice=present");
+    expect(again.headers.get("location")).toBe("/admin/public/repositories/casey?notice=present");
   });
 
   it("opens its packages to a credential with include_public on the private routes", async () => {

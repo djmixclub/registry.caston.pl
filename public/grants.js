@@ -1,24 +1,29 @@
 // Serverless Registry panel: the grants of a credential as text, next to the rows.
 // One grant per line in the shorthand of `sreg` and docs/api.md 5.1,
-// `eco:package[:versions[:transitive]]`, so a list can be copied, pasted and kept in a file.
+// `eco:package[:versions][:true|:false][:dependency]`, so a list can be copied, pasted and kept in
+// a file. The versions are an expression of the shared grant syntax (`1.* || 2.0.0-beta.*`,
+// `>=1.2.0 <2.0.0 @pre`, ...): this script never reads them, it only moves the text between the
+// rows and the text view, spaces, `||`, `*` and `@pre` included.
 // The rows stay the form: the text is read into rows (and the rows into text) when the view
 // is switched and when the form is sent, so the code that saves them does not change. The
-// Worker validates the grants as before. No dependencies, no inline scripts.
+// Worker validates the grants (and says which clause is wrong). No dependencies, no inline
+// scripts.
 "use strict";
 
 // The pure part: lines <-> grants. `GrantText` is a global of the classic script, which the
 // tests read the same way.
 const GrantText = (function () {
   // The first two `:` split `eco:package:versions` (for maven, whose names are
-  // `group:artifact`, the first three); a rest that ends in `:true` or `:false` is `transitive`,
-  // so versions with colons or commas (`>=1.4, <2`) stay intact. Mirrors `parseGrantShorthand`
-  // in src/core/grants.ts and `Grant::parse_shorthand` of the CLI.
+  // `group:artifact`, the first three); a rest that ends in `:dependency` and/or `:true` or
+  // `:false` carries the flags, so the versions in front of them stay intact (an expression has
+  // no `:` of its own). Mirrors `parseGrantShorthand` in src/core/grants.ts and
+  // `Grant::parse_shorthand` of the CLI.
   // `opens` is the `transitive` of a line without the suffix: `true` for credential grants,
   // `false` for the public grants, which open no dependencies unless told to.
   function parseLine(line, ecosystems, opens) {
     const first = line.indexOf(":");
     if (first === -1) {
-      throw new Error("expected eco:package[:versions[:transitive]]");
+      throw new Error("expected eco:package[:versions] (see the cheat sheet)");
     }
     const eco = line.slice(0, first).trim();
     if (ecosystems.indexOf(eco) === -1) {
@@ -127,11 +132,29 @@ if (typeof document !== "undefined") {
         });
     }
 
+    // What identifies a stored grant for its note: ecosystem, package and versions.
+    function noteKey(eco, source, versions) {
+      const field = source.querySelector ? source.querySelector('[data-field="package"]') : null;
+      const name = field ? field.value : source.package;
+      return eco + "\n" + String(name).trim() + "\n" + String(versions).trim();
+    }
+
     // Replaces the rows with one per grant, built from the page's row template.
     function setRows(fieldset, grants) {
       const template = document.getElementById("grant-row");
       const rows = fieldset.querySelector("[data-grant-rows]");
       if (!template || !rows) return;
+      // The notes of the rows whose versions are as saved (the summary, the migration badge
+      // and its button) stay with those rows when the rows are rebuilt; an edited row's note
+      // describes something else.
+      const notes = {};
+      Array.prototype.forEach.call(fieldset.querySelectorAll("[data-grant-row]"), function (old) {
+        const note = old.querySelector("[data-grant-note]");
+        const input = old.querySelector('[data-field="versions"]');
+        if (!note || input.value.trim() !== String(input.defaultValue || "").trim()) return;
+        const key = noteKey(old.querySelector('[data-field="eco"]').value, old, input.value);
+        (notes[key] = notes[key] || []).push(note);
+      });
       rows.textContent = "";
       grants.forEach(function (grant) {
         const row = template.content.cloneNode(true);
@@ -154,7 +177,14 @@ if (typeof document !== "undefined") {
         }
         row.querySelector('[data-field="eco"]').value = grant.eco;
         row.querySelector('[data-field="package"]').value = grant.package;
-        row.querySelector('[data-field="versions"]').value = grant.versions;
+        const versions = row.querySelector('[data-field="versions"]');
+        versions.value = grant.versions;
+        const kept = notes[noteKey(grant.eco, grant, grant.versions)];
+        if (kept && kept.length > 0) {
+          // As saved: the edit check compares with this.
+          versions.defaultValue = grant.versions;
+          row.querySelector("[data-grant-row]").appendChild(kept.shift());
+        }
         rows.appendChild(row);
       });
     }
@@ -229,20 +259,39 @@ if (typeof document !== "undefined") {
     });
 
     // A form sent from the text view: the text becomes the rows first (capturing, so before
-    // `app.js` reads them); a line that is not a grant stops the form.
+    // `app.js` reads them), in EVERY grants list of the form (the create form has four); a line
+    // that is not a grant stops the form, and each list shows its own error.
     document.addEventListener(
       "submit",
       function (event) {
         const form = event.target instanceof HTMLFormElement ? event.target : null;
-        const fieldset = form ? form.querySelector("[data-grants]") : null;
-        if (!fieldset || !pane(fieldset, "text") || !inTextMode(fieldset)) return;
-        if (!applyText(fieldset)) {
+        if (!form) return;
+        let refused = false;
+        form.querySelectorAll("[data-grants]").forEach(function (fieldset) {
+          if (!pane(fieldset, "text") || !inTextMode(fieldset)) return;
+          if (!applyText(fieldset)) refused = true;
+        });
+        if (refused) {
           event.preventDefault();
           event.stopImmediatePropagation();
         }
       },
       true,
     );
+
+    // A summary describes the saved versions: once the field is edited it is replaced by a
+    // note to save (and comes back when the text is as saved again).
+    document.addEventListener("input", function (event) {
+      const field = event.target instanceof Element ? event.target : null;
+      if (!field || field.getAttribute("data-field") !== "versions") return;
+      const row = field.closest("[data-grant-row]");
+      const summary = row ? row.querySelector("[data-grant-summary]") : null;
+      if (!summary) return;
+      const edited = field.value.trim() !== String(field.defaultValue || "").trim();
+      summary.hidden = edited;
+      const stale = row.querySelector("[data-grant-stale]");
+      if (stale) stale.hidden = !edited;
+    });
 
     // The toggle needs scripts, so it is rendered hidden.
     document.querySelectorAll("[data-grants-toggle]").forEach(function (toggle) {

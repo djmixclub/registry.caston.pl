@@ -60,7 +60,10 @@ describe("/admin/public", () => {
       await call("GET", "/admin/public/default?tab=entry", { headers: { cookie: adminCookie } })
     ).text();
     expect(entry).toContain(`<code>${ORIGIN}/public/composer</code>`);
-    expect(html).toContain('<input type="hidden" name="versions" value="1.*">');
+    expect(html).toContain(
+      '<input type="checkbox" name="versions" value="1.*" data-covers="1.0.0" checked>',
+    );
+    expect(html).toContain("covers <code>1.0.0</code>");
   });
 
   it("adds a dependency with Add to public, once", async () => {
@@ -161,8 +164,8 @@ describe("the list of public registries", () => {
   });
 });
 
-describe("Make public", () => {
-  it("adds one dependency grant per constraint posted", async () => {
+describe("Add selected", () => {
+  it("adds nothing when one expression of the selection is not a proposal", async () => {
     await writePublicGrants(env, [
       { eco: "composer", package: "acme/app", versions: "*", transitive: false },
     ]);
@@ -178,9 +181,18 @@ describe("Make public", () => {
         redirect: "manual",
       }),
     );
-    expect(res.status).toBe(303);
-    const grants = await readPublicGrants(env, { fresh: true });
-    expect(grants.map((g) => g.versions)).toEqual(["*", "1.*", ">=1.2.0 <2.0.0"]);
-    expect(grants.slice(1).every((g) => g.dependency === true)).toBe(true);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("is not a current proposal");
+    expect((await readPublicGrants(env, { fresh: true })).map((g) => g.versions)).toEqual(["*"]);
+  });
+
+  it("refuses an empty selection instead of adding a * grant", async () => {
+    await writePublicGrants(env, [
+      { eco: "composer", package: "acme/app", versions: "*", transitive: false },
+    ]);
+    const res = await fetchForm(adminCookie, { eco: "composer", package: "acme/core" }, ORIGIN);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain("Select at least one proposal to add.");
+    expect(await readPublicGrants(env, { fresh: true })).toHaveLength(1);
   });
 });
