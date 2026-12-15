@@ -556,8 +556,8 @@ as such on GitHub, are meant for testing and are not reported by the update chec
 - Entries marked **Requires migration** change the data schema. You do not run anything: on
   the first request after the deploy, the Worker compares `schema_version` in KV with the
   version it expects and runs the missing migrations in order (they are idempotent). Most are
-  small. A larger one, such as migration 5 of 0.6.0, works in batches over several requests
-  and answers `503` until it finishes (see [Upgrading to 0.6.0](#upgrading-to-060)). If a
+  small, and while they run the Worker answers `503 migration_in_progress`. The data schema
+  of 0.6.0 (migration 5) needs no run at all: see [Upgrading to 0.6.0](#upgrading-to-060). If a
   release changes an index format, it says so and asks for a reindex of the packages, which
   rebuilds them from the manifests.
 - Take a backup of KV before an update that requires a migration ([Backups](#9-backups)).
@@ -603,70 +603,55 @@ KV data from before it as well (for 0.6.0, see below).
 
 Release 0.6.0 writes the `versions` of grants in one syntax for all ecosystems (see
 [Version rules in grants](#version-rules-in-grants)), moves the management of credentials and
-public access to `/api/v2` and needs **data migration 5** (`schema_version` 5). Plan the upgrade
-rather than just merging it:
+public access to `/api/v2` and moves the data schema to version 5, which needs **no conversion run**: the Worker converts
+stored grants when it reads them. Plan the upgrade rather than just merging it:
 
 1. **Back up first.** Export the `cred:` keys, `public-access`, `public-repositories` and
    `schema_version` ([Backups](#9-backups)). This backup is also your only way back.
-2. **Deploy 0.6.0.** The first requests start the migration. It converts every grant of every
-   credential, of the default public registry and of the public repositories to the new
-   syntax, a batch of credentials at a time, and then sets `schema_version` to 5. It never
-   widens access: a converted grant allows only versions the old one allowed. Grants it
-   cannot convert safely are kept as inactive rules for you to decide on (see below).
-3. **Expect `503` while it runs.** Until the migration has finished, the Worker answers
-   `503 migration_in_progress` with `Retry-After: 5` to everything (installs, publishes, the
-   API including `/api/v2`, the panel) except `GET /api/v1/version`, the bucket repair
-   (`POST /api/v1/bucket/accept` and `POST /admin/bucket/accept`), signing out of the panel
-   (`POST /logout`), signing in (`POST /login`, `GET` and `POST /login/code`, only while there
-   is a bucket problem, when no migration runs), the pages with the bucket banner (`GET /` and
-   `GET /admin/packages`, also only while there is a bucket problem) and the static files such
-   as `/app.css`. Otherwise signing in answers `503` too, because a sign-in can write the
-   credential record that the migration rewrites. Package managers and CI see those requests
-   fail until it is done, and the hourly cleanup skips its run. Choose a quiet moment.
-4. **Do not run 0.5 and 0.6 side by side.** Between the first request to 0.6 and the end of the
-   migration, a 0.5 Worker (a second deployment, a preview, a stale route) must not serve
-   traffic: it cannot read converted records, and a write by it could be lost or restore an
-   old-syntax grant. KV has no transactions, so there is a small window you can only avoid by
-   upgrading everything at once.
-5. **Mind the request count and the KV write quota.** The migration lists the credentials 10
-   keys at a time and converts at most 10 records per request, then reports that it is
-   incomplete. Every request that arrives while it is unfinished advances it (one at a time
-   per isolate, with a lock across isolates), so a namespace with many credentials needs
-   that many requests; a client that retries after `Retry-After: 5` keeps it going. One
-   request costs one lock write, at most 10 record writes (only records not yet converted), one
-   write of the listing position (not on the last page), one lock delete, one list call and
-   about 10 record reads: about 12 writes for every 10 credentials, plus a few writes at the
-   end (the public settings). On the free plan, which allows 1,000 KV writes, 1,000 deletes
-   and 1,000 list calls a day ([free plan limits](#8-cloudflare-free-plan-limits)), the writes
-   run out first, at roughly 800 credentials a day; a larger namespace needs several days. If
-   the quota runs out, every write fails until 00:00 UTC and the migration fails (see
-   Troubleshooting); it continues from where it stopped. If KV rejects the saved listing
-   position, the migration drops it and restarts the listing once (converted records are
-   skipped). If the wait is not acceptable, switch to Workers Paid for the upgrade.
-6. **Update `sreg` clients that manage grants.** Credential and public-access operations are
+2. **Deploy 0.6.0.** The first request stamps `schema_version` 5 at once: migrations 4 and 5
+   write nothing. Grants stored by 0.5.0 are translated to the new syntax every time they are
+   read, for credentials, the default public registry and the public repositories alike. The
+   translation never widens access: a converted grant allows only versions the old one allowed.
+   A grant it cannot convert safely is read as inactive and reported in `migrationIssues` for
+   you to decide on (see below); a narrowed one stays active and is reported too. A record is
+   stored in the new format (`"grantSyntax": 2`) the next time it is written (an edit in the
+   panel or through the API, a secret change, a one-time-code step recorded by a sign-in, the
+   hourly cleanup of expired secrets); until then it stays byte-identical to what 0.5 wrote.
+   Nothing is rewritten in the background on purpose: KV has no transactions or
+   compare-and-swap, so a background rewrite could put a stale copy over newer data (for
+   example restore a grant an admin had revoked in the meantime). The upgrade therefore costs
+   no KV writes or list calls and causes no `503 migration_in_progress` window. (An
+   installation upgraded from before 0.5.0 still runs migrations 1 to 3 first, with the `503`
+   described under [Troubleshooting](#troubleshooting).)
+3. **Do not run 0.5 and 0.6 side by side.** A record written by 0.6 cannot be read by 0.5, and
+   a write by a 0.5 Worker (a second deployment, a preview, a stale route) could store an
+   old-syntax grant over a newer one. KV has no transactions, so there is a small window you
+   can only avoid by upgrading everything at once.
+4. **Update `sreg` clients that manage grants.** Credential and public-access operations are
    only on `/api/v2` now; the same paths on `/api/v1` answer `410 gone` and name the
    replacement. This is an exception to the usual one-minor-release rule for the old API
    version ([API contract](api.md#11-base-url-and-versioning)). Installing, publishing,
    `whoami` and the secrets endpoints are unchanged, and an older `sreg` keeps working for
    them.
 
-**Rolling back to 0.5.** The migration rewrites records in a format 0.5 cannot read, so
-rolling the code back is not enough. Restore the backup of `cred:` keys, `public-access`,
-`public-repositories` and `schema_version` that you took before the upgrade, **delete every
-`cred:` key that is not in the backup** (a credential created after the upgrade stays in the
-0.6 format, and 0.5 would read its shared-syntax `versions` as native syntax), delete
-`migrate:5:cursor` and `migrate:lock`, then deploy 0.5. Changes made to credentials after the
-upgrade are lost. If `gh` secrets were added, removed or changed after the upgrade, the
-`gh-repo:` index (it is not in the backup) no longer matches the restored records: after
-deploying 0.5, delete `schema_version` so that 0.5 rebuilds it. That runs migrations 1 to 4
-again, including the rebuild of every dependency graph from R2 (migration 3, see
-"Migration 3 on a large registry" in Troubleshooting). If you restore 0.5
-records into a 0.6 registry later, that is safe: a record without the new format marker is
-translated every time it is read, never with the new syntax read as old. To have 0.6 rewrite
-them, follow [Backups](#9-backups) (it says when `schema_version` is set to `4` and when it
-is deleted, because of the `gh-repo:` index).
+**Rolling back to 0.5.** Records written by 0.6 (credentials created or edited since the
+upgrade, public settings changed since) are in a format 0.5 cannot read, so rolling the code
+back is not enough. Records nobody wrote since the upgrade are unchanged and need nothing.
+Restore the backup of the `cred:` keys, `public-access`, `public-repositories` and
+`schema_version` that you took before the upgrade, **delete every `cred:` key that is not in
+the backup** (a credential created after the upgrade is in the 0.6 format, and 0.5 would read
+its shared-syntax `versions` as native syntax), delete `migrate:lock` if it exists, then deploy
+0.5. Changes made to credentials after the upgrade are lost. If `gh` secrets were added,
+removed or changed after the upgrade, the `gh-repo:` index (it is not in the backup) no
+longer matches the restored records: after deploying 0.5, delete `schema_version` so that 0.5
+rebuilds it. That runs migrations 1 to 4 again, including the rebuild of every dependency
+graph from R2 (migration 3, see "Migration 3 on a large registry" in Troubleshooting). A
+running Worker does not notice a changed `schema_version`, so follow the restore procedure in
+[Backups](#9-backups) (deploy again afterwards and verify). If you restore 0.5 records into a
+0.6 registry later, that is safe and needs no migration: a record without the new format
+marker is translated every time it is read, never with the new syntax read as old.
 
-**After the migration: review inactive and narrowed grants.** Grants that were converted to
+**After the upgrade: review inactive and narrowed grants.** Grants that were converted to
 something narrower stay active; grants that could not be converted are inactive and open
 nothing. Both are listed for you:
 
@@ -899,8 +884,7 @@ Practical advice:
   you do not control how often they happen. Protect `/public/*` with a rate-limiting rule and
   consider Workers Paid if they are popular.
 - KV writes come only from credential and public grant changes, the hourly cleanup of
-  expired secrets and data migrations (migration 5 of 0.6.0 writes every credential record
-  once, which on a registry with many credentials can take more than a day of quota,
+  expired secrets and data migrations (the upgrade to 0.6.0 writes nothing, see
   [Upgrading to 0.6.0](#upgrading-to-060)). The update check and the 60-second cache of the transitive dependencies of
   `read` credentials use the Cache API, and the dependency graph behind that cache is stored in
   R2, so installing and publishing write nothing to KV.
@@ -952,20 +936,25 @@ the manifests.
 
   After restoring `cred:` keys into a namespace, delete the `cred:` keys that are not in the
   backup and the key `migrate:lock`. Records from 0.5.0 are safe to restore into a 0.6
-  registry: a record without the grant syntax marker is translated when it is read and
-  rewritten by migration 5, which never widens access. The `gh-repo:` index is not in the
-  backup and restoring keys with wrangler does not update it, so a restored `gh` secret whose
-  repository has no index entry cannot sign in with `_:gh.<jwt>`. Then, to have 0.6 rewrite
-  the records:
+  registry with no migration at all: a record without the grant syntax marker is translated
+  every time it is read, never widening access, and is stored in the new format by its next
+  write. The `gh-repo:` index is not in the backup and restoring keys with wrangler does not
+  update it, so a restored `gh` secret whose repository has no index entry cannot sign in
+  with `_:gh.<jwt>`. If `gh` secrets were added, removed or changed since the backup, or you
+  restored into another or an empty namespace, delete `schema_version`: all migrations run
+  again, including migration 2 (rebuilds the `gh-repo:` index) and migration 3 (rebuilds every
+  dependency graph from R2, see "Migration 3 on a large registry" in Troubleshooting).
 
-  - Same namespace, and no `gh` secret was added, removed or changed since the backup: set
-    `schema_version` to `4` and delete `migrate:5:cursor`. The next request runs only
-    migration 5, which rewrites the restored 0.5.0 records (records already in the 0.6
-    format are skipped).
-  - Otherwise (another or an empty namespace, or `gh` secrets changed): delete
-    `schema_version` and `migrate:5:cursor`. All migrations run again, including migration 2
-    (rebuilds the `gh-repo:` index) and migration 3 (rebuilds every dependency graph from R2,
-    see "Migration 3 on a large registry" in Troubleshooting).
+  **A running Worker does not re-read `schema_version`.** An isolate remembers that it has
+  migrated and never looks at the key again, so lowering or deleting it takes effect only in
+  new isolates. Restore in this order: stop or pause traffic if you can, restore the keys,
+  change `schema_version`, then deploy the Worker again (any new deployment starts new
+  isolates, for example `npx wrangler deploy` or re-running the deploy workflow). Then verify:
+
+  - `schema_version` in KV is back at the Worker's schema version
+    (`npx wrangler kv key get --namespace-id <id> --remote schema_version`);
+  - `GET /api/v1/version` shows the same `schemaVersion`;
+  - if the `gh-repo:` index was rebuilt, sign in with a `gh` token (`_:gh.<jwt>`) once.
 
   To go back to a 0.5 Worker, restore the keys you exported before upgrading
   ([Upgrading to 0.6.0](#upgrading-to-060)).
@@ -1129,12 +1118,14 @@ and lists the error of each attempt. Set
   error, for example the free-plan KV write quota is used up, which makes every write fail
   until 00:00 UTC). The routes that are served during a migration (see above) still answer;
   everything else answers this `500`, not `503`, until a later request succeeds. Each request
-  retries the migration and it continues from the saved position. Check the logs if it
+  retries the migration. Check the logs if it
   persists.
-- `503 migration_in_progress` (with `Retry-After: 5`): a migration, in 0.6.0 the grant conversion
-  of [Upgrading to 0.6.0](#upgrading-to-060), has not finished. This is expected after an
-  upgrade and ends on its own; on the free plan a large registry may need several days because
-  of the KV write quota (while it is used up, the answer is the `500` above). Only
+- `503 migration_in_progress` (with `Retry-After: 5`): a data migration has not finished or
+  another isolate holds the migration lock. The upgrade to 0.6.0 needs no conversion run,
+  so this happens only while migrations 1 to 3 run on an installation upgraded from before
+  0.5.0 (they rebuild the package list, the `gh-repo:` index and the dependency graphs), and
+  for a moment when two isolates start together. It ends on its own (while the free-plan KV
+  write quota is used up, the answer is the `500` above). Only
   `GET /api/v1/version`, `POST /logout`, the bucket repair, the sign-in and the bucket banner
   pages (both only while there is a bucket problem) and static files are answered meanwhile. While the R2 bucket has a problem (`bucket_mismatch`) no migration runs at all, and
   the routes that use the bucket answer `bucket_mismatch` first: confirm or fix the bucket,

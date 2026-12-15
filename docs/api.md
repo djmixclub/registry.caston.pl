@@ -508,29 +508,29 @@ and `bucket_mismatch` (`reason`) keep them flat, next to `error` and `message`, 
 `gone` and `invalid_request` for an invalid grant nest theirs under one `details` object
 (1.1, and below). Clients ignore fields they do not know.
 
-| Code                    | Status | Meaning                                                                                                                                                                                                                                 |
-| ----------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_request`       | 400    | Malformed JSON, missing or invalid field, malformed header, grant `versions` that cannot be parsed (5.1.4), and similar.                                                                                                                |
-| `upload_incomplete`     | 400    | On `commit`: at least one declared file is missing from staging (its `PUT` never completed).                                                                                                                                            |
-| `unauthorized`          | 401    | No credential, or the credential could not be verified (unknown project, wrong secret, expired, bad JWT).                                                                                                                               |
-| `forbidden`             | 403    | Valid credential, but without the role, no matching grant, missing `X-Requested-With`, or a protected operation.                                                                                                                        |
-| `not_found`             | 404    | Unknown path or method, unknown or disabled ecosystem, unknown package, version, file, credential, auth entry or `uploadId`.                                                                                                            |
-| `version_exists`        | 409    | The version is already published (on `init` without `append`, and on `commit`).                                                                                                                                                         |
-| `version_closed`        | 409    | `append` to a version whose append window (`APPEND_WINDOW_HOURS`) has passed, or that is yanked.                                                                                                                                        |
-| `file_exists`           | 409    | `append` with a file name that already exists in the version.                                                                                                                                                                           |
-| `upload_mismatch`       | 409    | On `commit`: the size or SHA-256 of a staged file differs from the `init` declaration.                                                                                                                                                  |
-| `artifact_mismatch`     | 409    | On digest backfill: the stored artifact differs from its declared size or SHA-256.                                                                                                                                                      |
-| `version_changed`       | 409    | The publication or file declaration changed while backfill was computing digests; retry.                                                                                                                                                |
-| `credential_exists`     | 409    | `POST /api/v2/credentials` for a project that already exists.                                                                                                                                                                           |
-| `ambiguous`             | 409    | Generic label-selected download (8.7): more than one file matches; the body also lists `version` and the candidate `files`.                                                                                                             |
-| `gone`                  | 410    | The operation moved to `/api/v2` (1.1). `details.replacement` is the path to use; the message names the moved operation (the default is "This operation has moved to a newer API version."). Not related to yanked Swift releases (10). |
-| `payload_too_large`     | 413    | Request body over 4 MiB, or the `size` of a file in `init` above `MAX_UPLOAD_BYTES`.                                                                                                                                                    |
-| `client_too_old`        | 426    | `X-Client-Version` is lower than `X-Min-Client-Version`.                                                                                                                                                                                |
-| `rate_limited`          | 429    | Reserved; not emitted in `v1`. If received, wait for `Retry-After` seconds (default 10) and retry.                                                                                                                                      |
-| `internal_error`        | 500    | Unexpected failure in the Worker.                                                                                                                                                                                                       |
-| `provider_unavailable`  | 503    | The external credential provider of the token's source did not answer. Never falls back to no auth.                                                                                                                                     |
-| `bucket_mismatch`       | 503    | The R2 bucket is not the one this installation used before (6.23). The body also has `reason`: `empty` or `other`.                                                                                                                      |
-| `migration_in_progress` | 503    | A data migration is running (schema 5, the first request after the upgrade to 0.6.0). Has `Retry-After: 5`; retry later. Default message: "The registry is migrating its data; try again in a moment."                                  |
+| Code                    | Status | Meaning                                                                                                                                                                                                                                                                       |
+| ----------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_request`       | 400    | Malformed JSON, missing or invalid field, malformed header, grant `versions` that cannot be parsed (5.1.4), and similar.                                                                                                                                                      |
+| `upload_incomplete`     | 400    | On `commit`: at least one declared file is missing from staging (its `PUT` never completed).                                                                                                                                                                                  |
+| `unauthorized`          | 401    | No credential, or the credential could not be verified (unknown project, wrong secret, expired, bad JWT).                                                                                                                                                                     |
+| `forbidden`             | 403    | Valid credential, but without the role, no matching grant, missing `X-Requested-With`, or a protected operation.                                                                                                                                                              |
+| `not_found`             | 404    | Unknown path or method, unknown or disabled ecosystem, unknown package, version, file, credential, auth entry or `uploadId`.                                                                                                                                                  |
+| `version_exists`        | 409    | The version is already published (on `init` without `append`, and on `commit`).                                                                                                                                                                                               |
+| `version_closed`        | 409    | `append` to a version whose append window (`APPEND_WINDOW_HOURS`) has passed, or that is yanked.                                                                                                                                                                              |
+| `file_exists`           | 409    | `append` with a file name that already exists in the version.                                                                                                                                                                                                                 |
+| `upload_mismatch`       | 409    | On `commit`: the size or SHA-256 of a staged file differs from the `init` declaration.                                                                                                                                                                                        |
+| `artifact_mismatch`     | 409    | On digest backfill: the stored artifact differs from its declared size or SHA-256.                                                                                                                                                                                            |
+| `version_changed`       | 409    | The publication or file declaration changed while backfill was computing digests; retry.                                                                                                                                                                                      |
+| `credential_exists`     | 409    | `POST /api/v2/credentials` for a project that already exists.                                                                                                                                                                                                                 |
+| `ambiguous`             | 409    | Generic label-selected download (8.7): more than one file matches; the body also lists `version` and the candidate `files`.                                                                                                                                                   |
+| `gone`                  | 410    | The operation moved to `/api/v2` (1.1). `details.replacement` is the path to use; the message names the moved operation (the default is "This operation has moved to a newer API version."). Not related to yanked Swift releases (10).                                       |
+| `payload_too_large`     | 413    | Request body over 4 MiB, or the `size` of a file in `init` above `MAX_UPLOAD_BYTES`.                                                                                                                                                                                          |
+| `client_too_old`        | 426    | `X-Client-Version` is lower than `X-Min-Client-Version`.                                                                                                                                                                                                                      |
+| `rate_limited`          | 429    | Reserved; not emitted in `v1`. If received, wait for `Retry-After` seconds (default 10) and retry.                                                                                                                                                                            |
+| `internal_error`        | 500    | Unexpected failure in the Worker.                                                                                                                                                                                                                                             |
+| `provider_unavailable`  | 503    | The external credential provider of the token's source did not answer. Never falls back to no auth.                                                                                                                                                                           |
+| `bucket_mismatch`       | 503    | The R2 bucket is not the one this installation used before (6.23). The body also has `reason`: `empty` or `other`.                                                                                                                                                            |
+| `migration_in_progress` | 503    | A data migration is running or another isolate holds the migration lock (since 0.6.0 only migrations 1 to 3 of an installation from before 0.5.0 take time). Has `Retry-After: 5`; retry later. Default message: "The registry is migrating its data; try again in a moment." |
 
 To avoid leaking the existence of packages, a `read` credential asking for a package it has
 no grant for receives `404 not_found`, not `403`.
@@ -560,8 +560,9 @@ always starts with the role in backticks, `` `read` grant 2 (`npm:@acme/sdk`): `
 exception is the flat `grants` list of an admin credential (6.13, 6.15), which has no role: the
 message then starts with ``Grant 2 (`npm:@acme/sdk`): `` and `details` has no `role`.
 
-**Migration gate.** While the data migration of an upgrade is not finished (deployment guide,
-"Upgrading to 0.6.0"), the Worker answers every request with
+**Migration gate.** While the data migrations of an upgrade are not finished, or another isolate
+holds the migration lock (deployment guide, "Updating"; the upgrade to 0.6.0 needs no conversion
+run, see 5.4), the Worker answers every request with
 `503 migration_in_progress` and the header `Retry-After: 5`, the native protocols and the panel
 included (a non-JSON client gets the status); API responses also carry `X-Min-Client-Version`.
 `/api/v2` and the retired `/api/v1` paths are not exempt. The exempt requests are exactly:
@@ -571,8 +572,8 @@ included (a non-JSON client gets the status); API responses also carry `X-Min-Cl
 - `POST /api/v1/bucket/accept` (6.23) and `POST /admin/bucket/accept`, the panel's equivalent;
 - `POST /logout`;
 - `POST /login`, `GET` and `POST /login/code` (the one-time-code step of sign-in), only while
-  a bucket problem exists (no migration runs then; a sign-in can write the credential record
-  that the migration rewrites);
+  a bucket problem exists (no migration runs then; otherwise a sign-in could change
+  credentials while the registry is half-migrated);
 - `GET /` and `GET /admin/packages`, only while a bucket problem exists (they show the bucket
   banner);
 - `GET` and `HEAD` of a single-segment static file (`/app.css`, `/favicon.svg`, …), also on a
@@ -746,7 +747,7 @@ the generic feed (section 8) are derived from it. Clients must treat an absent `
   stored. An empty or missing `versions` in a request means `*`. An expression that is not
   valid is `400 invalid_request` that names the clause, the reason and an example (5.1.4). The
   native syntaxes of the ecosystems (`^`, `~`, commas, `[1.0,2.0)`, bare versions) are not
-  grant syntax since Worker 0.6.0; grants written in 0.5.0 are converted by data migration 5
+  grant syntax since Worker 0.6.0; grants written in 0.5.0 are converted when they are read
   (spec, "Grant versions"; the outcome is reported as migration issues, 5.4).
 - `transitive` (optional boolean, default `true`, but `false` in the public grants, 6.24): for
   `read`, the grant also opens the package's dependencies in this registry (5.3). It is
@@ -1160,10 +1161,11 @@ packages depend on, as long as they are in this registry:
 
 ### 5.4 Migration issues
 
-Grants stored by Worker 0.5.0 use each ecosystem's native version syntax. Data migration 5
-(spec, "Grant versions") converts them to the shared syntax (5.1.1) and never widens access:
-every version a converted grant allows was allowed before, including versions published
-later. A conversion has one of three outcomes:
+Grants stored by Worker 0.5.0 use each ecosystem's native version syntax. The Worker converts
+them to the shared syntax (5.1.1) **when it reads them** (spec, "Grant versions"); no migration
+rewrites the records, and a record is stored in the new format by its next write. The
+conversion never widens access: every version a converted grant allows was allowed before,
+including versions published later. A conversion has one of three outcomes:
 
 - **equivalent**: the new grant allows exactly what the old one did. Nothing is recorded.
 - **narrowed**: the new grant is **active** but allows less than the old one (for example a
@@ -1182,7 +1184,9 @@ lists in those views hold the active grants only. An issue's `id` is stable with
 container (`<role>-<index>`, the zero-based index of the grant in the stored 0.5.0 list of that
 role, for example `read-3` for the fourth `read` grant; the public grants use the role `read`);
 treat it as opaque. `migrationIssues` is
-not part of `whoami` or of any `/api/v1` response.
+not part of `whoami` or of any `/api/v1` response. The issues are computed on every read, so
+a record that nobody has written since the upgrade shows the same issues as one that has; a
+write stores them with the record until an administrator resolves them.
 
 Administrators resolve issues through the write operations of `/api/v2` (6.13, 6.15, 6.25,
 6.27, 6.29), with the field `resolveMigrationIssues`: an array of issue ids to drop.
@@ -2103,7 +2107,7 @@ Response `200`:
 
 `kind` and `grants` are the legacy view (2.4, section 5): `roles`, `read_grants`,
 `publish_grants`, `yank_grants`, `delete_grants` and each entry's `scope` are authoritative.
-The example credential was converted by migration 5: its NuGet grant was `[1.4,2.0)` and is
+The example credential was converted from 0.5.0: its NuGet grant was `[1.4,2.0)` and is
 now active as `>=1.4 <2.0` with a `narrowed` issue (an inactive grant would appear
 only in `migrationIssues`, with `result: null`).
 

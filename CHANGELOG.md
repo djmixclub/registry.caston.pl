@@ -25,7 +25,7 @@ out breaking changes and changes that require a data migration in their own sect
   `resolveMigrationIssues` on writes; an invalid grant rejects the whole request. The version
   check and `X-Min-Client-Version` apply to `/api/v2` too.
 - `GET /api/v1/version` answers `apiVersions: ["v1", "v2"]`.
-- Migration issues: grants that migration 5 narrowed (still active) or could not convert
+- Migration issues: grants of 0.5.0 that were narrowed (still active) or could not convert
   (inactive, taking no part in access) are kept as `migrationIssues` until an admin resolves
   them. The panel shows a "narrowed by migration" badge and an "Inactive grants (need
   attention)" section ("Replace", with a "Replace with" versions field, which writes the replacement and drops the issue in one
@@ -156,27 +156,26 @@ out breaking changes and changes that require a data migration in their own sect
 
 ### Requires migration
 
-- Data schema version 5: every grant of `cred:*`, `public-access` and `public-repositories`
-  is converted from the 0.5.0 syntax to the shared one, and records get `"grantSyntax": 2`.
-  The migration never widens access: a converted grant allows only versions the old one
-  allowed, including future ones. Grants that are narrowed stay active with a `migrationIssues`
-  entry; grants without a safe equivalent become inactive and are listed for an admin. It runs
-  in batches (10 keys a page, at most 10 records per request, progress in
-  `migrate:5:cursor`) and can be interrupted; every request while it is unfinished advances
-  it, so a large namespace needs many requests, and until it finishes the Worker answers
-  `503 migration_in_progress`. If KV rejects a saved cursor, the migration drops it and
-  restarts the listing once. It costs about 12 KV writes for 10 credentials, so on the
-  free plan (1,000 KV writes a day) roughly 800 credentials a day can be converted and a
-  large namespace can take several days. If the migration fails (for example the write quota is
-  used up), the exempt routes are still served and everything else answers
-  `500 internal_error` until a later request succeeds. Values without the marker are translated
-  when read, so restoring 0.5.0 records later is safe (see Backups in docs/deployment.md for how to run
-  the migration again, and when `schema_version` must be deleted because of the `gh-repo:`
-  index).
+- Data schema version 5: grants are in the shared syntax and records carry `"grantSyntax": 2`
+  once written by 0.6.0. There is no conversion run: migrations 4 and 5 write nothing, the first
+  request after the upgrade stamps `schema_version` 5 at once, and no `503` window comes from
+  them (a `503 migration_in_progress` only appears while migrations 1 to 3 run on an
+  installation from before 0.5.0, or while another isolate holds the migration lock). Grants
+  of 0.5.0 are translated every time they are read and never widen access: a converted grant
+  allows only versions the old one allowed, including future ones. Grants that are narrowed
+  are active with a `migrationIssues` entry; grants without a safe equivalent are inactive and
+  listed for an admin. A record is stored in the new format by its next write (an edit, a
+  secret change, a recorded one-time-code step, the hourly cleanup) and stays byte-identical
+  until then. Nothing is rewritten in the background because KV has no transactions: a
+  background rewrite could put a stale copy over newer data, for example restore a grant an
+  admin had revoked. Restoring 0.5.0 records into 0.6 later is safe and needs no migration.
+  If a migration fails (for example the write quota is used up), the exempt routes are still
+  served and everything else answers `500 internal_error` until a later request succeeds.
 - **Back up the `cred:` keys, `public-access`, `public-repositories` and `schema_version`
   before upgrading, and do not serve traffic with 0.5 and 0.6 Workers at the same time.** An
-  older Worker cannot read converted records: roll back only by restoring that backup. See
-  `docs/deployment.md` (Upgrading to 0.6.0).
+  older Worker cannot read records written by 0.6: roll back only by restoring that backup,
+  deleting the `cred:` keys that are not in it, and deploying 0.5. See `docs/deployment.md`
+  (Upgrading to 0.6.0).
 
 ## [0.5.0] - 2026-11-30
 

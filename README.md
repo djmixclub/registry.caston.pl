@@ -127,7 +127,7 @@ without any framework or external resource.
     newer release exists.
 
   The grant editors (credentials, public registries) show the syntax in hints and a cheat sheet
-  and summarise each stored grant in plain English. Grants that migration 5 narrowed or
+  and summarise each stored grant in plain English. Grants of 0.5.0 that were narrowed or
   deactivated are marked "needs attention" and can be marked reviewed, replaced or removed.
 
 ## Compatibility
