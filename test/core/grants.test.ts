@@ -183,11 +183,31 @@ describe("isAllowed", () => {
     expect(isAllowed([], "npm", "@acme/sdk", "1.0.0", ADAPTERS.npm)).toBe(false);
     expect(
       isAllowed(
-        [{ eco: "npm", package: "*", versions: "*" }],
+        [{ eco: "npm", package: "*", versions: ">=0.0.0" }],
         "npm",
         "x",
         "not a version",
         ADAPTERS.npm,
+      ),
+    ).toBe(false);
+    // `*` covers every version text, as in 0.5.0, even one the validator refuses today
+    // (Composer accepts lower-case labels only).
+    expect(
+      isAllowed(
+        [{ eco: "composer", package: "*", versions: "*" }],
+        "composer",
+        "acme/x",
+        "1.2.0-RC3",
+        ADAPTERS.composer,
+      ),
+    ).toBe(true);
+    expect(
+      isAllowed(
+        [{ eco: "composer", package: "*", versions: ">=1.0.0 @pre" }],
+        "composer",
+        "acme/x",
+        "1.2.0-RC3",
+        ADAPTERS.composer,
       ),
     ).toBe(false);
     // A stored value that does not parse (damaged data) opens nothing.

@@ -879,7 +879,7 @@ describe("matchesGrantVersions: invalid candidates", () => {
     "\u0000",
   ];
 
-  it("never match and never throw", () => {
+  it("never match and never throw, except `*`, which covers every version text as in 0.5.0", () => {
     for (const eco of ECOS) {
       for (const expression of expressions) {
         const value = parseGrantVersions(expression, ADAPTERS[eco]);
@@ -887,7 +887,9 @@ describe("matchesGrantVersions: invalid candidates", () => {
         for (const candidate of candidates) {
           if (ADAPTERS[eco].validateVersion(candidate)) continue;
           expect(() => matchesGrantVersions(value.value, candidate, ADAPTERS[eco])).not.toThrow();
-          expect(matchesGrantVersions(value.value, candidate, ADAPTERS[eco])).toBe(false);
+          expect(matchesGrantVersions(value.value, candidate, ADAPTERS[eco])).toBe(
+            expression === "*",
+          );
         }
       }
     }

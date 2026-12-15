@@ -861,6 +861,9 @@ ecosystem (5.1.5).
   target the ecosystem cannot determine (some Maven qualifiers, 5.1.5) is rejected.
 - **Unknown target.** A prerelease whose target cannot be determined matches only `*` and exact
   clauses, in every ecosystem.
+- **Versions the ecosystem does not accept.** `*` matches every version text, as in Worker
+  0.5.0, including one that the ecosystem's version rules (5.2) refuse today (a version stored
+  by an older release, say). Every other clause matches only valid versions of the ecosystem.
 
 #### 5.1.3 Examples
 

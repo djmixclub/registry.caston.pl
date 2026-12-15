@@ -668,8 +668,11 @@ export function matchesGrantVersions(
   version: string,
   scheme: GrantVersionScheme,
 ): boolean {
-  if (!scheme.validateVersion(version)) return false;
+  // `*` matches every version text, as it did in 0.5.0 (where it never reached `satisfies`): a
+  // stored version that today's validator would refuse stays covered. Every other clause needs a
+  // version that is valid in the ecosystem.
   if (value.kind === "all") return true;
+  if (!scheme.validateVersion(version)) return false;
   return value.clauses.some((clause) => matchesClause(clause, version, scheme));
 }
 
