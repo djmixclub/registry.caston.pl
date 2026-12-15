@@ -206,13 +206,13 @@ export async function settlePackage(
       }
 
       if (manifests.length > 0) {
-        // A removal in an earlier round may have taken the entry of a newer publish; never
-        // restore it with an earlier time than it had.
-        const time = rfc3339(now);
-        const updated = floor !== undefined && floor > time ? floor : time;
+        // A removal in an earlier round may have taken the entry of a newer publish; the entry
+        // is never restored with an earlier time than it had, even when another request put
+        // an identical one back in between.
         wrote = true;
-        await addPackageToMeta(env, eco, name, packageMetaEntry(adapter, manifests, updated), {
+        await addPackageToMeta(env, eco, name, packageMetaEntry(adapter, manifests, rfc3339(now)), {
           touch: options.touch,
+          ...(floor === undefined ? {} : { notBefore: floor }),
         });
       } else if (keys.length === 0) {
         wrote = true;

@@ -670,21 +670,28 @@ export async function readPackagesMeta(env: StorageEnv): Promise<PackagesMeta> {
  * `updated`, the stored entry is kept (nothing is written); otherwise the entry is set with the
  * later of the stored and the new `updated` (RFC 3339 in UTC with a fixed layout, so strings
  * compare as instants), so overlapping rebuilds never move it backwards.
+ *
+ * `notBefore` (RFC 3339) is a floor for the stored `updated`, for a caller that removed a newer
+ * entry earlier and puts the package back: it is enforced even when the rest of the entry
+ * matches (the stored entry is kept only when its `updated` is already at or after the floor)
+ * and when there is no stored entry.
  */
 export function addPackageToMeta(
   env: StorageEnv,
   eco: Eco,
   name: string,
   entry: PackageMetaEntry,
-  options: { touch?: boolean } = {},
+  options: { touch?: boolean; notBefore?: string } = {},
 ): Promise<PackagesMeta> {
+  const floor = options.notBefore;
   return updateMeta(env, (meta) => {
     const next = toMetaEntry(entry);
+    if (floor !== undefined && next.updated < floor) next.updated = floor;
     const current = meta[eco][name];
     if (options.touch !== undefined && current !== undefined) {
       const same =
         JSON.stringify({ ...current, updated: "" }) === JSON.stringify({ ...next, updated: "" });
-      if (same && !options.touch) return;
+      if (same && !options.touch && (floor === undefined || current.updated >= floor)) return;
       if (current.updated > next.updated) next.updated = current.updated;
     }
     meta[eco][name] = next;

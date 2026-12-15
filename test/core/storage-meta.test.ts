@@ -244,6 +244,51 @@ describe("packages meta", () => {
     expect((await readPackagesMeta(env)).composer).toEqual({ "acme/cli": entry });
   });
 
+  describe("notBefore", () => {
+    const floor = "2026-12-01T00:00:00Z";
+    const older = { ...entry, updated: "2026-11-01T00:00:00Z" };
+    const stored = async () => (await readPackagesMeta(env)).composer["acme/sdk"];
+
+    it("raises an identical older entry even without touch", async () => {
+      await addPackageToMeta(env, "composer", "acme/sdk", older);
+      await addPackageToMeta(env, "composer", "acme/sdk", older, {
+        touch: false,
+        notBefore: floor,
+      });
+      expect(await stored()).toEqual({ ...older, updated: floor });
+    });
+
+    it("writes nothing when the identical entry is already at or after the floor", async () => {
+      const newer = { ...entry, updated: "2026-12-05T00:00:00Z" };
+      await addPackageToMeta(env, "composer", "acme/sdk", newer);
+      const before = await env.R2_BUCKET.get(PACKAGES_META_KEY);
+      await addPackageToMeta(env, "composer", "acme/sdk", older, {
+        touch: false,
+        notBefore: floor,
+      });
+      const after = await env.R2_BUCKET.get(PACKAGES_META_KEY);
+      expect(after?.etag).toBe(before?.etag);
+      expect(await stored()).toEqual(newer);
+    });
+
+    it("applies the floor to a package without an entry", async () => {
+      await addPackageToMeta(env, "composer", "acme/sdk", older, {
+        touch: false,
+        notBefore: floor,
+      });
+      expect(await stored()).toEqual({ ...older, updated: floor });
+    });
+
+    it("keeps a later `updated` of the stored or the new entry", async () => {
+      const newer = { ...entry, updated: "2026-12-05T00:00:00Z" };
+      await addPackageToMeta(env, "composer", "acme/sdk", { ...newer, versions: 9 });
+      await addPackageToMeta(env, "composer", "acme/sdk", older, { touch: true, notBefore: floor });
+      expect(await stored()).toEqual({ ...older, updated: newer.updated });
+      await addPackageToMeta(env, "composer", "acme/sdk", newer, { touch: true, notBefore: floor });
+      expect((await stored())?.updated).toBe(newer.updated);
+    });
+  });
+
   it("drops malformed entries and unknown ecosystems", async () => {
     await env.R2_BUCKET.put(
       PACKAGES_META_KEY,

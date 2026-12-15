@@ -9,7 +9,9 @@ import { REPAIR_CURSOR_KEY, repairPackages, settlePackage } from "../../src/core
 import {
   encodePackageName,
   fileKey,
+  addPackageToMeta,
   manifestKey,
+  packageMetaEntry,
   readDepsGraph,
   readIndex,
   readManifest,
@@ -375,6 +377,29 @@ describe("settlePackage", () => {
     await expect(run).rejects.toThrow("list down");
     expect(markerPuts).toBe(1);
     expect(await markerKeys()).toEqual([]);
+  });
+
+  it("keeps the time of a removed entry when an older reindex recreates it unchanged", async () => {
+    const name = unique();
+    const first = manifestOf(name, "1.0.0");
+    const entryAt = (updated: string) => packageMetaEntry(adapter, [first], updated);
+    // The entry of a version published at T2, whose manifest the repair's listing misses.
+    await addPackageToMeta(env, "composer", name, entryAt("2026-11-02T10:00:00Z"));
+    let lists = 0;
+    const racing = hooked({
+      list: async (prefix) => {
+        if (!prefix?.startsWith(manifestPrefix(name))) return;
+        lists += 1;
+        // The verification listing of round one: the manifest has appeared and a reindex run
+        // at an older time put back an entry identical to the one that was removed.
+        if (lists !== 2) return;
+        await writeManifest(env, first);
+        await addPackageToMeta(env, "composer", name, entryAt("2026-10-01T00:00:00Z"));
+      },
+    });
+    await settlePackage(racing, adapter, name, ctx, T1, { deps: "all", touch: false });
+    expect(lists).toBe(4);
+    expect((await readPackagesMeta(env)).composer[name]).toEqual(entryAt("2026-11-02T10:00:00Z"));
   });
 
   it("keeps the original marker and adds a fresh one when the repair keeps being overtaken", async () => {
