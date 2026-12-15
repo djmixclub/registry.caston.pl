@@ -8,6 +8,76 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+### Added
+
+- One version syntax for grants in all seven ecosystems: `*`, `=1.2.3`, `1.*`, `1.2.*`,
+  intervals such as `>=1.2.0 <2.0.0`, and `||` alternatives. Stable releases are matched by
+  default; `@pre` adds the prereleases whose target version is inside a wildcard or interval,
+  `1.2.0-*` and `1.2.0-beta.*` match all prereleases of a release or one channel, and an
+  interval may have a prerelease bound (`>=2.0.0-rc.2 <3.0.0`). Native syntaxes (`^`, `~`,
+  commas, `[1.0,2.0)`, bare versions) are rejected with `400 invalid_request` that names the
+  clause and gives an example (`details`: `role`, `grant`, `clause`, `reason`, `example`).
+  Adapters gain `isPrerelease`, `prereleaseInfo` and `compareGrantVersions`. See `docs/api.md`
+  5.1 and `docs/spec.md` (Grant versions).
+- `/api/v2` for grant management: `/api/v2/credentials`, `/api/v2/credentials/<project>`,
+  `/api/v2/public-access`, `/api/v2/public-repositories` and `/api/v2/public-repositories/<id>`.
+  The shapes are those of 0.5.0 plus `migrationIssues` in every view and
+  `resolveMigrationIssues` on writes; an invalid grant rejects the whole request. The version
+  check and `X-Min-Client-Version` apply to `/api/v2` too.
+- `GET /api/v1/version` answers `apiVersions: ["v1", "v2"]`.
+- Migration issues: grants that migration 5 narrowed (still active) or could not convert
+  (inactive, taking no part in access) are kept as `migrationIssues` until an admin resolves
+  them. The panel shows a "narrowed by migration" badge and an "Inactive grants (need
+  attention)" section, a syntax cheat sheet and a plain-English summary of each grant.
+- The error codes `gone` (`410`, with `details.replacement`) and `migration_in_progress`
+  (`503`, `Retry-After: 5`): while a data migration has not finished, every request except
+  `GET /api/v1/version`, the bucket repair, the panel's sign-in and the static assets is
+  answered with it, and the hourly cleanup skips its run.
+
+### Changed
+
+- Grants are evaluated by the shared syntax in every place that checks them: indexes,
+  downloads, listings, publish, yank, delete, login approvals, public access, public
+  repositories and `include_public`. The native `satisfies` of the adapters stays for
+  dependency constraints (transitive access, "Add to public" analysis) and generic `version=`
+  selectors, and is no longer used for grants. Deleting a whole package still needs a grant
+  that is exactly `*`.
+- "Add to public" translates the dependency constraints into grants of the shared syntax,
+  shows what each proposal covers and which versions stay unreachable, and adds the selected
+  proposals after a warning (`transitive: false`, `dependency: true`); an empty selection
+  adds nothing, never a `*` grant.
+- A yank or delete approved with a login token re-checks the credential's current grants when
+  it runs; an admin still passes.
+- The transitive closure cache key includes the schema version and a hash of the transitive
+  read grants it was computed from, so a changed grant never reads another grant's closure.
+- `GET /api/v1/whoami` lists active grants only, in the shared syntax.
+
+### Removed
+
+- The credential, public-access and public-repository operations of `/api/v1` now answer
+  `410 gone` with `details.replacement` (use `/api/v2`). This is a documented exception to the
+  one-minor-release rule for the previous API version (`docs/api.md` 1.1). The secrets of a
+  credential, `whoami`, `version`, login sessions, `github/repository`, `bucket`, `publish` and
+  `packages` stay on `/api/v1`.
+
+### Requires migration
+
+- Data schema version 5: every grant of `cred:*`, `public-access` and `public-repositories`
+  is converted from the 0.5.0 syntax to the shared one, and records get `"grantSyntax": 2`.
+  The migration never widens access: a converted grant allows only versions the old one
+  allowed, including future ones. Grants that are narrowed stay active with a `migrationIssues`
+  entry; grants without a safe equivalent become inactive and are listed for an admin. It runs
+  in batches (100 keys a page, 200 records per request, progress in `migrate:5:cursor`) and
+  can be interrupted; until it finishes the Worker answers `503 migration_in_progress`. It
+  writes each credential record once plus a few keys, so on the free plan (1,000 KV writes a
+  day) a large namespace can take several days. Values without the marker are translated when
+  read, so restoring 0.5.0 records later is safe (delete `schema_version` to run the migration
+  again).
+- **Back up the `cred:` keys, `public-access`, `public-repositories` and `schema_version`
+  before upgrading, and do not serve traffic with 0.5 and 0.6 Workers at the same time.** An
+  older Worker cannot read converted records: roll back only by restoring that backup. See
+  `docs/deployment.md` (Upgrading to 0.6.0).
+
 ## [0.5.0] - 2026-11-30
 
 ### Added
