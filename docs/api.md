@@ -1119,9 +1119,8 @@ modify `putUrl`. The signature covers both headers, so R2 rejects any other cont
 Errors: `400 invalid_request` (validation, name or version mismatch with `manifest`, `append`
 for an ecosystem other than generic; a composer, npm or generic name containing `_` whose
 storage keys already hold another package's manifests, 1.3, without naming the other package),
-`403 forbidden` (no `publish` grant covering the name and
-version), `409 version_exists`, `409 version_closed`, `409 file_exists`,
-`413 payload_too_large`.
+`403 forbidden` (no `publish` grant covering the name and version), `409 version_exists`,
+`409 version_closed`, `409 file_exists`, `413 payload_too_large`.
 
 A pending `init` reserves neither the version nor the file names: two uploads of the same
 version may coexist, and `commit` checks the rules again (6.5). Uncommitted uploads are deleted

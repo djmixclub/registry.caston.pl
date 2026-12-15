@@ -18,11 +18,6 @@ out breaking changes and changes that require a data migration in their own sect
   `sreg login --unyank`) whose token allows only the listed unyanks; a yank token does not allow
   an unyank, nor the other way round. Existing credentials need no migration.
 
-### Changed
-
-- Reindex reads each manifest once instead of listing and checking them first; the ownership
-  check runs on the rebuild's own snapshot.
-
 ### Fixed
 
 - npm names with `_` can share R2 keys (`@a__b/c` and `@a/b__c` both encode to `@a__b__c`).
