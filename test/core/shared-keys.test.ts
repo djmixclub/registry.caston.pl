@@ -1,9 +1,11 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getAdapter } from "../../src/adapters/index";
 import type { Manifest } from "../../src/adapters/types";
 import { deletePackage, deleteVersion, reindex, yank } from "../../src/core/admin";
 import { ValidationError } from "../../src/core/errors";
 import { commit, init } from "../../src/core/publish";
+import { repairPackages, settlePackage } from "../../src/core/settle";
 import {
   fileKey,
   manifestKey,
@@ -69,6 +71,10 @@ async function served(name: string): Promise<string[] | number> {
   const body = await res.json<{ versions: Record<string, unknown> }>();
   return Object.keys(body.versions).sort();
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("a package settled while another one shares its keys", () => {
   it("(a) keeps its packument current: a yank and a new version take effect", async () => {
@@ -150,5 +156,26 @@ describe("deletePackage with keys shared with another package", () => {
     const meta = await readPackagesMeta(env);
     expect(Object.keys(meta.npm)).toContain(b);
     expect(Object.keys(meta.npm)).not.toContain(a);
+  });
+});
+
+describe("a delete that fails before removing anything", () => {
+  it("(e) leaves `updated` unchanged after the repair", async () => {
+    const adapter = getAdapter(env, "npm");
+    if (adapter === null) throw new Error("npm adapter");
+    const name = "@x5/pkg";
+    await seed(name, "1.0.0");
+    await seed(name, "2.0.0");
+    await settlePackage(env, adapter, name, { publicUrl: BASE }, T0, { deps: "all", touch: true });
+    const updated = async () => (await readPackagesMeta(env)).npm[name]?.updated;
+    expect(await updated()).toBe("2026-11-01T10:00:00Z");
+
+    const del = vi.spyOn(env.R2_BUCKET, "delete").mockRejectedValue(new Error("boom"));
+    await expect(deleteVersion(env, "npm", name, "1.0.0", T1, BASE)).rejects.toThrow("boom");
+    del.mockRestore();
+
+    expect(await repairPackages(env, T2)).toBeGreaterThan(0);
+    expect(await env.R2_BUCKET.head(manifestKey("npm", name, "1.0.0"))).not.toBeNull();
+    expect(await updated()).toBe("2026-11-01T10:00:00Z");
   });
 });

@@ -116,7 +116,11 @@ function indexKeysOf(adapter: Adapter, name: string, m: Manifest, publicUrl: str
   return adapter.buildIndex(name, [m], { publicUrl }).map((f) => f.key);
 }
 
-/** Leaves a fresh repair marker; failing to is ignored, the caller reports its own error. */
+/**
+ * Leaves a fresh repair marker after deleting the objects failed; failing to is ignored, the
+ * caller reports its own error. The marker has no time: if nothing was deleted nothing changed,
+ * and if some objects were, the rebuilt entry differs anyway, so `updated` moves without a floor.
+ */
 async function markBestEffort(
   env: PackageAdminEnv,
   eco: Eco,
@@ -126,9 +130,7 @@ async function markBestEffort(
   now: Date,
 ): Promise<void> {
   try {
-    await writeRepairMarker(env, eco, name, publicUrl, indexKeys, now, {
-      updated: rfc3339(now),
-    });
+    await writeRepairMarker(env, eco, name, publicUrl, indexKeys, now);
   } catch {
     // Best effort.
   }
@@ -230,10 +232,10 @@ export async function deleteVersion(
   // that dies mid-request; the hourly repair may consume it while this request still runs, so
   // a failure leaves a fresh marker as well (duplicates are harmless).
   const indexKeys = indexKeysOf(adapter, name, manifest, publicUrl);
-  // The request moves `updated` of the meta entry, so the marker carries that time.
-  const markerKey = await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now, {
-    updated: rfc3339(now),
-  });
+  // No time in the marker: this one precedes the destructive step, and a delete that fails
+  // before removing anything changes nothing. Once objects are gone the rebuilt entry differs
+  // and `updated` moves anyway; the marker settlePackage writes carries the time.
+  const markerKey = await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now);
   try {
     await deleteVersionObjects(env, adapter.eco, name, version);
   } catch (err) {
@@ -270,12 +272,11 @@ export async function deletePackage(
   const listed = Object.hasOwn((await readPackagesMeta(env))[adapter.eco], name);
   if (manifests.length === 0 && !listed) throw notFound("Package not found.");
   const indexKeys = manifests.flatMap((m) => indexKeysOf(adapter, name, m, publicUrl));
-  // As in deleteVersion: the marker precedes the destructive step, and a failure adds one.
+  // As in deleteVersion: the marker precedes the destructive step (without a time), and a
+  // failure adds one.
   const markerKey =
     manifests.length > 0
-      ? await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now, {
-          updated: rfc3339(now),
-        })
+      ? await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now)
       : undefined;
   try {
     for (const m of manifests) await deleteVersionObjects(env, adapter.eco, name, m.version);
