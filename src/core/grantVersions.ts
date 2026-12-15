@@ -452,7 +452,8 @@ function compileClause(clause: GrantVersionClause, scheme: GrantVersionScheme): 
 
 /**
  * Parses a grant `versions` expression for the ecosystem of `scheme`. Blank input means `*`.
- * Returns the model or the first error.
+ * Returns the model or the first error. The limits apply to the input and to its canonical text
+ * (`formatGrantVersions` of the result), so an accepted expression is stored and read back as is.
  */
 export function parseGrantVersions(text: string, scheme: GrantVersionScheme): ParseResult {
   const wholeError = (reason: string): ParseResult => ({
@@ -487,7 +488,21 @@ export function parseGrantVersions(text: string, scheme: GrantVersionScheme): Pa
     compiledClauses.set(parsed.clause, compileClause(parsed.clause, scheme));
     clauses.push(parsed.clause);
   }
-  return { ok: true, value: { kind: "anyOf", clauses } };
+  const value: GrantVersions = { kind: "anyOf", clauses };
+  // The canonical text is what is stored and read back, so it must pass the limits too.
+  const canonical = formatGrantVersions(value).length;
+  if (canonical > MAX_GRANT_VERSIONS_LENGTH) {
+    return {
+      ok: false,
+      error: {
+        clause: null,
+        clauseText: null,
+        reason: `the expression is longer than ${MAX_GRANT_VERSIONS_LENGTH} characters once written canonically (${canonical})`,
+        example: "1.2.* || 1.5.*",
+      },
+    };
+  }
+  return { ok: true, value };
 }
 
 function formatInterval(clause: Extract<GrantVersionClause, { kind: "interval" }>): string {

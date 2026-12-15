@@ -815,8 +815,9 @@ Lexical rules:
   stable version of the ecosystem: three parts for composer, npm, cargo, generic and swift,
   one to four for nuget, any number for maven) and `C` a channel name (`[A-Za-z][0-9A-Za-z-]*`)
   that is a prerelease channel of the ecosystem (5.1.5).
-- An expression is at most 1024 characters and 64 clauses. A single invalid clause makes the
-  whole expression invalid.
+- An expression is at most 1024 characters and 64 clauses, as written and also once written
+  canonically (the canonical text is what is stored, and `||` is written with spaces around it).
+  A single invalid clause makes the whole expression invalid.
 - Everything not listed here is invalid, in particular a bare version (`1.2`, `1.2.3`), the
   `x` aliases, `^`, `~`, `~>`, `!=`, `==`, `<>`, commas, parentheses and brackets, `&&`,
   `@stable`, `@only-pre` and every other `@word`.
@@ -976,35 +977,36 @@ request the message is prefixed with the role and the grant, for example
 `` `read` grant 2 (`npm:@acme/sdk`): Grant `versions` is invalid: clause 1 `^1.2`: … ``, and
 the error body carries `details` (`role`, `grant`, `clause`, `reason`, `example`; section 4).
 
-| Input                                            | Reason                                                        | Example                            |
-| ------------------------------------------------ | ------------------------------------------------------------- | ---------------------------------- |
-| `1.2`                                            | a partial version needs `.*` or an operator                   | `1.2.*`                            |
-| `1.2.3`                                          | an exact version needs `=`                                    | `=1.2.3`                           |
-| `1.x`, `1.2.x`, `x`                              | `x` is not a wildcard; use `*`                                | `1.*`, `1.2.*`, `*`                |
-| `1.2.3.*`                                        | wildcards cover a major or a minor line only                  | `1.2.*`                            |
-| `^1.2`, `~1.2`, `~>1.2`                          | native `^`/`~` ranges are not supported                       | `>=1.2.0 <2.0.0`, `>=1.2.0 <1.3.0` |
-| `>=1.0.0, <2.0.0`                                | separate comparators with a space, not a comma                | `>=1.0.0 <2.0.0`                   |
-| `[1.0,2.0)`                                      | native interval notation is not supported                     | `>=1.0 <2.0`                       |
-| `>=2.0.0 <1.0.0`                                 | the lower bound is above the upper bound                      | `>=1.0.0 <2.0.0`                   |
-| `>=1.0.0 >=2.0.0`                                | more than one lower bound                                     | `>=1.0.0 <2.0.0`                   |
-| `<1 <2`                                          | more than one upper bound                                     | `>=1.0.0 <2.0.0`                   |
-| `1.2.* \|\|`                                     | empty clause                                                  | `1.2.* \|\| 1.5.*`                 |
-| `* \|\| 1.2.*`                                   | `*` must stand alone                                          | `*`                                |
-| `=1.2.0 @pre`                                    | `@pre` cannot follow an exact version                         | `=1.2.0`                           |
-| `1.2.* @pre @pre`                                | `@pre` given twice                                            | `1.2.* @pre`                       |
-| `1.2.0-beta*`                                    | a channel wildcard needs a dot before `*`                     | `1.2.0-beta.*`                     |
-| `1.2.*-beta.*`                                   | wildcards cannot be combined                                  | `1.2.0-beta.*`                     |
-| `1.2.0-* @pre`                                   | `@pre` cannot follow a prerelease pattern                     | `1.2.0-*`                          |
-| `>=1.2.0-beta.1 <2.0.0 @pre`                     | `@pre` cannot be combined with a prerelease bound             | `>=1.2.0-beta.1 <2.0.0`            |
-| `>= 1.2.0`                                       | write the operator next to the version                        | `>=1.2.0`                          |
-| `@pre`, `@pre 1.2.*`                             | `@pre` must follow a wildcard or a range                      | `1.2.* @pre`                       |
-| `@stable`, `@foo`                                | unknown modifier `@stable`                                    | `1.2.* @pre`                       |
-| `!=1.0.0`, `==1.0.0`, `<>1.0.0`                  | unsupported operator                                          | `=1.0.0`                           |
-| `1 \| 2`                                         | use `\|\|` between alternatives                               | `1.* \|\| 2.*`                     |
-| a version that is not valid in the ecosystem     | `<version>` is not a valid `<eco>` version                    | an example for the ecosystem       |
-| a prerelease bound without a recognisable target | the prerelease `<version>` has no recognizable target version | `=<version>`                       |
-| a channel that is not one of the ecosystem       | `<channel>` is not a prerelease channel of `<eco>`            | an example for the ecosystem       |
-| more than 1024 characters or 64 clauses          | expression too long, or too many clauses                      | none                               |
+| Input                                              | Reason                                                                 | Example                            |
+| -------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------- |
+| `1.2`                                              | a partial version needs `.*` or an operator                            | `1.2.*`                            |
+| `1.2.3`                                            | an exact version needs `=`                                             | `=1.2.3`                           |
+| `1.x`, `1.2.x`, `x`                                | `x` is not a wildcard; use `*`                                         | `1.*`, `1.2.*`, `*`                |
+| `1.2.3.*`                                          | wildcards cover a major or a minor line only                           | `1.2.*`                            |
+| `^1.2`, `~1.2`, `~>1.2`                            | native `^`/`~` ranges are not supported                                | `>=1.2.0 <2.0.0`, `>=1.2.0 <1.3.0` |
+| `>=1.0.0, <2.0.0`                                  | separate comparators with a space, not a comma                         | `>=1.0.0 <2.0.0`                   |
+| `[1.0,2.0)`                                        | native interval notation is not supported                              | `>=1.0 <2.0`                       |
+| `>=2.0.0 <1.0.0`                                   | the lower bound is above the upper bound                               | `>=1.0.0 <2.0.0`                   |
+| `>=1.0.0 >=2.0.0`                                  | more than one lower bound                                              | `>=1.0.0 <2.0.0`                   |
+| `<1 <2`                                            | more than one upper bound                                              | `>=1.0.0 <2.0.0`                   |
+| `1.2.* \|\|`                                       | empty clause                                                           | `1.2.* \|\| 1.5.*`                 |
+| `* \|\| 1.2.*`                                     | `*` must stand alone                                                   | `*`                                |
+| `=1.2.0 @pre`                                      | `@pre` cannot follow an exact version                                  | `=1.2.0`                           |
+| `1.2.* @pre @pre`                                  | `@pre` given twice                                                     | `1.2.* @pre`                       |
+| `1.2.0-beta*`                                      | a channel wildcard needs a dot before `*`                              | `1.2.0-beta.*`                     |
+| `1.2.*-beta.*`                                     | wildcards cannot be combined                                           | `1.2.0-beta.*`                     |
+| `1.2.0-* @pre`                                     | `@pre` cannot follow a prerelease pattern                              | `1.2.0-*`                          |
+| `>=1.2.0-beta.1 <2.0.0 @pre`                       | `@pre` cannot be combined with a prerelease bound                      | `>=1.2.0-beta.1 <2.0.0`            |
+| `>= 1.2.0`                                         | write the operator next to the version                                 | `>=1.2.0`                          |
+| `@pre`, `@pre 1.2.*`                               | `@pre` must follow a wildcard or a range                               | `1.2.* @pre`                       |
+| `@stable`, `@foo`                                  | unknown modifier `@stable`                                             | `1.2.* @pre`                       |
+| `!=1.0.0`, `==1.0.0`, `<>1.0.0`                    | unsupported operator                                                   | `=1.0.0`                           |
+| `1 \| 2`                                           | use `\|\|` between alternatives                                        | `1.* \|\| 2.*`                     |
+| a version that is not valid in the ecosystem       | `<version>` is not a valid `<eco>` version                             | an example for the ecosystem       |
+| a prerelease bound without a recognisable target   | the prerelease `<version>` has no recognizable target version          | `=<version>`                       |
+| a channel that is not one of the ecosystem         | `<channel>` is not a prerelease channel of `<eco>`                     | an example for the ecosystem       |
+| more than 1024 characters or 64 clauses            | expression too long, or too many clauses                               | none                               |
+| more than 1024 characters once written canonically | the expression is longer than 1024 characters once written canonically | `1.2.* \|\| 1.5.*`                 |
 
 The reasons are meant for people and may be reworded; the clause number and the `details`
 fields are stable.

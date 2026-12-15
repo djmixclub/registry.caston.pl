@@ -224,7 +224,7 @@ Native syntaxes (`^`, `~`, commas, `[1.0,2.0)`), bare versions (`1.2`, `1.2.3`),
 - The old text is never read with the new grammar, even when it looks identical (npm `1.2.*` is translated from the npm parse). A literal `*` or an empty value stays `*`. A native "every stable version" (npm `x`, `>=0`, NuGet `*`) never becomes the literal `*` (that would let a `delete` grant remove whole packages): it becomes `>=0.0.0` (NuGet `*-*`: `>=0.0.0 @pre`).
 - Every alternative (`||`, `|`, each restriction of a Maven union) is translated separately; if any is unsupported the whole grant is. Alternatives that match nothing are dropped (all dropped: unsupported); duplicates are removed; the status is the worst of the alternatives.
 - A constraint that did not parse in 0.5.0 matched nothing, so it becomes an inactive grant ("did not parse in 0.5.0 and matched no version").
-- The result must parse with the new grammar for that ecosystem (and stay within 1024 characters and 64 clauses), otherwise the grant is unsupported.
+- The result must parse with the new grammar for that ecosystem (and stay within 1024 characters and 64 clauses, canonical text included), otherwise the grant is unsupported.
 
 | Ecosystem | 0.5.0 constraint        | 0.6.0 grant                                 | Status                                                                 |
 | --------- | ----------------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
