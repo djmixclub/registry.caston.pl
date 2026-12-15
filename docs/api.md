@@ -66,8 +66,8 @@ The Worker matches paths on the raw (still percent-encoded) path and decodes eac
 separately, so `%2F` inside `<name>` never splits the segment.
 
 R2 keys encode `/` in a name as `__`, so a name taken from a path can reach the stored
-manifests of another package (an alias: the generic `acme__x` reaches those of `acme/x`, and the
-npm names `@a__b/c` and `@a/b__c` reach each other's). The endpoints that read or change a package
+manifests of another package (an alias: the generic `acme__x` reaches those of `acme/x`). The
+endpoints that read or change a package
 check that the stored manifest names the requested package (in its stored form, and the
 version) and answer `404 not_found` for an alias, before they change anything.
 
@@ -1150,10 +1150,10 @@ Request:
 The Worker runs `head()` on every staged file and compares it with the declaration, checks
 immutability again (for an upload with `append: true`, the rules of 6.4.1), writes the version
 manifest (an append adds its entries to `files` with a conditional write, retried on conflict),
-copies the files to their final keys (computing the adapter's extra digests on the way, see
-below), records its result as pending, writes the computed digests into the manifest, rebuilds
-the package index (and npm dist-tags), records the result as settled, and deletes the staged
-files. When the copy fails, the commit deletes its manifest again (an append removes its file
+copies the files to their final keys, deleting each staged file once copied (computing the
+adapter's extra digests on the way, see below), records its result as pending, writes the
+computed digests into the manifest, rebuilds the package index (and npm dist-tags) and records
+the result as settled. When the copy fails, the commit deletes its manifest again (an append removes its file
 entries again) and rebuilds the package, because other requests may have indexed the provisional
 manifest in the meantime.
 
