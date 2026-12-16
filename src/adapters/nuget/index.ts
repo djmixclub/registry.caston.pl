@@ -10,6 +10,7 @@
  * casing) is kept in `native.id` and served in the registration and search responses.
  */
 
+import { nugetLegacyHazard, translateNuGetLegacy } from "./legacy";
 import { ValidationError } from "../../core/errors";
 import { fileKey, indexKey } from "../../core/storage";
 import {
@@ -35,6 +36,7 @@ import {
   isValidNuGetRange,
   isValidNuGetVersion,
   normalizeNuGetVersion,
+  nugetPrereleaseInfo,
   satisfiesNuGetRange,
 } from "./version";
 
@@ -813,5 +815,10 @@ export const nugetAdapter: Adapter = {
   validateRange: isValidNuGetRange,
   validateVersion: isValidNuGetVersion,
   compareVersions: compareNuGetVersions,
+  isPrerelease: isNuGetPrerelease,
+  prereleaseInfo: nugetPrereleaseInfo,
+  compareGrantVersions: compareNuGetVersions,
+  translateLegacyVersions: translateNuGetLegacy,
+  legacyHazard: nugetLegacyHazard,
   dependencies,
 };

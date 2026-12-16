@@ -15,10 +15,10 @@ let reader: string;
 let publisher: string;
 
 const GRANTS = [
-  { eco: "cargo", package: "acme-open", versions: "^1" },
+  { eco: "cargo", package: "acme-open", versions: "1.*" },
   { eco: "maven", package: "com.acme:open" },
-  { eco: "generic", package: "acme/tool", versions: "^1" },
-  { eco: "composer", package: "acme/*", versions: "^1" },
+  { eco: "generic", package: "acme/tool", versions: "1.*" },
+  { eco: "composer", package: "acme/*", versions: "1.*" },
   { eco: "npm", package: "@acme/open" },
   { eco: "swift", package: "acme.open" },
   { eco: "nuget", package: "Acme.Open" },
@@ -82,7 +82,7 @@ beforeAll(async () => {
   admin = await credential("public-mode-admin", "admin");
   reader = await credential("public-mode-reader", "read", [
     { eco: "cargo", package: "acme-*", versions: "*" },
-    { eco: "composer", package: "acme/*", versions: "^1" },
+    { eco: "composer", package: "acme/*", versions: "1.*" },
   ]);
   const ci = await credential("public-mode-ci", "publish", [
     { eco: "cargo", package: "acme-*", versions: "*" },

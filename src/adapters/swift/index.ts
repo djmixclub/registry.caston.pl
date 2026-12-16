@@ -19,9 +19,17 @@
  * served from their R2 objects (inline archive routes).
  */
 
+import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
 import { sha256HexToBase64 } from "../../core/presign";
-import { isValidRange, parseVersion, satisfies } from "../../core/semver";
+import {
+  compareVersions as compareSemver,
+  isPrerelease,
+  isValidRange,
+  parseVersion,
+  prereleaseInfo,
+  satisfies,
+} from "../../core/semver";
 import { compareVersionStrings, fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
@@ -812,5 +820,13 @@ export const swiftAdapter: Adapter = {
   validateRange: (constraint) => isValidRange(constraint, "npm"),
   validateVersion: validateSwiftVersion,
   compareVersions: compareVersionStrings,
+  isPrerelease,
+  prereleaseInfo,
+  compareGrantVersions: (a, b) => compareSemver(a, b),
+  translateLegacyVersions: (constraint) =>
+    translateSemverRange(constraint, "npm", {
+      eco: "swift",
+      validateVersion: validateSwiftVersion,
+    }),
   dependencies,
 };

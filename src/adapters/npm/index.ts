@@ -4,6 +4,7 @@
  * single versions, tarballs, `ping` and `whoami`, and renders the `.npmrc` snippets.
  */
 
+import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
 import { sha256HexToBase64 } from "../../core/presign";
 import {
@@ -11,6 +12,7 @@ import {
   isPrerelease,
   isValidRange,
   parseVersion,
+  prereleaseInfo,
   satisfies,
 } from "../../core/semver";
 import { encodePackageName, fileKey, indexKey } from "../../core/storage";
@@ -553,5 +555,10 @@ export const npmAdapter: Adapter = {
   validateRange: (constraint) => isValidRange(constraint, "npm"),
   validateVersion: validateNpmVersion,
   compareVersions: (a, b) => compareVersions(a, b),
+  isPrerelease,
+  prereleaseInfo,
+  compareGrantVersions: (a, b) => compareVersions(a, b),
+  translateLegacyVersions: (constraint) =>
+    translateSemverRange(constraint, "npm", { eco: "npm", validateVersion: validateNpmVersion }),
   dependencies,
 };

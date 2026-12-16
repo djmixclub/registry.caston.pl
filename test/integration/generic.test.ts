@@ -113,7 +113,7 @@ beforeAll(async () => {
     { eco: "generic", package: "acme/*", versions: "*" },
   ]);
   narrow = await credential("generic-narrow", "read", [
-    { eco: "generic", package: "acme/plugin-foo", versions: "^1.0" },
+    { eco: "generic", package: "acme/plugin-foo", versions: "1.*" },
   ]);
 
   const first = await publish(

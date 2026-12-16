@@ -34,7 +34,7 @@ beforeAll(async () => {
     { eco: "composer", package: "acme/*", versions: "*" },
   ]);
   reader = await credential("shop-frontend", "read", [
-    { eco: "composer", package: "acme/sdk", versions: "^1.0" },
+    { eco: "composer", package: "acme/sdk", versions: "1.*" },
   ]);
   for (const [name, version] of [
     ["acme/sdk", "1.0.0"],

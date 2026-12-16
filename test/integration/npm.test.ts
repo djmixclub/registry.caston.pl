@@ -70,7 +70,7 @@ beforeAll(async () => {
   admin = await credential("npm-admin", "admin");
   ci = await credential("npm-ci", "publish", [{ eco: "npm", package: "@acme/*", versions: "*" }]);
   reader = await credential("npm-reader", "read", [
-    { eco: "npm", package: "@acme/sdk", versions: "^2.0" },
+    { eco: "npm", package: "@acme/sdk", versions: "2.*" },
   ]);
   const versions: [string, string, Record<string, unknown>][] = [
     ["@acme/sdk", "1.0.0", {}],
