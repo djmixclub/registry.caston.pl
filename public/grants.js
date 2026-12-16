@@ -113,40 +113,46 @@ if (typeof document !== "undefined") {
         : [];
     }
 
-    function rowsOf(fieldset) {
-      return Array.prototype.map
-        .call(fieldset.querySelectorAll("[data-grant-row]"), function (row) {
-          const field = function (name) {
-            return row.querySelector('[data-field="' + name + '"]');
-          };
-          return {
-            eco: field("eco").value,
-            package: field("package").value.trim(),
-            versions: field("versions").value.trim() || "*",
-            transitive: field("transitive").checked,
-            dependency: field("dependency") ? field("dependency").checked : false,
-          };
-        })
-        .filter(function (grant) {
-          return grant.package !== "";
-        });
-    }
-
-    // What identifies a stored grant for its note: ecosystem, package and versions.
-    function noteKey(eco, source, versions) {
-      const field = source.querySelector ? source.querySelector('[data-field="package"]') : null;
-      const name = field ? field.value : source.package;
-      return eco + "\n" + String(name).trim() + "\n" + String(versions).trim();
-    }
-
     // The ecosystem a row was rendered with (a select has no `defaultValue`).
     function savedEco(select) {
-      const options = select.options;
-      if (!options) return String(select.defaultValue || "");
-      for (const option of options) {
+      for (const option of select.options) {
         if (option.defaultSelected) return option.value;
       }
-      return options.length > 0 ? options[0].value : "";
+      return select.options[0]?.value ?? "";
+    }
+
+    function rowGrant(row, saved) {
+      const eco = row.querySelector('[data-field="eco"]');
+      const pkg = row.querySelector('[data-field="package"]');
+      const versions = row.querySelector('[data-field="versions"]');
+      const transitive = row.querySelector('[data-field="transitive"]');
+      const dependency = row.querySelector('[data-field="dependency"]');
+      return {
+        eco: saved ? savedEco(eco) : eco.value,
+        package: (saved ? pkg.defaultValue : pkg.value).trim(),
+        versions: (saved ? versions.defaultValue : versions.value).trim(),
+        transitive: saved ? transitive.defaultChecked : transitive.checked,
+        dependency: (saved ? dependency?.defaultChecked : dependency?.checked) === true,
+      };
+    }
+
+    function rowsOf(fieldset) {
+      return Array.from(fieldset.querySelectorAll("[data-grant-row]"), function (row) {
+        return rowGrant(row, false);
+      }).filter(function (grant) {
+        return grant.package !== "";
+      });
+    }
+
+    // The migration badge belongs to the whole grant, including both flags.
+    function noteKey(grant) {
+      return JSON.stringify([
+        grant.eco,
+        grant.package,
+        grant.versions,
+        grant.transitive,
+        grant.dependency === true,
+      ]);
     }
 
     // Replaces the rows with one per grant, built from the page's row template.
@@ -154,21 +160,15 @@ if (typeof document !== "undefined") {
       const template = document.getElementById("grant-row");
       const rows = fieldset.querySelector("[data-grant-rows]");
       if (!template || !rows) return;
-      // The notes of the rows whose versions are as saved (the summary, the migration badge
-      // and its button) stay with those rows when the rows are rebuilt; an edited row's note
-      // describes something else.
-      const notes = {};
-      Array.prototype.forEach.call(fieldset.querySelectorAll("[data-grant-row]"), function (old) {
+      // A note follows its saved grant when the rows are rebuilt.
+      const notes = new Map();
+      fieldset.querySelectorAll("[data-grant-row]").forEach(function (old) {
         const note = old.querySelector("[data-grant-note]");
-        const input = old.querySelector('[data-field="versions"]');
-        const eco = old.querySelector('[data-field="eco"]');
-        const pkg = old.querySelector('[data-field="package"]');
-        if (!note || input.value.trim() !== String(input.defaultValue || "").trim()) return;
-        // A renamed package or another ecosystem is another grant: the note is not its own.
-        if (pkg.value.trim() !== String(pkg.defaultValue || "").trim()) return;
-        if (eco.value !== savedEco(eco)) return;
-        const key = noteKey(eco.value, old, input.value);
-        (notes[key] = notes[key] || []).push(note);
+        if (!note) return;
+        const key = noteKey(rowGrant(old, true));
+        if (key !== noteKey(rowGrant(old, false))) return;
+        if (!notes.has(key)) notes.set(key, []);
+        notes.get(key).push(note);
       });
       rows.textContent = "";
       grants.forEach(function (grant) {
@@ -190,20 +190,23 @@ if (typeof document !== "undefined") {
           dependency.value = key;
           dependency.checked = grant.dependency === true;
         }
-        row.querySelector('[data-field="eco"]').value = grant.eco;
-        row.querySelector('[data-field="package"]').value = grant.package;
+        const eco = row.querySelector('[data-field="eco"]');
+        eco.value = grant.eco;
+        const pkg = row.querySelector('[data-field="package"]');
+        pkg.value = grant.package;
         const versions = row.querySelector('[data-field="versions"]');
         versions.value = grant.versions;
-        const kept = notes[noteKey(grant.eco, grant, grant.versions)];
-        if (kept && kept.length > 0) {
-          // As saved: the edit check compares with this.
+        const note = notes.get(noteKey(grant))?.shift();
+        if (note) {
+          // Keep the saved defaults so subsequent edits can be compared with them.
+          if (eco.selectedIndex >= 0) eco.options[eco.selectedIndex].defaultSelected = true;
+          pkg.defaultValue = grant.package;
           versions.defaultValue = grant.versions;
-          row.querySelector('[data-field="package"]').defaultValue = grant.package;
-          const eco = row.querySelector('[data-field="eco"]');
-          eco.defaultValue = grant.eco;
-          if (eco.options && eco.selectedIndex >= 0)
-            eco.options[eco.selectedIndex].defaultSelected = true;
-          row.querySelector("[data-grant-row]").appendChild(kept.shift());
+          transitive.defaultChecked = grant.transitive;
+          if (dependency) dependency.defaultChecked = dependency.checked;
+          const grantRow = row.querySelector("[data-grant-row]");
+          grantRow.appendChild(note);
+          updateGrantNote(grantRow, note);
         }
         rows.appendChild(row);
       });
@@ -299,19 +302,31 @@ if (typeof document !== "undefined") {
       true,
     );
 
-    // A summary describes the saved versions: once the field is edited it is replaced by a
-    // note to save (and comes back when the text is as saved again).
-    document.addEventListener("input", function (event) {
+    // Keep the saved note attached so it can reappear when the edit is reverted.
+    function updateGrantNote(row, note) {
+      const saved = rowGrant(row, true);
+      const current = rowGrant(row, false);
+      note.hidden = current.eco !== saved.eco || current.package !== saved.package;
+      const versionsEdited = current.versions !== saved.versions;
+      const summary = note.querySelector("[data-grant-summary]");
+      const stale = note.querySelector("[data-grant-stale]");
+      if (summary) summary.hidden = versionsEdited;
+      if (stale) stale.hidden = !versionsEdited;
+      const flagsEdited =
+        current.transitive !== saved.transitive || current.dependency !== saved.dependency;
+      note.querySelectorAll("[data-grant-narrowed]").forEach(function (narrowed) {
+        narrowed.hidden = versionsEdited || flagsEdited;
+      });
+    }
+
+    function grantFieldChanged(event) {
       const field = event.target instanceof Element ? event.target : null;
-      if (!field || field.getAttribute("data-field") !== "versions") return;
-      const row = field.closest("[data-grant-row]");
-      const summary = row ? row.querySelector("[data-grant-summary]") : null;
-      if (!summary) return;
-      const edited = field.value.trim() !== String(field.defaultValue || "").trim();
-      summary.hidden = edited;
-      const stale = row.querySelector("[data-grant-stale]");
-      if (stale) stale.hidden = !edited;
-    });
+      const row = field?.closest("[data-grant-row]");
+      const note = row?.querySelector("[data-grant-note]");
+      if (note) updateGrantNote(row, note);
+    }
+    document.addEventListener("input", grantFieldChanged);
+    document.addEventListener("change", grantFieldChanged);
 
     // The toggle needs scripts, so it is rendered hidden.
     document.querySelectorAll("[data-grants-toggle]").forEach(function (toggle) {

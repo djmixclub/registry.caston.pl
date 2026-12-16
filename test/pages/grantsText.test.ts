@@ -198,26 +198,65 @@ describe("grants as text", async () => {
 
 type Listener = (event: unknown) => void;
 
+class FakeElement {
+  constructor(private readonly hit: unknown) {}
+  closest(selector: string) {
+    return selector === "[data-grants-toggle]" ? this.hit : null;
+  }
+}
+
+class FakeField extends FakeElement {
+  value = "";
+  defaultValue = "";
+  checked = false;
+  defaultChecked = false;
+  options = ECOSYSTEMS.map((value) => ({ value, defaultSelected: false }));
+  constructor(private readonly row: FakeRow) {
+    super(null);
+  }
+  get selectedIndex() {
+    return this.options.findIndex((option) => option.value === this.value);
+  }
+  override closest(selector: string) {
+    return selector === "[data-grant-row]" ? this.row : null;
+  }
+}
+
+class FakeNote {
+  hidden = false;
+  summary = { hidden: false };
+  stale = { hidden: true };
+  narrowed = { hidden: false };
+  constructor(readonly id: string) {}
+  querySelector(selector: string) {
+    if (selector === "[data-grant-summary]") return this.summary;
+    if (selector === "[data-grant-stale]") return this.stale;
+    return null;
+  }
+  querySelectorAll(selector: string) {
+    return selector === "[data-grant-narrowed]" ? [this.narrowed] : [];
+  }
+}
+
 /** A row of a list: the fields by selector, as the script reads and writes them. */
 class FakeRow {
-  fields = new Map<
-    string,
-    { value: string; checked: boolean; name: string; defaultValue?: string }
-  >();
+  fields = new Map<string, FakeField>();
   /** The note a stored grant carries (summary, migration badge); `null` for a new row. */
-  note: unknown = null;
-  field(selector: string) {
-    let hit = this.fields.get(selector);
-    if (hit === undefined)
-      this.fields.set(selector, (hit = { value: "", checked: false, name: "" }));
-    return hit;
+  note: FakeNote | null = null;
+  field(name: string) {
+    let field = this.fields.get(name);
+    if (!field) {
+      field = new FakeField(this);
+      this.fields.set(name, field);
+    }
+    return field;
   }
   querySelector(selector: string) {
     if (selector === "[data-grant-note]") return this.note;
     if (selector === "[data-grant-row]") return this;
-    return this.field(selector);
+    return this.field(selector.replace(/^\[data-field="(.+)"\]$/, "$1"));
   }
-  appendChild(note: unknown) {
+  appendChild(note: FakeNote) {
     this.note = note;
   }
   querySelectorAll() {
@@ -280,25 +319,36 @@ class FakeFieldset {
   querySelectorAll(selector: string) {
     return selector === "[data-grant-row]" ? this.list.rows : [];
   }
+  row(index = 0) {
+    const row = this.list.rows[index];
+    if (!row) throw new Error("Missing grant row " + index);
+    return row;
+  }
   /** The grants the rows hold, the way `rowsOf` reads them. */
   rowValues() {
     return this.list.rows.map((row) => ({
-      eco: row.field('[data-field="eco"]').value,
-      package: row.field('[data-field="package"]').value,
-      versions: row.field('[data-field="versions"]').value,
-      transitive: row.field('[data-field="transitive"]').checked,
-      dependency: row.field('[data-field="dependency"]').checked,
+      eco: row.field("eco").value,
+      package: row.field("package").value,
+      versions: row.field("versions").value,
+      transitive: row.field("transitive").checked,
+      dependency: row.field("dependency").checked,
     }));
   }
   /** Puts rows in, as the server renders them. */
   setValues(grants: Grant[]) {
     this.list.rows = grants.map((g) => {
       const row = new FakeRow();
-      row.field('[data-field="eco"]').value = g.eco;
-      row.field('[data-field="package"]').value = g.package;
-      row.field('[data-field="versions"]').value = g.versions;
-      row.field('[data-field="transitive"]').checked = g.transitive;
-      row.field('[data-field="dependency"]').checked = g.dependency === true;
+      const eco = row.field("eco");
+      eco.value = g.eco;
+      for (const option of eco.options) option.defaultSelected = option.value === g.eco;
+      const pkg = row.field("package");
+      pkg.value = pkg.defaultValue = g.package;
+      const versions = row.field("versions");
+      versions.value = versions.defaultValue = g.versions;
+      const transitive = row.field("transitive");
+      transitive.checked = transitive.defaultChecked = g.transitive;
+      const dependency = row.field("dependency");
+      dependency.checked = dependency.defaultChecked = g.dependency === true;
       return row;
     });
   }
@@ -314,45 +364,8 @@ class FakeForm {
   }
 }
 
-class FakeElement {
-  constructor(private readonly hit: unknown) {}
-  closest(selector: string) {
-    return selector === "[data-grants-toggle]" ? this.hit : null;
-  }
-}
-
-/** A versions input inside a row that has a summary and its "edited" note. */
-class FakeInput extends FakeElement {
-  summary = { hidden: false };
-  stale = { hidden: true };
-  constructor(
-    public value: string,
-    public defaultValue: string,
-  ) {
-    super(null);
-  }
-  getAttribute(name: string) {
-    return name === "data-field" ? "versions" : null;
-  }
-  override closest(selector: string) {
-    if (selector !== "[data-grant-row]") return null;
-    const hasSummary = this.hasSummary;
-    return {
-      querySelector: (inner: string) =>
-        inner === "[data-grant-summary]"
-          ? hasSummary
-            ? this.summary
-            : null
-          : inner === "[data-grant-stale]"
-            ? this.stale
-            : null,
-    };
-  }
-  hasSummary = true;
-}
-
 /** Loads the script against a fake document; returns the listeners it registered. */
-async function wire(transitiveDefault?: string) {
+async function wire() {
   const res = await exports.default.fetch(new Request("https://registry.example/grants.js"));
   const source = await res.text();
   const listeners: Record<string, { fn: Listener; capture: boolean }[]> = {};
@@ -368,7 +381,6 @@ async function wire(transitiveDefault?: string) {
     }),
     querySelectorAll: () => [],
   };
-  void transitiveDefault;
   new Function("document", "HTMLFormElement", "Element", `${source}\nreturn GrantText;`)(
     document,
     FakeForm,
@@ -391,8 +403,8 @@ async function wire(transitiveDefault?: string) {
         l.fn({ target: new FakeElement(fieldset.toggle) });
       }
     },
-    input(target: FakeInput) {
-      for (const l of listeners.input ?? []) l.fn({ target });
+    edit(target: FakeField, type = "input") {
+      for (const l of listeners[type] ?? []) l.fn({ target });
     },
     capturesSubmit: (listeners.submit ?? []).every((l) => l.capture),
   };
@@ -510,65 +522,137 @@ describe("the script's wiring", () => {
     const form = new FakeForm();
     const list = new FakeFieldset("read", form, false, "");
     form.fieldsets = [list];
-    list.setValues([grant("npm", "@acme/a", "1.*"), grant("npm", "@acme/b", "2.*")]);
+    list.setValues([grant("npm", "@acme/a", "1.*"), grant("npm", "@acme/b", "3.*")]);
     const [saved, edited] = list.list.rows as [FakeRow, FakeRow];
-    saved.note = { id: "saved" };
-    saved.field('[data-field="versions"]').defaultValue = "1.*";
-    saved.field('[data-field="package"]').defaultValue = "@acme/a";
-    saved.field('[data-field="eco"]').defaultValue = "npm";
-    edited.note = { id: "edited" };
-    edited.field('[data-field="versions"]').defaultValue = "3.*";
+    saved.note = new FakeNote("saved");
+    edited.note = new FakeNote("edited");
+    edited.field("versions").value = "2.*";
     page.click(list); // to text
     page.click(list); // back to rows
     const [first, second] = list.list.rows as [FakeRow, FakeRow];
-    expect(first.note).toEqual({ id: "saved" });
-    expect(first.field('[data-field="versions"]').defaultValue).toBe("1.*");
+    expect(first.note).toBe(saved.note);
+    expect(first.field("versions").defaultValue).toBe("1.*");
     // The note of the edited row described other versions.
     expect(second.note).toBeNull();
     // The kept row is still "as saved": a second round trip keeps its note too.
     page.click(list);
     page.click(list);
-    expect((list.list.rows[0] as FakeRow).note).toEqual({ id: "saved" });
+    expect(list.list.rows[0]?.note).toBe(saved.note);
   });
 
-  it("drops the note of a grant whose package or ecosystem was edited", async () => {
+  it.each([
+    { name: "package", edited: "@acme/b", type: "input" },
+    { name: "eco", edited: "cargo", type: "change" },
+  ])("hides and restores the saved note when $name is edited and reverted", async (change) => {
     const page = await wire();
     const form = new FakeForm();
     const list = new FakeFieldset("read", form, false, "");
     form.fieldsets = [list];
-    list.setValues([grant("npm", "@acme/b", "1.*"), grant("cargo", "a", "1.*")]);
-    const [renamed, moved] = list.list.rows as [FakeRow, FakeRow];
-    for (const [row, pkg, eco] of [
-      [renamed, "@acme/a", "npm"],
-      [moved, "a", "npm"],
-    ] as const) {
-      row.note = { id: pkg + eco };
-      row.field('[data-field="versions"]').defaultValue = "1.*";
-      row.field('[data-field="package"]').defaultValue = pkg;
-      row.field('[data-field="eco"]').defaultValue = eco;
-    }
+    list.setValues([grant("npm", "@acme/a", "1.*")]);
+    const note = new FakeNote("saved");
+    list.row().note = note;
+
     page.click(list);
     page.click(list);
-    expect(list.list.rows.map((r) => (r as FakeRow).note)).toEqual([null, null]);
+    const row = list.row();
+    const field = row.field(change.name);
+    const original = field.value;
+    field.value = change.edited;
+    page.edit(field, change.type);
+    expect(note.hidden).toBe(true);
+    field.value = original;
+    page.edit(field, change.type);
+    expect(note.hidden).toBe(false);
+    expect(note.summary.hidden).toBe(false);
+    expect(note.narrowed.hidden).toBe(false);
+
+    field.value = change.edited;
+    page.edit(field, change.type);
+    page.click(list);
+    page.click(list);
+    expect(list.list.rows[0]?.note).toBeNull();
+  });
+
+  it.each(["transitive", "dependency"])(
+    "hides the migration action while %s differs from the saved grant",
+    async (name) => {
+      const page = await wire();
+      const form = new FakeForm();
+      const list = new FakeFieldset("read", form, false, "");
+      list.setValues([{ ...grant("npm", "@acme/a", "1.*", false), dependency: true }]);
+      const note = new FakeNote("saved");
+      list.row().note = note;
+      page.click(list);
+      page.click(list);
+
+      const field = list.row().field(name);
+      const original = field.checked;
+      field.checked = !original;
+      page.edit(field, "change");
+      expect(note.hidden).toBe(false);
+      expect(note.summary.hidden).toBe(false);
+      expect(note.narrowed.hidden).toBe(true);
+      field.checked = original;
+      page.edit(field, "change");
+      expect(note.narrowed.hidden).toBe(false);
+
+      field.checked = !original;
+      page.edit(field, "change");
+      page.click(list);
+      page.click(list);
+      expect(list.row().note).toBeNull();
+    },
+  );
+
+  it("keeps each migration action with its grant when text lines with different flags are reordered", async () => {
+    const page = await wire();
+    const form = new FakeForm();
+    const list = new FakeFieldset("read", form, false, "");
+    list.setValues([
+      grant("npm", "@acme/a", "1.*"),
+      grant("npm", "@acme/a", "1.*", false),
+      { ...grant("npm", "@acme/a", "1.*", false), dependency: true },
+    ]);
+    const notes = [
+      new FakeNote("original"),
+      new FakeNote("non-transitive"),
+      new FakeNote("dependency"),
+    ];
+    notes.forEach((note, index) => {
+      list.row(index).note = note;
+    });
+    page.click(list);
+    list.text.value = list.text.value.split("\n").reverse().join("\n");
+    page.click(list);
+    expect(list.list.rows.map((row) => row.note)).toEqual(notes.slice().reverse());
   });
 
   it("replaces the summary by a note to save while the versions differ from the saved ones", async () => {
     const page = await wire();
-    const input = new FakeInput("1.*", "1.*");
-    page.input(input);
-    expect(input.summary.hidden).toBe(false);
-    expect(input.stale.hidden).toBe(true);
-    input.value = "2.*";
-    page.input(input);
-    expect(input.summary.hidden).toBe(true);
-    expect(input.stale.hidden).toBe(false);
-    input.value = " 1.* ";
-    page.input(input);
-    expect(input.summary.hidden).toBe(false);
+    const list = new FakeFieldset("read", new FakeForm(), false, "");
+    list.setValues([grant("npm", "@acme/a", "1.*")]);
+    const row = list.row();
+    const note = new FakeNote("saved");
+    row.note = note;
+    const versions = row.field("versions");
+    page.edit(versions);
+    expect(note.summary.hidden).toBe(false);
+    expect(note.stale.hidden).toBe(true);
+    versions.value = "2.*";
+    page.edit(versions);
+    expect(note.summary.hidden).toBe(true);
+    expect(note.stale.hidden).toBe(false);
+    expect(note.narrowed.hidden).toBe(true);
+    versions.value = " 1.* ";
+    page.edit(versions);
+    expect(note.summary.hidden).toBe(false);
+    expect(note.stale.hidden).toBe(true);
+    expect(note.narrowed.hidden).toBe(false);
     // A row without a summary (added in the browser) is left alone.
-    const added = new FakeInput("x", "*");
-    added.hasSummary = false;
-    page.input(added);
-    expect(added.stale.hidden).toBe(true);
+    const added = new FakeRow();
+    const addedVersions = added.field("versions");
+    addedVersions.value = "2.*";
+    page.edit(addedVersions);
+    expect(added.note).toBeNull();
   });
 });

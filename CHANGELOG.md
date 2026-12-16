@@ -80,6 +80,9 @@ out breaking changes and changes that require a data migration in their own sect
 
 ### Fixed
 
+- The grant editor hides stale summaries and migration actions as soon as the package or
+  ecosystem changes. Reverting the edit restores the note. Migration actions also follow
+  the saved version expression and flags when switching between rows and text.
 - Long migration steps renew the lock while they run. A stale run that detects a lost lock
   or a newer schema stops before recording progress or starting another step.
 - Stored 0.5.0 grants that 0.5.0 evaluated in a way the translation cannot reproduce are
