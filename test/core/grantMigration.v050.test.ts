@@ -6,12 +6,19 @@
  * `equivalent`. The reference is the frozen 0.5.0 code in `test/fixtures/v050`.
  */
 
+import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { ADAPTERS } from "../../src/adapters/index";
 import type { Eco } from "../../src/adapters/types";
 import { translateLegacyGrant } from "../../src/core/grantMigration";
 import { compileGrants } from "../../src/core/grants";
-import { dependencyProposals, translateConstraint } from "../../src/core/public";
+import {
+  PUBLIC_ACCESS_KEY,
+  dependencyProposals,
+  readPublicAccess,
+  resetPublicCache,
+  translateConstraint,
+} from "../../src/core/public";
 import { v050Allows, v050ValidRange } from "../fixtures/v050/oracle";
 
 const LOW = "1.0.0-9007199254740992";
@@ -266,5 +273,68 @@ describe("the 0.5.0 hazards belong to stored grants only", () => {
     const translation = translateConstraint("composer", "<1.0.0-beta9007199254740993");
     expect(translation).toHaveProperty("reason");
     expect(JSON.stringify(translation)).not.toContain("0.5.0");
+  });
+});
+
+describe("NuGet hazards are judged on the parsed bounds", () => {
+  const NUGET_REASON =
+    "a bound has a numeric identifier above 2^53 - 1, which 0.5.0 compared inexactly";
+  const DID_NOT_PARSE = "it did not parse in 0.5.0 and matched no version";
+
+  it("build metadata is not a prerelease: dashes and huge numbers there are harmless", () => {
+    for (const [versions, version] of [
+      ["[1.0.0+ci-9007199254740993]", "1.0.0"],
+      ["1.0.0+build-9007199254740993", "1.0.0"],
+      ["1.0.0+build-9007199254740993", "2.0.0"],
+      ["[1.0.0+x.9007199254740993-y,2.0.0)", "1.5.0"],
+      ["[1.0.0+x.9007199254740993-y,2.0.0)", "2.0.0"],
+    ] as const) {
+      expect(translate("nuget", versions).status, versions).not.toBe("unsupported");
+      expectFaithful("nuget", versions, version);
+    }
+    expect(allowsAfter("nuget", "[1.0.0+ci-9007199254740993]", "1.0.0")).toBe(true);
+  });
+
+  it("a real prerelease with build metadata is still a hazard", () => {
+    const converted = translate("nuget", "[1.0.0-9007199254740993+ci-1]");
+    expect(converted.status).toBe("unsupported");
+    expect(converted.reason).toBe(NUGET_REASON);
+  });
+
+  it("a range 0.5.0 rejected for Number-equal bounds stays inactive", () => {
+    for (const versions of [
+      `[${LOW},${HIGH})`,
+      `(${LOW},${HIGH}]`,
+      `(${LOW},${HIGH})`,
+      `(${HIGH},${LOW})`,
+    ]) {
+      expect(v050ValidRange("nuget", versions), versions).toBe(false);
+      const converted = translate("nuget", versions);
+      expect(converted.status, versions).toBe("unsupported");
+      expect(converted.grant, versions).toBeNull();
+      expect(converted.reason, versions).toContain(DID_NOT_PARSE);
+    }
+    // Both bounds inclusive: 0.5.0 accepted it (equal), a hazard.
+    expect(v050ValidRange("nuget", `[${HIGH},${LOW}]`)).toBe(true);
+    expect(translate("nuget", `[${HIGH},${LOW}]`).reason).toBe(NUGET_REASON);
+  });
+
+  it("the public-access reader keeps such a stored grant inactive", async () => {
+    resetPublicCache();
+    await env.AUTH.put(
+      PUBLIC_ACCESS_KEY,
+      JSON.stringify({
+        grants: [{ eco: "nuget", package: "sdk", versions: `[${LOW},${HIGH})` }],
+      }),
+    );
+    try {
+      const access = await readPublicAccess(env, { fresh: true });
+      expect(access.grants).toEqual([]);
+      expect(access.migrationIssues).toMatchObject([{ status: "unsupported", result: null }]);
+      expect(access.migrationIssues[0]?.reason).toContain(DID_NOT_PARSE);
+    } finally {
+      await env.AUTH.delete(PUBLIC_ACCESS_KEY);
+      resetPublicCache();
+    }
   });
 });

@@ -258,6 +258,23 @@ const nugetHugeConstraint: Generator = (rng) => {
   return `${pick(rng, ["(", "["])}${a},${b}${pick(rng, [")", "]"])}`;
 };
 
+/**
+ * NuGet constraints built to exercise 0.5.0 validity: Number-equal bounds with every bracket
+ * combination (0.5.0 rejected the ones not inclusive on both sides), and build metadata with
+ * dashes and huge numbers (which is not a prerelease).
+ */
+const nugetEdgeConstraint: Generator = (rng) => {
+  const lo = pick(rng, HUGE_IDS);
+  const hi = pick(rng, HUGE_IDS);
+  const build = pick(rng, ["+ci-9007199254740993", "+x.9007199254740993-y", "+b-1", ""]);
+  const a = `1.0.0-${lo}${chance(rng, 0.3) ? build : ""}`;
+  const b = `${pick(rng, ["1.0.0", "2.0.0"])}${chance(rng, 0.6) ? `-${hi}` : ""}${build}`;
+  const kind = between(rng, 0, 3);
+  if (kind === 0) return `1.0.0${build}`;
+  if (kind === 1) return `[1.0.0${build}]`;
+  return `${pick(rng, ["(", "["])}${kind === 2 ? a : `1.0.0${build}`},${b}${pick(rng, [")", "]"])}`;
+};
+
 const semverHugeConstraint: Generator = (rng) => {
   const version = () => {
     const kind = between(rng, 0, 2);
@@ -521,8 +538,19 @@ function check(c: Case): Tally {
   for (const constraint of constraints) {
     const trimmed = constraint.trim();
     if (trimmed === "" || trimmed === "*") continue;
-    // Only constraints that 0.5.0 accepted were ever stored.
-    if (!v050ValidRange(c.eco, constraint)) continue;
+    // A constraint 0.5.0 rejected matched nothing: it must never become an active grant.
+    if (!v050ValidRange(c.eco, constraint)) {
+      const rejected = translateLegacyGrant(
+        { eco: c.eco, package: "p", versions: constraint },
+        adapter,
+      );
+      if (rejected.status !== "unsupported" || rejected.grant !== null) {
+        failures.push(
+          `INVALID IN 0.5.0 BUT ACTIVE ${JSON.stringify(constraint)} -> ${JSON.stringify(rejected.grant)}`,
+        );
+      }
+      continue;
+    }
     tally.valid++;
     const result = translateLegacyGrant(
       { eco: c.eco, package: "p", versions: constraint },
@@ -736,6 +764,22 @@ const CASES: Case[] = [
     seed: 0x6d6168,
     huge: true,
     fixed: ["[9007199254740993]", "(,9007199254740992)", "[1.9007199254740992,1.9007199254740993)"],
+  },
+  {
+    eco: "nuget",
+    generate: nugetEdgeConstraint,
+    universe: hugeSemverUniverse(),
+    count: 600,
+    seed: 0x6e6564,
+    huge: true,
+    fixed: [
+      "[1.0.0-9007199254740992,1.0.0-9007199254740993)",
+      "(1.0.0-9007199254740992,1.0.0-9007199254740993]",
+      "(1.0.0-9007199254740992,1.0.0-9007199254740993)",
+      "[1.0.0-9007199254740993,1.0.0-9007199254740992]",
+      "[1.0.0+ci-9007199254740993]",
+      "[1.0.0+x.9007199254740993-y,2.0.0)",
+    ],
   },
 ];
 
