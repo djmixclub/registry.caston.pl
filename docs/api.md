@@ -1172,8 +1172,9 @@ including versions published later. A conversion has one of three outcomes:
   NuGet interval no longer admits prereleases inside it). The grant is replaced and a
   `MigrationIssue` with `status: "narrowed"` records the `original` grant, the active `result`
   and the `reason`.
-- **unsupported**: the old rule has no safe equivalent (for example `!=`, or a constraint that
-  did not parse in 0.5.0 and matched nothing). The grant is **inactive**: it is in no grant list,
+- **unsupported**: the old rule has no safe equivalent (for example `!=`, a constraint that
+  did not parse in 0.5.0 and matched nothing, or a NuGet bound with a numeric prerelease
+  identifier above 2^53 - 1, which 0.5.0 compared inexactly). The grant is **inactive**: it is in no grant list,
   so it takes no part in authorisation, listings, de-duplication, transitive access or
   `whoami`, and only a `MigrationIssue` with `status: "unsupported"` (`result: null`) remains,
   so an administrator sees it and decides.

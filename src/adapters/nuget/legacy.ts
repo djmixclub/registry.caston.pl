@@ -44,6 +44,29 @@ function writtenBounds(range: string): { min: string | null; max: string | null 
   return { min: min === "" ? null : min, max: max === "" ? null : max };
 }
 
+/** `Number.MAX_SAFE_INTEGER` (2^53 - 1) as digits: the largest id 0.5.0 compared exactly. */
+const MAX_SAFE_DIGITS = "9007199254740991";
+
+/** Whether a numeric identifier is above 2^53 - 1 (decided on the digits, never with `Number`). */
+function isUnsafeNumericId(id: string): boolean {
+  if (!/^\d+$/.test(id)) return false;
+  const digits = id.replace(/^0+(?=\d)/, "");
+  return digits.length > MAX_SAFE_DIGITS.length
+    ? true
+    : digits.length === MAX_SAFE_DIGITS.length && digits > MAX_SAFE_DIGITS;
+}
+
+/**
+ * 0.5.0 compared two numeric prerelease identifiers with `Number()`, which is not injective
+ * above 2^53 - 1 (`9007199254740992` and `9007199254740993` compared equal). The comparator is
+ * exact now, so a bound with such an identifier could widen or change the old set.
+ */
+function hasInexactBound(range: Extract<NuGetRange, { kind: "interval" }>): boolean {
+  return [range.min, range.max].some(
+    (bound) => bound !== null && bound.version.prerelease.some(isUnsafeNumericId),
+  );
+}
+
 const PRE_ONLY = "prereleases inside the range are no longer included";
 const PRE_UPPER = "prereleases of the upper bound are no longer included";
 
@@ -52,6 +75,11 @@ function translateInterval(
   text: string,
 ): LegacyAlternative {
   const { min, max } = range;
+  if (hasInexactBound(range)) {
+    return unsupportedAlternative(
+      "a bound has a numeric identifier above 2^53 - 1, which 0.5.0 compared inexactly",
+    );
+  }
   const written = writtenBounds(text);
   if (
     min !== null &&

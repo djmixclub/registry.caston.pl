@@ -80,6 +80,9 @@ out breaking changes and changes that require a data migration in their own sect
 
 ### Fixed
 
+- Legacy (0.5.0) NuGet constraints with a numeric prerelease identifier above 2^53 - 1 in a bound,
+  which 0.5.0 compared inexactly (`Number()`), are reported as `unsupported` instead of being
+  translated; the translation could widen access or be labelled `equivalent` wrongly.
 - npm names with `_` can share R2 keys (`@a__b/c` and `@a/b__c` both encode to `@a__b__c`).
   `publish/init` now refuses such a name when the keys already hold another package's manifests
   (`400 invalid_request`, without naming the other package), and `publish/commit` checks again.
