@@ -3,7 +3,8 @@
  * with the `yank` (also for unyank) or `delete` role only what its grants of that role cover.
  */
 
-import { getAdapter } from "../adapters/index";
+import { ADAPTERS, getAdapter } from "../adapters/index";
+import { isEco } from "../adapters/types";
 import type { Env } from "../env";
 import { opRole, type AdminOp, type Identity, type Kind, type RoleGrants } from "./auth";
 import { compileGrants } from "./grants";
@@ -23,13 +24,16 @@ export function mayModify(
   if (roles.includes("admin")) return true;
   const role = opRole(op.op);
   if (!roles.includes(role)) return false;
+  // Grant evaluation does not depend on the ecosystem being enabled, so a whole-package delete is
+  // decided by the grants alone (the handler answers 404 for a disabled ecosystem, as before).
+  // A version still needs an enabled ecosystem, as before.
+  if (op.version === undefined) {
+    return isEco(op.eco) && compileGrants(grants[role], ADAPTERS[op.eco]).coversAll(op.package);
+  }
   const adapter = getAdapter(env, op.eco);
   if (adapter === null) return false;
-  const granted = compileGrants(grants[role], adapter);
   // `op.version` may be raw (a path segment): the exact `=` form compares stored identities.
-  return op.version === undefined
-    ? granted.coversAll(op.package)
-    : granted.allows(op.package, op.version);
+  return compileGrants(grants[role], adapter).allows(op.package, op.version);
 }
 
 /**

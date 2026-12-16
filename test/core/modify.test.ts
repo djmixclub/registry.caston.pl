@@ -109,6 +109,20 @@ describe("mayModify with the shared syntax", () => {
     const g = grants({ yank: [grant("*")] });
     expect(mayModify({ ECOSYSTEMS: "npm" }, ["yank"], g, op("yank", "1.0.0"))).toBe(false);
   });
+
+  it("evaluates a whole-package delete without the ecosystem being enabled", () => {
+    // As before 0.6.0: the handler answers 404 for a disabled ecosystem, not a 403 here.
+    const npmOnly = { ECOSYSTEMS: "npm" };
+    const star = grants({ delete: [grant("*")] });
+    expect(mayModify(npmOnly, ["delete"], star, op("delete"))).toBe(true);
+    expect(mayModify(npmOnly, ["delete"], grants({ delete: [grant("1.*")] }), op("delete"))).toBe(
+      false,
+    );
+    expect(mayModify(npmOnly, ["delete"], star, op("delete", "1.0.0"))).toBe(false);
+    expect(mayModify(npmOnly, ["delete"], star, { ...op("delete"), eco: "bogus" as never })).toBe(
+      false,
+    );
+  });
 });
 
 describe("identityMayModify", () => {
