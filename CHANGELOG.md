@@ -8,6 +8,14 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+### Fixed
+
+- Gradle can verify cached Maven artifacts and metadata with `HEAD`, including when
+  another repository populated the cache. All seven native feeds now apply the same
+  access checks to `HEAD` and `GET`. Archive and panel downloads redirect to R2 with
+  a signature for the requested method. SwiftPM manifest checks preserve variant
+  links and read only object metadata.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added

@@ -34,6 +34,7 @@ import { compareVersionStrings, fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
+  isReadMethod,
   PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
@@ -581,7 +582,7 @@ function route(req: Request, url: URL): NativeRoute | null {
     if (req.method !== "POST") return null;
     return unsupported ?? { kind: "static", body: "", contentType: "text/plain; charset=utf-8" };
   }
-  if (req.method !== "GET") return null;
+  if (!isReadMethod(req.method)) return null;
   if (unsupported !== null) return unsupported;
   if (path === "/swift/identifiers") {
     const repository = url.searchParams.get("url")?.trim() ?? "";

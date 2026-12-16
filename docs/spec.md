@@ -11,7 +11,7 @@ We are building a private, serverless package repository for Composer, npm, carg
 - Named credentials per consumer project, with grants for packages and version ranges, safe to commit into the consumer's repository.
 - Optional public access: an admin can open selected packages to anyone, without a token, under a separate `/public/<eco>/…` entry point of every protocol (see Public access).
 - Versions are immutable from the CLI; an admin can yank a version (and unyank it again) or delete it.
-- All file transfer goes through presigned URLs to R2 (upload and download); the Worker serves metadata only.
+- Archive uploads and downloads use presigned R2 URLs. The Worker serves metadata, including Swift manifests.
 - A home page with login, a list of available packages and ready-to-use configuration instructions; a minimal admin panel.
 - Open source, deployable with one button, updated by syncing the fork.
 
@@ -28,7 +28,7 @@ One Worker with a shared kernel and seven adapters, one R2 bucket as the source 
 
 _Architecture diagram (5 components):_ the package manager clients (Composer, npm, cargo, NuGet, Swift, Maven/Gradle), HTTP clients of the generic feed and the `sreg` CLI talk only to the Worker for metadata; the Worker reads and writes the R2 bucket (package files, manifests, indexes) and the `AUTH` KV namespace (credentials, the `gh-repo` index, schema version); file bytes flow directly between the clients/CLI and R2 through presigned URLs; the hourly cron (`scheduled` handler of the same Worker) cleans up R2 staging and expired secrets in KV.
 
-The Worker never passes archive bytes through itself: the CLI uploads them with a presigned PUT, and clients get a `302` to a presigned GET; only indexes, manifests and the page go through the Worker.
+The Worker never passes archive bytes through itself: the CLI uploads them with a presigned PUT, and clients get a `302` to a URL signed for the requested method (`GET` or `HEAD`). Only indexes, manifests and pages go through the Worker.
 
 | Component          | Role                                                                      | Technology                                      |
 | ------------------ | ------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -471,6 +471,8 @@ In npm and Composer a yanked version is invisible, not marked – the client get
 
 Each ecosystem is one module implementing a common interface; the kernel does not know the formats, the adapter does not know R2 or auth. The Worker serves only reads of the native protocols plus its own publishing and administration API.
 
+**HTTP HEAD.** Every native `GET` route below also accepts `HEAD`, including on public repository hosts and under `/public`. Both methods select the same resource with the same authentication, grants, filters, validators and errors. The Worker returns headers only for `HEAD`, including on errors and conditional responses. A download redirects to a URL signed for that exact method. R2 answers the redirected `HEAD` with the object's metadata and no file bytes. Swift manifests stay inline so SwiftPM receives the variant links on the final response. For these files the Worker uses `R2_BUCKET.head()` on `HEAD` and streams the object on `GET`. The administrative API and `POST /swift/login` are outside this rule.
+
 **Modularity.** Adapters are modules in one repository (not plugins loaded at runtime): in the Worker, `src/adapters/<eco>/` directories registered in `src/adapters/index.ts`; in the CLI, `crates/eco-<eco>` crates linked into one binary. Adding an ecosystem = a PR to both repositories. Selective enabling: in the Worker, `vars.ECOSYSTEMS` (a list, default: all) – a disabled adapter is not routed and does not appear on the page or in the panel; in the CLI, Cargo feature flags (`--features composer,npm`, all by default), so that `sreg` can be built with only the adapters that are needed.
 
 **Adapter contract** (`src/adapters/<eco>/index.ts`):
@@ -648,7 +650,7 @@ One HTML + CSS application with minimal vanilla JS (only `fetch` to `/api/v1` an
 
 - One list of the packages from explicit grants (with `include_public`, the public grants count as explicit grants), sorted by name (ignoring case and everything but letters and digits), not grouped by ecosystem: each row shows an ecosystem badge, the name, the number of versions covered by the grant and the latest of them (marked when yanked), and links to the package page. With package groups the list is split into collapsible sections, "Ungrouped" first, then the groups by name, with subgroups inside their group and the number of packages (subgroups included) in each heading; only the packages the credential may see count, and a group with none of them is not shown (nor is a hidden group, with what is in it; a collapsed group is closed) (and when no visible package is in a group the list is a plain list). A filter bar (name, a "Group" selector listing "Ungrouped" and the groups with packages in tree order, indented, with their counts, and an "Ecosystem" selector with the ecosystems present and their counts) only hides rows; both selectors are panels of checkboxes that take several choices at once (a row stays when it matches any checked ecosystem and any checked group, a group taking in its subgroups; none checked: all) and show the choice on their button; without JavaScript the full list stays usable. Packages available transitively are not a separate list.
 - The package page `GET /packages/<eco>/<name>` (the name as one URL segment, `/` as `%2F`): the versions the credential may see, each a link with its date, yanked marker and number of files; the "dependencies" subtree, collapsed by default and omitted when empty, with the packages and version ranges that this grant opens (each linking to its own page, which a `read` credential may open through the closure); and ready-to-paste snippets for this one package with the domain and package name filled in and `<token>` as a placeholder: `composer.json` + `auth.json` (bearer and http-basic variants) and a variant without auth.json, with the token as userinfo in the repository URL (https://\<token>@\<domain>/composer – the token is already a login:password pair), `.npmrc`, `.cargo/config.toml`. The snippets are generated by `adapter.clientConfig(baseUrl, token, [name])`, each with a header row (title, file name, "copy" button). (editorial note: the snippets are collapsed under "Configuration and installation", each with a one-line description; alternatives of one group, such as a command, files or environment variables, or Maven and Gradle, are shown one at a time in a chooser that works without JavaScript, and every adapter offers the command and environment-variable variants its client supports. A generic page also shows an `sreg generic get` example built from a label the package has. Names of npm, Composer, NuGet and Swift packages are found in any casing.)
-- The version page `GET /packages/<eco>/<name>/<version>`: its files with size, role and labels, `sha256` and any extra `digests`, and a download link `GET /packages/<eco>/<name>/<version>/files/<file>`, which checks the session's access to the version exactly like the native routes (explicit grants, then the closure) and answers `302` to a presigned `GET` (15 minutes) for every ecosystem. (editorial note: the native URLs are not shown; a collapsed "Get exactly this version" section shows the adapter's `versionSnippets`, which pin the version; a generic version also shows its `meta` as a table, on the version page only.)
+- The version page `GET /packages/<eco>/<name>/<version>`: its files with size, role and labels, `sha256` and any extra `digests`, and a download link `GET /packages/<eco>/<name>/<version>/files/<file>`, which checks the session's access to the version exactly like the native routes (explicit grants, then the closure) and answers `302` to a URL signed for `GET` or `HEAD` (15 minutes) for every ecosystem. (editorial note: the native URLs are not shown; a collapsed "Get exactly this version" section shows the adapter's `versionSnippets`, which pin the version; a generic version also shows its `meta` as a table, on the version page only.)
 - The package routes need a session (without one they redirect to the login page); `admin` sees every package and version, `publish` gets its notice with `403`, and a package or version the credential may not see is a `404`.
 
 **Admin pages** (role `admin`): the header links **Packages · Credentials · Public · Settings** (the current one highlighted) and "Log out"; `GET /` sends an admin on to `/admin/packages` (`303`). Admin pages need an admin session: without a session they redirect to the login page, other roles get a notice with `403`.
@@ -819,7 +821,7 @@ src/
     grantVersions.ts    # the shared grant version syntax: parse, format, match
     grantMigration.ts   # 0.5.0 -> shared syntax: translator wrapper, migration issues
     legacyRanges.ts     # translator of the semver dialects (npm, cargo, composer)
-    presign.ts          # SigV4 for R2 (PUT with checksum, GET)
+    presign.ts          # SigV4 for R2 (PUT with checksum, GET, HEAD)
     storage.ts          # R2 keys, manifests, onlyIf retry, listing
     publish.ts          # init / commit
     admin.ts            # yank, unyank, delete, reindex, credentials
@@ -853,7 +855,7 @@ wrangler.jsonc  CHANGELOG.md  README.md
 - CLI name: `sreg`.
 - npm `dist-tags`: the CLI accepts `--tag` (default `latest`); a prerelease version without `--tag` gets `next`. Tags are kept in the package's `_meta`; yanking/deleting the version a tag points to moves the tag to the highest remaining stable version. (Editorial note: the implementation does not store tags; it derives them from the manifests on every request, see the API contract, section 12.)
 - No support for `dev-*` in Composer: the version format is defined by the adapter (semver for composer/npm/cargo/generic/swift, NuGet versions for nuget, ComparableVersion for maven), prereleases allowed, all versions immutable. `sreg composer publish` rejects a non-semver version. Testing a branch before a release = a VCS repository temporarily listed in the consumer's `composer.json`.
-- Presigned GET valid for 15 min.
+- Presigned GET and HEAD valid for 15 min.
 - The panel allows deleting a whole package; confirmation by typing its name.
 
 ## Changes

@@ -462,6 +462,7 @@ describe("route", () => {
       "/nuget/index.json",
     ]) {
       expect(get(path), path).toBeNull();
+      expect(get(path, "HEAD"), path).toBeNull();
     }
     expect(get("/maven/com/acme/sdk/maven-metadata.xml", "PUT")).toBeNull();
   });

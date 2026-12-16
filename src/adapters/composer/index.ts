@@ -12,6 +12,7 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
   basePath,
+  isReadMethod,
   PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
@@ -305,7 +306,7 @@ const P2_RE = /^\/composer\/p2\/([^/]+)\/([^/]+?)(~dev)?\.json$/;
 const DIST_RE = /^\/composer\/dist\/([^/]+)\/([^/]+)\/([^/]+)\.zip$/;
 
 function route(req: Request, url: URL): NativeRoute | null {
-  if (req.method !== "GET" && req.method !== "HEAD") return null;
+  if (!isReadMethod(req.method)) return null;
   const path = url.pathname;
   if (path === "/composer/packages.json") return { kind: "listing" };
   const p2 = P2_RE.exec(path);

@@ -2836,6 +2836,26 @@ now reads the public feed and fails with the `404` of a private package instead.
 | 2    | already published, without `--skip-existing`: `409 version_exists` or `409 file_exists` from `init` or `commit` (the pipeline can treat it as a no-op; a re-run matrix job gets `file_exists`) |
 | 3    | `426 client_too_old` (the CLI prints the minimum version and a link to the release)                                                                                                            |
 
+## HEAD on native read protocols
+
+Every native `GET` endpoint in sections 8–13 and the Composer protocol in [spec.md](spec.md)
+also accepts `HEAD`. The same rule applies to a public repository's own hosts and the panel
+download route `/packages/<eco>/<name>/<version>/files/<file>`. This does not add `HEAD`
+to `/api/v1`, `/api/v2` or `POST /swift/login`.
+
+- The Worker applies the same authentication, grants, version selection and filtering as
+  `GET`. It returns the same status and applicable headers without a body, including on
+  errors, authentication challenges and conditional `304` responses. Native responses keep
+  `Cache-Control: private, no-store`.
+- Where a `GET` below redirects to R2, a `HEAD` also answers `302`. The URL is signed for
+  `HEAD` for 15 minutes. Follow it with `HEAD` without forwarding registry credentials.
+  R2 returns the object's metadata, including its size, without transferring its contents.
+  A URL signed for one method cannot be reused for the other. To download after a successful
+  probe, send a fresh `GET` to the registry.
+- Generated indexes, listings, XML and checksums stay on the Worker. Any `Content-Length`
+  on a successful `HEAD` describes the corresponding `GET` representation. The length may
+  be omitted for dynamically generated responses.
+
 ## 8. Generic feed (`/generic/…`)
 
 The read protocol of the generic ecosystem: a JSON feed for HTTP clients such as auto-updaters,
@@ -2851,7 +2871,7 @@ do not apply. It exists only while `generic` is enabled in `ECOSYSTEMS`; otherwi
   `WWW-Authenticate: Bearer realm="serverless-registry"`. A `read` credential without a grant
   for the package gets `404 not_found`, as in section 4. The public packages are served without
   a credential under `/public/generic/` (section 13).
-- **Methods**: only `GET`; any other method answers `404 not_found`. `/generic` is the same as
+- **Methods**: `GET` and `HEAD`. Other methods answer `404 not_found`. `/generic` is the same as
   `/generic/`.
 - **Endpoints**:
 
@@ -3059,7 +3079,7 @@ otherwise every `/nuget/…` path answers `404 not_found`.
   `WWW-Authenticate: Basic realm="serverless-registry"` and
   `WWW-Authenticate: Bearer realm="serverless-registry"`, so that `dotnet` prompts for
   credentials. A `read` credential without a grant for the package gets `404 not_found`.
-- **Methods**: only `GET`; any other method answers `404 not_found`.
+- **Methods**: `GET` and `HEAD`. Other methods answer `404 not_found`.
 - **Paths**: `<id>` and `<ver>` are lower case, with `<ver>` in the normalised form (5.2); the
   Worker matches `<id>` case-insensitively and normalises `<ver>` before matching.
 - **Responses**: JSON in UTF-8, except the `.nuspec` (XML), `.nupkg.sha512` (plain text) and the `302` redirect;
@@ -3310,6 +3330,9 @@ The content of a `manifest` file, verbatim, as `Content-Type: text/x-swift`. Wit
 when it exists, otherwise the variant with the highest version not above `X` (SwiftPM's own
 selection rule), otherwise `Package.swift`. Every response lists the other variants as
 `Link: <…/Package.swift?swift-version=5.9>; rel="alternate"; filename="Package@swift-5.9.swift"; swift-tools-version="5.9"`.
+The Worker serves the manifest directly so the client sees the alternate links on the final
+response. `HEAD` checks the selected object with R2's metadata operation and returns the same
+`Content-Type`, `Content-Version`, `Link` (when present), `ETag` and `Last-Modified` as `GET`.
 Errors: `404`.
 
 ### 10.5 `GET /swift/<scope>/<name>/<version>.zip`
@@ -3462,8 +3485,8 @@ least one public grant, 6.24): otherwise every `/public/…` path answers `404 n
 ### 13.1 Conventions
 
 - **Paths**: `/public/<eco><rest>` is the request `/<eco><rest>` of sections 8–12 and the spec,
-  for every enabled ecosystem, with the same methods (those of each protocol: `HEAD` only where
-  the private route has it), query parameters, responses and `ETag`/`If-None-Match` handling
+  for every enabled ecosystem, with the same methods (including `HEAD` on every `GET` route),
+  query parameters, responses and `ETag`/`If-None-Match` handling
   (the `ETag` values differ from the private route's, because the URLs in the body do), made by an anonymous identity whose `read` grants are the public grants (6.24); transitive
   access (5.3) follows only the public grants with `transitive: true`. A disabled ecosystem,
   an unknown one, `/public` and `/public/` answer `404 not_found`. The bucket check of the
@@ -3481,8 +3504,8 @@ least one public grant, 6.24): otherwise every `/public/…` path answers `404 n
   with: the `url` fields of the generic feed, the npm `dist.tarball`, the Composer `dist.url`
   and `metadata-url`, the cargo `dl` and `api`, the NuGet service index resources, registration
   `@id`s and `packageContent`, the search results' `@id` and `registration`, and the Swift
-  release `url`s and `Link` headers. Downloads are `302` redirects to presigned `GET` URLs, as
-  on the private routes.
+  release `url`s and `Link` headers. Download redirects use URLs signed for the
+  requested method (`GET` or `HEAD`), as on the private routes.
 - **Responses**: `Cache-Control: private, no-store` like every native response.
 - **Listings and selectors** only ever see the public packages, and name only packages with at
   least one public version (a public `acme/*` with `1.*` does not name a package that has only

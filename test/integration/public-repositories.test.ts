@@ -7,7 +7,15 @@ import { clearBucketCache, INSTALLATION_ID_KEY } from "../../src/core/bucket";
 import { readPublicRepositories, resetPublicRepositoriesCache } from "../../src/core/public";
 import type { Env } from "../../src/env";
 import worker from "../../src/index";
-import { ORIGIN, call, credential, publishComposer, publishFiles, type ErrorBody } from "./helpers";
+import {
+  ORIGIN,
+  call,
+  credential,
+  expectReadRedirect,
+  publishComposer,
+  publishFiles,
+  type ErrorBody,
+} from "./helpers";
 
 const SITE = "https://sdk.example.com";
 
@@ -141,12 +149,29 @@ describe("a public repository on its own host", () => {
     expect((await site("/cargo/index/ac/me/acme-sdk")).status).toBe(200);
   });
 
+  it.each([
+    "/composer/dist/acme/sdk/1.0.0.zip",
+    "/public/cargo/dl/acme-sdk/1.0.0",
+    "/packages/composer/acme%2Fsdk/1.0.0/files/acme-sdk-1.0.0.zip",
+  ])("signs the redirect for HEAD %s on the repository host", async (path) => {
+    const head = await site(path, { method: "HEAD" });
+    expect(head.status).toBe(302);
+    expect(head.headers.get("cache-control")).toBe("private, no-store");
+    expect(await head.text()).toBe("");
+    await expectReadRedirect(head, "HEAD");
+  });
+
   it("hides everything else, whatever token comes along", async () => {
     for (const authorization of [undefined, `Bearer ${admin}`]) {
       const headers: Record<string, string> = authorization === undefined ? {} : { authorization };
       const res = await site("/composer/p2/acme/secret.json", { headers });
       expect(res.status).toBe(404);
       expect(res.headers.get("www-authenticate")).toBeNull();
+      const head = await site("/composer/dist/acme/secret/1.0.0.zip", { method: "HEAD", headers });
+      expect(head.status).toBe(404);
+      expect(head.headers.has("www-authenticate")).toBe(false);
+      expect(head.headers.has("location")).toBe(false);
+      expect(await head.text()).toBe("");
     }
     expect((await site("/api/v1/version")).status).toBe(404);
     expect(
