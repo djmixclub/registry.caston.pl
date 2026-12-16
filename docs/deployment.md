@@ -557,9 +557,9 @@ as such on GitHub, are meant for testing and are not reported by the update chec
   the first request after the deploy, the Worker compares `schema_version` in KV with the
   version it expects and runs the missing migrations in order (they are idempotent). Most are
   small, and while they run the Worker answers `503 migration_in_progress`. The data schema
-  of 0.6.0 (version 5) has no migration step and writes only `schema_version`: see [Upgrading to 0.6.0](#upgrading-to-060). If a
-  release changes an index format, it says so and asks for a reindex of the packages, which
-  rebuilds them from the manifests.
+  of 0.6.0 (version 5) has no migration step and writes only `schema_version`: see
+  [Upgrading to 0.6.0](#upgrading-to-060). If a release changes an index format, it says so
+  and asks for a reindex of the packages, which rebuilds them from the manifests.
 - Take a backup of KV before an update that requires a migration ([Backups](#9-backups)).
 
 Check the `R2_BUCKET` binding after every deploy (**Settings** → **Bindings**), especially
@@ -609,8 +609,9 @@ stored grants when it reads them. Plan the upgrade rather than just merging it:
 1. **Back up first.** Export the `cred:` keys, `public-access`, `public-repositories` and
    `schema_version` ([Backups](#9-backups)). This backup is also your only way back.
 2. **Deploy 0.6.0.** The first request writes one KV key, `schema_version` = 5: data versions 4
-   and 5 have no migration step and nothing else is written. Grants stored by 0.5.0 are translated to the new syntax every time they are
-   read, for credentials, the default public registry and the public repositories alike. The
+   and 5 have no migration step and nothing else is written. Grants stored by 0.5.0 are
+   translated to the new syntax every time they are read, for credentials, the default public
+   registry and the public repositories alike. The
    translation never widens access: a converted grant allows only versions the old one allowed.
    A grant it cannot convert safely is read as inactive and reported in `migrationIssues` for
    you to decide on (see below); a narrowed one stays active and is reported too. A record is
