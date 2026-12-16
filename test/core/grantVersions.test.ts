@@ -307,6 +307,10 @@ describe("parseGrantVersions: error catalogue", () => {
     ["1.* 2.*", 1, "cannot be combined with other terms", "1.2.* @pre"],
     ["1.2.* >=1.0.0", 1, "cannot be combined with other terms", "1.2.* @pre"],
     ["&& 1", 1, "is not a valid npm version", null],
+    ["=1.0.0 <2.0.0", 1, "cannot be combined with other terms", "=1.2.0"],
+    ["<2.0.0 =1.0.0", 1, "cannot be combined with other terms", "=1.2.0"],
+    ["=1.0.0 1.2.*", 1, "cannot be combined with other terms", "=1.2.0"],
+    ["=1.0 <2.0.0", 1, "`1.0` is not a valid npm version", null],
   ];
 
   it.each(rows)("%j", (input, clause, reason, example) => {
@@ -316,6 +320,29 @@ describe("parseGrantVersions: error catalogue", () => {
     if (example !== null) expect(error.example).toBe(example);
     expect(error.reason).toMatch(/^[a-z`]/);
     expect(error.reason).not.toMatch(/\.$/);
+  });
+
+  it("reports an exact version combined with a comparator in every ecosystem", () => {
+    for (const eco of ECOS) {
+      for (const text of ["=1.0.0 <2.0.0", ">=1.0.0 =2.0.0"]) {
+        const error = parseError(eco, text);
+        expect(error.reason).toContain("cannot be combined with other terms");
+      }
+    }
+  });
+
+  it("treats CR and LF as blanks, never in the canonical text", () => {
+    for (const eco of ECOS) {
+      expect(format(eco, "1.*\r\n")).toBe("1.*");
+      expect(format(eco, "\r\n1.* \r\n||\n2.*\r\n")).toBe("1.* || 2.*");
+      expect(format(eco, ">=1.0.0\r\n<2.0.0 \n@pre")).not.toMatch(/[\r\n]/);
+      expect(format(eco, ">=1.0.0\r\n<2.0.0")).toBe(">=1.0.0 <2.0.0");
+    }
+  });
+
+  it("applies the length limit to the raw input including CR and LF", () => {
+    const error = parseError("npm", "1.*" + "\r\n".repeat(MAX_GRANT_VERSIONS_LENGTH));
+    expect(error.reason).toContain("expression too long");
   });
 
   it("reports the offending clause text", () => {

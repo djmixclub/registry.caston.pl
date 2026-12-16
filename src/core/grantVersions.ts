@@ -104,6 +104,7 @@ const X_ALIAS = /^(?:[0-9]+\.){0,2}[xX]$/;
 const PARTIAL = /^[0-9]+(?:\.[0-9]+)?$/;
 const LOOSE_WILDCARD = /^[0-9]+(?:\.[0-9]+)?\.\*$/;
 const WILDCARD_LIKE = /^[0-9]+(?:\.[0-9]+)*\.\*$/;
+const COMBINE_REASON = "a wildcard or an exact version cannot be combined with other terms";
 const BLANK = /^[ \t\r\n]*$/;
 
 function fail(reason: string, example: string | null): ClauseResult {
@@ -114,22 +115,27 @@ function isFailure(value: ClauseResult | Failure): value is { ok: false } & Fail
   return "ok" in value && !value.ok;
 }
 
-/** Trims spaces and tabs only. */
+/** Blanks: spaces, tabs, CR and LF (the same set as {@link BLANK}). */
+function isBlankChar(c: string | undefined): boolean {
+  return c === " " || c === "\t" || c === "\r" || c === "\n";
+}
+
+/** Trims blanks (spaces, tabs, CR, LF). */
 function trimBlanks(text: string): string {
   let start = 0;
   let end = text.length;
-  while (start < end && (text[start] === " " || text[start] === "\t")) start++;
-  while (end > start && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+  while (start < end && isBlankChar(text[start])) start++;
+  while (end > start && isBlankChar(text[end - 1])) end--;
   return text.slice(start, end);
 }
 
-/** Splits at runs of spaces and tabs. */
+/** Splits at runs of blanks (spaces, tabs, CR, LF). */
 function tokenize(text: string): string[] {
   const tokens: string[] = [];
   let start = -1;
   for (let i = 0; i <= text.length; i++) {
     const c = i < text.length ? text[i] : " ";
-    const blank = c === " " || c === "\t";
+    const blank = isBlankChar(c);
     if (blank) {
       if (start >= 0) {
         tokens.push(text.slice(start, i));
@@ -312,13 +318,15 @@ function parseInterval(tokens: readonly string[], scheme: GrantVersionScheme): C
   for (const token of tokens) {
     const m = COMPARATOR.exec(token);
     if (m === null) {
+      if (token[0] === "=" && !UNSUPPORTED_OPERATOR.test(token)) {
+        const exact = parseExact(token, scheme);
+        if (isFailure(exact)) return exact;
+        return fail(COMBINE_REASON, "=1.2.0");
+      }
       // Not a comparator: report what is wrong with it, or that it cannot be combined.
       const own = parseBareToken(token, scheme);
       if (isFailure(own)) return own;
-      return fail(
-        "a wildcard or an exact version cannot be combined with other terms",
-        "1.2.* @pre",
-      );
+      return fail(COMBINE_REASON, "1.2.* @pre");
     }
     const op = m[1] as string;
     const version = m[2] as string;
@@ -392,10 +400,9 @@ function parseClause(text: string, scheme: GrantVersionScheme): ClauseResult {
     result = fail("unsupported operator", "=1.0.0");
   } else {
     // Several tokens that do not start with a comparator.
-    const own = parseBareToken(first, scheme);
-    result = isFailure(own)
-      ? own
-      : fail("a wildcard or an exact version cannot be combined with other terms", "1.2.* @pre");
+    const exact = first[0] === "=" && !UNSUPPORTED_OPERATOR.test(first);
+    const own = exact ? parseExact(first, scheme) : parseBareToken(first, scheme);
+    result = isFailure(own) ? own : fail(COMBINE_REASON, exact ? "=1.2.0" : "1.2.* @pre");
   }
   if (!result.ok || !pre) return result;
   return applyPre(result);
