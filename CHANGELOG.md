@@ -80,6 +80,8 @@ out breaking changes and changes that require a data migration in their own sect
 
 ### Fixed
 
+- Long migration steps renew the lock while they run. A stale run that detects a lost lock
+  or a newer schema stops before recording progress or starting another step.
 - Stored 0.5.0 grants that 0.5.0 evaluated in a way the translation cannot reproduce are
   reported as `unsupported` with a truthful reason, instead of being translated (which could
   widen access or be labelled `equivalent` wrongly) or reported as "did not parse in 0.5.0":

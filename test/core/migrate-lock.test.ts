@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   MIGRATE_LOCK_KEY,
   MIGRATE_LOCK_TTL,
@@ -16,7 +16,7 @@ beforeEach(async () => {
 });
 
 /** Records every write of the lock key (value and TTL) with the injected clock's time. */
-function recorder() {
+function recorder(onLockWrite?: (count: number) => void) {
   const clock = { t: 1_000_000 };
   const lockPuts: { at: number; value: string; ttl: number | undefined }[] = [];
   const AUTH = new Proxy(env.AUTH, {
@@ -28,6 +28,7 @@ function recorder() {
         return (key: string, value: string, opts?: { expirationTtl?: number }) => {
           if (key === MIGRATE_LOCK_KEY) {
             lockPuts.push({ at: clock.t, value, ttl: opts?.expirationTtl });
+            onLockWrite?.(lockPuts.length);
           }
           return fn.call(target, key, value, opts);
         };
@@ -121,6 +122,121 @@ describe("migration lock lifetime", () => {
       /lock/i,
     );
     expect(ran).toBe(1);
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBeNull();
     expect(await env.AUTH.get(MIGRATE_LOCK_KEY)).toBe("someone-else");
+  });
+});
+
+describe("migration ownership", () => {
+  it("renews during one long step and drains the renewal before releasing", async () => {
+    const refreshed = Promise.withResolvers<undefined>();
+    const r = recorder((count) => {
+      if (count === 2) refreshed.resolve(undefined);
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const step: Migration = {
+        to: 1,
+        async run() {
+          const halfLease = (MIGRATE_LOCK_TTL * 1000) / 2;
+          r.clock.t += halfLease;
+          await vi.advanceTimersByTimeAsync(halfLease);
+          await refreshed.promise;
+          r.clock.t += halfLease + 1;
+        },
+      };
+      await runMigrations(r.env, { migrations: [step], target: 1, ...r.options });
+      expect(r.lockPuts).toHaveLength(2);
+      expect(r.lockPuts[1]?.value).toBe(r.lockPuts[0]?.value);
+      expect(await env.AUTH.get(MIGRATE_LOCK_KEY)).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not stamp a step when its renewal fails", async () => {
+    const attempted = Promise.withResolvers<undefined>();
+    const r = recorder((count) => {
+      if (count === 2) {
+        attempted.resolve(undefined);
+        throw new Error("renewal failed");
+      }
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const step: Migration = {
+        to: 1,
+        async run() {
+          const halfLease = (MIGRATE_LOCK_TTL * 1000) / 2;
+          r.clock.t += halfLease;
+          await vi.advanceTimersByTimeAsync(halfLease);
+          await attempted.promise;
+        },
+      };
+      await expect(
+        runMigrations(r.env, { migrations: [step], target: 1, ...r.options }),
+      ).rejects.toThrow("renewal failed");
+      expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBeNull();
+      expect(await env.AUTH.get(MIGRATE_LOCK_KEY)).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not regress a newer schema written while a step was pending", async () => {
+    const r = recorder();
+    const step: Migration = {
+      to: 1,
+      async run(e) {
+        r.clock.t += 2000;
+        await e.AUTH.put(SCHEMA_VERSION_KEY, "5");
+      },
+    };
+    await expect(
+      runMigrations(r.env, { migrations: [step, slow(2, 0, r.clock)], target: 3, ...r.options }),
+    ).rejects.toThrow(/schema/i);
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
+  });
+
+  it("never reacquires a vanished lock after another run has finished", async () => {
+    const r = recorder();
+    const seen: string[] = [];
+    const step3 = slow(3, 0, r.clock, seen);
+    const step2: Migration = {
+      to: 2,
+      async run(e) {
+        r.clock.t += MIGRATE_LOCK_TTL * 1000 + 1;
+        await e.AUTH.delete(MIGRATE_LOCK_KEY);
+        const other = await runMigrations(e, {
+          migrations: [slow(2, 0, r.clock), step3],
+          target: 5,
+          ...r.options,
+        });
+        expect(other.status).toBe("migrated");
+        r.clock.t += 2000;
+      },
+    };
+    await expect(
+      runMigrations(r.env, { migrations: [step2, step3], target: 5, ...r.options }),
+    ).rejects.toThrow(/lock/i);
+    expect(seen).toHaveLength(1);
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
+  });
+
+  it("checks ownership again after the final stamp delay", async () => {
+    const r = recorder();
+    await expect(
+      runMigrations(r.env, {
+        ...r.options,
+        migrations: [slow(1, 1000, r.clock), slow(2, 0, r.clock)],
+        target: 5,
+        sleep: async () => {
+          await env.AUTH.delete(MIGRATE_LOCK_KEY);
+        },
+      }),
+    ).rejects.toThrow(/lock/i);
+    expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("1");
   });
 });
