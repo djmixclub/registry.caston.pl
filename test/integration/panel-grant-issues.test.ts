@@ -161,6 +161,12 @@ describe("a credential with migration issues", () => {
     expect(page).toContain('<p class="notice" role="status">Marked as reviewed.</p>');
     expect(page).not.toContain("narrowed by migration");
     expect(page).toContain("Inactive grants (need attention)");
+    // A notice named like an Object.prototype key is ignored, too.
+    for (const key of ["constructor", "toString"]) {
+      const page = await html(`/admin/credentials/gi-shop?tab=grants&notice=${key}`);
+      expect(page).not.toContain('class="notice"');
+      expect(page).not.toContain("native code");
+    }
     // An unknown notice is ignored.
     expect(await html("/admin/credentials/gi-shop?tab=grants&notice=nope")).not.toContain(
       'class="notice"',

@@ -124,6 +124,18 @@ describe("/admin/public", () => {
     expect(html).not.toContain('class="notice"');
   });
 
+  it("ignores a notice named like an Object.prototype key", async () => {
+    for (const notice of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      const res = await call("GET", `/admin/public/default?notice=${notice}`, {
+        headers: { cookie: adminCookie },
+      });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).not.toContain('class="notice"');
+      expect(html).not.toContain("native code");
+    }
+  });
+
   it("still edits the grants while the bucket is not the installation's own", async () => {
     const previous = await env.AUTH.get(INSTALLATION_ID_KEY);
     await env.AUTH.put(INSTALLATION_ID_KEY, "another-bucket");

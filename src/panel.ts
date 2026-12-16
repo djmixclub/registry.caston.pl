@@ -682,6 +682,14 @@ function adminRoute(
   };
 }
 
+/** The text of the notice `key` in `notices`; own keys only (`constructor` is no notice). */
+function noticeText(
+  notices: Readonly<Record<string, string>>,
+  key: string | null,
+): string | undefined {
+  return key !== null && Object.hasOwn(notices, key) ? notices[key] : undefined;
+}
+
 /** The notice after a change to the groups, from the `moved` and `to` parameters of the redirect. */
 function movedNotice(params: URLSearchParams, groups: PackageGroups): string | undefined {
   const moved = params.get("moved") ?? "";
@@ -779,7 +787,7 @@ async function groupsView(
 }
 
 const adminGroups = adminRoute(async (r, identity, ctx) => {
-  const notice = GROUP_NOTICES[r.url.searchParams.get("notice") ?? ""];
+  const notice = noticeText(GROUP_NOTICES, r.url.searchParams.get("notice"));
   return groupsView(r, identity, ctx, notice === undefined ? {} : { notice });
 });
 
@@ -1143,7 +1151,7 @@ function publicNotice(
   r: PanelRequest,
   notices: Readonly<Record<string, string>> = PUBLIC_NOTICES,
 ): { notice?: string } {
-  const notice = notices[r.url.searchParams.get("notice") ?? ""];
+  const notice = noticeText(notices, r.url.searchParams.get("notice"));
   return notice === undefined ? {} : { notice };
 }
 

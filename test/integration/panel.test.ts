@@ -1544,6 +1544,9 @@ describe("package groups", () => {
     expect(created.headers.get("location")).toBe("/admin/packages/groups?notice=created");
     const notice = await (await get("/admin/packages/groups?notice=created", cookie)).text();
     expect(notice).toContain("Group created.");
+    expect(
+      await (await get("/admin/packages/groups?notice=constructor", cookie)).text(),
+    ).not.toContain("native code");
     expect(await (await get("/admin/packages/groups?notice=<b>", cookie)).text()).not.toContain(
       "<b>",
     );
