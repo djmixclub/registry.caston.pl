@@ -97,7 +97,7 @@ beforeAll(async () => {
     { eco: "maven", package: "com.acme:*", versions: "*" },
   ]);
   reader = await credential("maven-app", "read", [
-    { eco: "maven", package: "com.acme:sdk", versions: "[1.0,2.0)" },
+    { eco: "maven", package: "com.acme:sdk", versions: ">=1.0 <2.0 @pre" },
   ]);
   const published: [string, string, Parameters<typeof publish>[3]][] = [
     ["http", "1.0.0", {}],

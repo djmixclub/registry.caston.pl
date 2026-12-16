@@ -5,8 +5,16 @@
  * (yanked included); grants, labels, `latest` and yanked versions are applied when serving.
  */
 
+import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
-import { isPrerelease, isValidRange, parseVersion, satisfies } from "../../core/semver";
+import {
+  compareVersions as compareSemver,
+  isPrerelease,
+  isValidRange,
+  parseVersion,
+  prereleaseInfo,
+  satisfies,
+} from "../../core/semver";
 import { compareVersionStrings, encodePackageName, fileKey, indexKey } from "../../core/storage";
 import type {
   Adapter,
@@ -666,5 +674,13 @@ export const genericAdapter: Adapter = {
   validateRange: (constraint) => isValidRange(constraint, "npm"),
   validateVersion: validateGenericVersion,
   compareVersions: compareVersionStrings,
+  isPrerelease,
+  prereleaseInfo,
+  compareGrantVersions: (a, b) => compareSemver(a, b),
+  translateLegacyVersions: (constraint) =>
+    translateSemverRange(constraint, "npm", {
+      eco: "generic",
+      validateVersion: validateGenericVersion,
+    }),
   dependencies: () => [],
 };

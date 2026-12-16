@@ -19,7 +19,9 @@ import {
   upgradePackageEntries,
 } from "../../src/core/cron";
 import {
+  listStaleStaging,
   stagingKey,
+  stagingMetaKey,
   stagingResultKey,
   addPackageToMeta,
   readPackagesMeta,
@@ -27,6 +29,9 @@ import {
   writeStagingMeta,
   type StagingMeta,
 } from "../../src/core/storage";
+import { clearBucketCache, bucketProblem } from "../../src/core/bucket";
+import { SCHEMA_VERSION_KEY } from "../../src/core/migrate";
+import { SCHEMA_VERSION } from "../../src/version";
 import { legacy } from "../records";
 
 const NOW = new Date("2026-10-28T12:00:00Z");
@@ -123,6 +128,31 @@ describe("cleanup: staging", () => {
   });
 });
 
+describe("listStaleStaging with a meta that cannot be read", () => {
+  it("skips that upload and still returns the other stale one", async () => {
+    const old = new Date(NOW.getTime() - 2 * STAGING_MAX_AGE_MS);
+    await stage("unreadable-meta-upload", old);
+    await stage("readable-meta-upload", old);
+    const broken = stagingMetaKey("unreadable-meta-upload");
+    const bucket = new Proxy(env.R2_BUCKET, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          const result: unknown = await (value as (...a: unknown[]) => unknown).apply(target, args);
+          if (prop === "get" && args[0] === broken && result !== null) {
+            return { ...(result as object), text: () => Promise.reject(new Error("body")) };
+          }
+          return result;
+        };
+      },
+    });
+    const stale = await listStaleStaging({ ...env, R2_BUCKET: bucket }, NOW);
+    expect(stale).toContain("readable-meta-upload");
+    expect(stale).not.toContain("unreadable-meta-upload");
+  });
+});
+
 describe("cleanup: secrets", () => {
   it("removes expired entries and keeps the record", async () => {
     const shop = await record("shop-frontend", [
@@ -185,12 +215,43 @@ describe("cleanup: secrets", () => {
       expiredSecrets: 0,
       updatedCredentials: 0,
       upgradedPackages: 0,
+      repairedPackages: 0,
     });
   });
 });
 
 describe("scheduled", () => {
+  /** The installation's own bucket is in place and KV holds `schema`. */
+  async function installAt(schema: number): Promise<void> {
+    clearBucketCache();
+    expect(await bucketProblem(env)).toBeNull();
+    await env.AUTH.put(SCHEMA_VERSION_KEY, String(schema));
+  }
+
+  async function runScheduled(): Promise<void> {
+    const controller = createScheduledController({
+      scheduledTime: NOW.getTime(),
+      cron: "0 * * * *",
+    });
+    const ctx = createExecutionContext();
+    await worker.scheduled(controller, env, ctx);
+    await waitOnExecutionContext(ctx);
+  }
+
+  it("does nothing while the stored schema version is below the Worker's", async () => {
+    await stage("expired-upload", new Date(NOW.getTime() - 25 * HOUR));
+    await installAt(SCHEMA_VERSION - 1);
+
+    await runScheduled();
+    expect(await stagedUploads()).toEqual(["expired-upload"]);
+
+    await installAt(SCHEMA_VERSION);
+    await runScheduled();
+    expect(await stagedUploads()).toEqual([]);
+  });
+
   it("runs the cleanup at the scheduled time", async () => {
+    await installAt(SCHEMA_VERSION);
     await stage("expired-upload", new Date(NOW.getTime() - 25 * HOUR));
     await record("shop-frontend", [null, "2026-10-01"]);
 

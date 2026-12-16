@@ -26,7 +26,7 @@ const TOTP = {
 
 const read: Grant[] = [
   { eco: "composer", package: "acme/*", versions: "*", transitive: true },
-  { eco: "npm", package: "@acme/ui", versions: "^1.2", transitive: false },
+  { eco: "npm", package: "@acme/ui", versions: "1.2.*", transitive: false },
 ];
 const publish: Grant[] = [{ eco: "composer", package: "acme/sdk", versions: "*" }];
 
@@ -77,7 +77,7 @@ describe("the message for a key secret", () => {
     expect(message).toContain(
       "- Composer: every package whose name starts with acme/ (all versions)",
     );
-    expect(message).toContain("- npm: @acme/ui (versions ^1.2)");
+    expect(message).toContain("- npm: @acme/ui (versions 1.2.*)");
     expect(message).toContain("The packages they depend on in this registry are available too.");
     // The ready configuration holds the real token and the server.
     expect(message).toContain("https://packages.example.com/composer");
@@ -85,6 +85,23 @@ describe("the message for a key secret", () => {
     expect(message).toContain("npm config set @acme:registry https://packages.example.com/npm/");
     expect(message).not.toContain("Publish access");
     expect(message).not.toContain("REGISTRY_TOKEN");
+  });
+
+  it("reads a full expression clause by clause", () => {
+    const message = text({
+      grants: {
+        read: [
+          { eco: "npm", package: "@acme/sdk", versions: "1.* || 2.0.0-beta.*", transitive: false },
+          { eco: "maven", package: "com.acme:sdk", versions: ">=2.0.0-rc.2 <3.0.0 @pre" },
+        ],
+        publish: [],
+        yank: [],
+        delete: [],
+      },
+    });
+    expect(message).toContain("- npm: @acme/sdk (versions 1.* or 2.0.0-beta.*)");
+    expect(message).toContain("- Maven: com.acme:sdk (versions >=2.0.0-rc.2 <3.0.0 @pre)");
+    expect(message).not.toContain("||");
   });
 
   it("leaves out the note about dependencies when no grant opens them", () => {
@@ -119,6 +136,44 @@ describe("the message for a key secret", () => {
     expect(found.indexOf("Read access")).toBeLessThan(found.indexOf("Publish access"));
     expect(found).toContain("Publishing");
     expect(found).toContain("Using Composer packages");
+  });
+
+  it("mentions unyank for the yank role, with a command next to the yank one", () => {
+    const yankGrants: Grant[] = [{ eco: "composer", package: "acme/sdk", versions: "*" }];
+    const grants = { read: [], publish: [], yank: yankGrants, delete: [] };
+    const message = text({ roles: ["yank"], grants });
+    expect(message).toContain("Yank and unyank access");
+    expect(message).toContain("You can yank and unyank versions of these packages");
+    expect(message).toContain("sreg yank <ecosystem> <package> <version>");
+    expect(message).toContain("sreg unyank <ecosystem> <package> <version>");
+    const del = text({ roles: ["delete"], grants: { ...grants, delete: yankGrants } });
+    expect(del).not.toContain("unyank");
+    const login = text({
+      roles: ["yank"],
+      grants,
+      secret: { kind: "login", password: "pw" },
+    });
+    expect(login).toContain("sreg unyank <ecosystem> <package> <version> --login");
+  });
+
+  it("puts yank and unyank in separate code blocks, unyank titled and without the yank", () => {
+    const yankGrants: Grant[] = [{ eco: "composer", package: "acme/sdk", versions: "*" }];
+    const blocks = handoverBlocks(
+      input({ roles: ["yank"], grants: { read: [], publish: [], yank: yankGrants, delete: [] } }),
+    );
+    const codes = blocks.filter((b): b is Extract<Block, { t: "code" }> => b.t === "code");
+    const yank = codes.find((b) => b.text.includes("sreg yank <ecosystem>"));
+    const unyank = codes.find((b) => b.text.includes("sreg unyank <ecosystem>"));
+    expect(yank).toBeDefined();
+    expect(unyank).toBeDefined();
+    expect(yank).not.toBe(unyank);
+    expect(yank?.title).toBe("Yank");
+    expect(yank?.text).toContain("export REGISTRY_TOKEN=");
+    expect(unyank?.title).toBe("Unyank");
+    expect(unyank?.text).not.toContain("sreg yank");
+    for (const code of codes) {
+      expect(code.text.includes("sreg yank") && code.text.includes("sreg unyank")).toBe(false);
+    }
   });
 
   it("explains administrator access", () => {

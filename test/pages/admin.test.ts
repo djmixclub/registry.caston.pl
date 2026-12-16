@@ -78,12 +78,13 @@ const shop: Credential = {
       expires: "2026-10-01T00:00:00Z",
     },
   ],
-  grants: [{ eco: "composer", package: "acme/*", versions: "^1.0", transitive: false }],
-  read_grants: [{ eco: "composer", package: "acme/*", versions: "^1.0", transitive: false }],
+  grants: [{ eco: "composer", package: "acme/*", versions: "1.*", transitive: false }],
+  read_grants: [{ eco: "composer", package: "acme/*", versions: "1.*", transitive: false }],
   publish_grants: [],
   yank_grants: [],
   delete_grants: [],
   include_public: false,
+  migrationIssues: [],
 };
 
 const root: Credential = {
@@ -105,6 +106,7 @@ const root: Credential = {
   yank_grants: [],
   delete_grants: [],
   include_public: false,
+  migrationIssues: [],
 };
 
 function detail(credential: Credential, extra: Partial<CredentialPageData> = {}): string {
@@ -223,6 +225,13 @@ describe("package page for admins", () => {
     expect(page).toContain('<p class="back"><a href="/admin/packages">← All packages</a></p>');
   });
 
+  it("offers unyank, not yank, on a yanked version", () => {
+    expect(page).toContain(
+      'data-api-method="POST" data-api-url="/api/v1/packages/npm/%40acme%2Fsdk/1.0.0/unyank"',
+    );
+    expect(page).not.toContain("2.0.0/unyank");
+  });
+
   it("offers yank and delete per version", () => {
     expect(page).toContain(
       'data-api-method="POST" data-api-url="/api/v1/packages/npm/%40acme%2Fsdk/2.0.0/yank"',
@@ -237,11 +246,11 @@ describe("package page for admins", () => {
     const cells = page.match(/<span class="row-actions version-actions"[^>]*>/g) ?? [];
     expect(cells).toHaveLength(npmSdk.versions.length);
     expect(cells[0]).toContain('role="group" aria-label="Actions"');
-    // The yanked 1.0.0 keeps an invisible stand-in where "Yank" would be.
+    // The yanked 1.0.0 offers "Unyank" in the slot of "Yank": an admin has no placeholder.
     expect(page).toContain(
-      '<span class="button secondary small action-placeholder" aria-hidden="true">Yank</span><button type="button" class="danger small" data-api-method="DELETE" data-api-url="/api/v1/packages/npm/%40acme%2Fsdk/1.0.0"',
+      '<button type="button" class="secondary small" data-api-method="POST" data-api-url="/api/v1/packages/npm/%40acme%2Fsdk/1.0.0/unyank"',
     );
-    expect(page.match(/action-placeholder/g)).toHaveLength(1);
+    expect(page).not.toContain("action-placeholder");
   });
 
   it("goes back to the list after deleting the only version", () => {
@@ -421,7 +430,7 @@ describe("new credential form", () => {
         roles: ["publish"],
         grants: {
           read: [],
-          publish: [{ eco: "npm", package: "@acme/*", versions: "^2", transitive: false }],
+          publish: [{ eco: "npm", package: "@acme/*", versions: "2.*", transitive: false }],
           yank: [],
           delete: [],
         },
@@ -499,10 +508,10 @@ describe("credential page", () => {
 
   it("edits the grants with prefilled rows", () => {
     expect(grantsTab).toContain(
-      'data-api-form="grants" data-api-method="PATCH" data-api-url="/api/v1/credentials/shop"',
+      'data-api-form="grants" data-api-method="PATCH" data-api-url="/api/v2/credentials/shop"',
     );
     expect(grantsTab).toContain('value="acme/*"');
-    expect(grantsTab).toContain('value="^1.0"');
+    expect(grantsTab).toContain('value="1.*"');
     expect(grantsTab).toContain('<option value="composer" selected>Composer</option>');
     expect(grantsTab).toContain('<template id="grant-row">');
     expect(page).not.toContain('<template id="grant-row">');
@@ -517,7 +526,8 @@ describe("credential page", () => {
     expect(grantsTab).toContain(
       '<button type="button" class="secondary small" data-grants-toggle hidden>',
     );
-    expect(grantsTab).toContain("<code>eco:package[:versions[:transitive]][:dependency]</code>");
+    expect(grantsTab).toContain("<code>eco:package[:versions][:true|:false][:dependency]</code>");
+    expect(grantsTab).toContain('placeholder="npm:@acme/sdk:1.* || 2.0.0-beta.*"');
     // The script is only loaded where grants are edited.
     expect(page).not.toContain("/grants.js");
     expect(secretsTab).not.toContain("/grants.js");
@@ -662,7 +672,9 @@ describe("credential page", () => {
         expires: "2027-01-01",
       },
     });
-    expect(out).toContain('<p class="error" role="alert">`repository` must be owner/repo.</p>');
+    expect(out).toContain(
+      '<p class="error" role="alert"><code>repository</code> must be owner/repo.</p>',
+    );
     // The refused form is shown on the secrets tab, unfolded.
     expect(out).toContain('href="/admin/credentials/shop?tab=secrets" aria-current="page"');
     expect(out).toContain('<details class="add-secret" id="add-secret" open>');
@@ -678,7 +690,7 @@ describe("credential page", () => {
   it("deletes the credential by typing its name, then opens the list", () => {
     expect(page).not.toContain('data-api-form="delete"');
     expect(dangerTab).toContain(
-      'data-api-form="delete" data-api-method="DELETE" data-api-url="/api/v1/credentials/shop" data-confirm-name="shop" data-api-next="/admin/credentials"',
+      'data-api-form="delete" data-api-method="DELETE" data-api-url="/api/v2/credentials/shop" data-confirm-name="shop" data-api-next="/admin/credentials"',
     );
   });
 

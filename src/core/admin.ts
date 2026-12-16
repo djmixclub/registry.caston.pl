@@ -4,7 +4,7 @@
  * check that the identity is an `admin`; these functions only validate input and act.
  */
 
-import { getAdapter, validateRange } from "../adapters/index";
+import { getAdapter } from "../adapters/index";
 import type { Adapter, Eco, Manifest, ManifestFile } from "../adapters/types";
 import type { Env } from "../env";
 import { tokenPrefix } from "./config";
@@ -20,6 +20,7 @@ import {
   formatToken,
   generateSecret,
   getCredential,
+  grantsFor,
   hashPassword,
   hashSecret,
   isActive,
@@ -43,21 +44,17 @@ import {
 import { ValidationError } from "./errors";
 import { syncGhRepoIndex } from "./ghindex";
 import { validateGrants } from "./grants";
-import { rebuildIndex } from "./publish";
+import { planIssueAction, type IssueAction } from "./grantIssues";
+import { parseResolveMigrationIssues, reconcileMigrationIssues } from "./grantStorage";
+import { ownsManifest } from "./identity";
+import { deleteRepairMarker, settlePackage, writeRepairMarker } from "./settle";
 import {
-  addPackageToMeta,
-  packageMetaEntry,
-  deleteIndexFiles,
   deleteVersion as deleteVersionObjects,
   isManifest,
   listManifests,
   manifestKey,
   readManifest,
   readPackagesMeta,
-  removePackageFromMeta,
-  removeVersionDeps,
-  replacePackageDeps,
-  setVersionDeps,
   updateJson,
 } from "./storage";
 import { parseTimestamp, rfc3339 } from "./time";
@@ -113,28 +110,85 @@ function storedName(adapter: Adapter, name: string): string {
   return adapter.storedName?.(name) ?? name;
 }
 
-/** Updates (or, without versions, removes) the package's meta entry from its manifests. */
-async function refreshMeta(
-  env: PackageAdminEnv,
-  adapter: Adapter,
-  name: string,
-  manifests: readonly Manifest[],
-  now: Date,
-): Promise<void> {
-  if (manifests.length === 0) await removePackageFromMeta(env, adapter.eco, name);
-  else {
-    await addPackageToMeta(
-      env,
-      adapter.eco,
-      name,
-      packageMetaEntry(adapter, manifests, rfc3339(now)),
-    );
-  }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Packages
 // ---------------------------------------------------------------------------------------------
+
+/** The keys of the index files of a package, from one of its manifests. */
+function indexKeysOf(adapter: Adapter, name: string, m: Manifest, publicUrl: string): string[] {
+  return adapter.buildIndex(name, [m], { publicUrl }).map((f) => f.key);
+}
+
+/**
+ * Leaves a fresh repair marker after deleting the objects failed; failing to is ignored, the
+ * caller reports its own error. The marker has no time: if nothing was deleted nothing changed,
+ * and if some objects were, the rebuilt entry differs anyway, so `updated` moves without a floor.
+ */
+async function markBestEffort(
+  env: PackageAdminEnv,
+  eco: Eco,
+  name: string,
+  publicUrl: string,
+  indexKeys: readonly string[],
+  now: Date,
+): Promise<void> {
+  try {
+    await writeRepairMarker(env, eco, name, publicUrl, indexKeys, now);
+  } catch {
+    // Best effort.
+  }
+}
+
+/** Removes a marker whose work is done; a leftover is settled and removed by the hourly repair. */
+async function deleteMarkerBestEffort(env: PackageAdminEnv, markerKey: string): Promise<void> {
+  try {
+    await deleteRepairMarker(env, markerKey);
+  } catch {
+    // Best effort: the delete itself has succeeded.
+  }
+}
+
+/** Sets `manifest.yanked` of a version and rebuilds everything derived from the manifests. */
+async function setYanked(
+  env: PackageAdminEnv,
+  eco: string,
+  rawName: string,
+  rawVersion: string,
+  yanked: boolean,
+  now: Date,
+  publicUrl: string,
+): Promise<{ eco: Eco; name: string } & PackageVersion> {
+  const adapter = requireAdapter(env, eco);
+  const version = requireVersion(adapter, rawVersion);
+  const name = storedName(adapter, rawName);
+  let changed = false;
+  const manifest = await updateJson<Manifest>(
+    env,
+    manifestKey(adapter.eco, name, version),
+    (current) => {
+      // A manifest under the key that names another package is an alias: refuse it unchanged.
+      if (current === null || !ownsManifest(adapter, name, current, version)) {
+        throw notFound("Version not found.");
+      }
+      // Already in the requested state: `current` is returned, so nothing is written. The
+      // last invocation is the one that was written (or skipped).
+      changed = current.yanked !== yanked;
+      return current.yanked === yanked ? current : { ...current, yanked };
+    },
+    { isValid: isManifest },
+  );
+  // The entry only holds the newest version's flag, so a change to another version is
+  // recorded by `updated` as well (`touch`).
+  const settled = await settlePackage(env, adapter, name, { publicUrl }, now, {
+    target: { version },
+    deps: "target",
+    touch: changed,
+    indexKeys: indexKeysOf(adapter, name, manifest, publicUrl),
+    marker: changed ? "always" : "written",
+  });
+  if (!settled.targetPresent) throw notFound("Version not found.");
+  return { eco: adapter.eco, name, ...toPackageVersion(manifest) };
+}
 
 /** `POST /api/v1/packages/<eco>/<name>/<version>/yank` (idempotent). */
 export async function yank(
@@ -145,24 +199,19 @@ export async function yank(
   now: Date,
   publicUrl: string,
 ): Promise<{ eco: Eco; name: string } & PackageVersion> {
-  const adapter = requireAdapter(env, eco);
-  const version = requireVersion(adapter, rawVersion);
-  const name = storedName(adapter, rawName);
-  const manifest = await updateJson<Manifest>(
-    env,
-    manifestKey(adapter.eco, name, version),
-    (current) => {
-      if (current === null) throw notFound("Version not found.");
-      return current.yanked ? current : { ...current, yanked: true };
-    },
-    { isValid: isManifest },
-  );
-  const manifests = await rebuildIndex(env, adapter, name, { publicUrl });
-  // Yanked versions stay in the graph unmarked (they keep taking part in transitive access);
-  // setting the entry again only repairs a graph that missed the version.
-  await setVersionDeps(env, adapter.eco, name, version, adapter.dependencies(manifest));
-  await refreshMeta(env, adapter, name, manifests, now);
-  return { eco: adapter.eco, name, ...toPackageVersion(manifest) };
+  return setYanked(env, eco, rawName, rawVersion, true, now, publicUrl);
+}
+
+/** `POST /api/v1/packages/<eco>/<name>/<version>/unyank` (idempotent): the reverse of yank. */
+export async function unyank(
+  env: PackageAdminEnv,
+  eco: string,
+  rawName: string,
+  rawVersion: string,
+  now: Date,
+  publicUrl: string,
+): Promise<{ eco: Eco; name: string } & PackageVersion> {
+  return setYanked(env, eco, rawName, rawVersion, false, now, publicUrl);
 }
 
 /** `DELETE /api/v1/packages/<eco>/<name>/<version>`: the version can be published again. */
@@ -178,18 +227,32 @@ export async function deleteVersion(
   const version = requireVersion(adapter, rawVersion);
   const name = storedName(adapter, rawName);
   const manifest = await readManifest(env, adapter.eco, name, version);
-  if (manifest === null) throw notFound("Version not found.");
-  await deleteVersionObjects(env, adapter.eco, name, version);
-  const ctx = { publicUrl };
-  const manifests = await rebuildIndex(env, adapter, name, ctx);
-  if (manifests.length === 0) {
-    await deleteIndexFiles(
-      env,
-      adapter.buildIndex(name, [manifest], ctx).map((f) => f.key),
-    );
+  if (manifest === null || !ownsManifest(adapter, name, manifest, version)) {
+    throw notFound("Version not found.");
   }
-  await removeVersionDeps(env, adapter.eco, name, version);
-  await refreshMeta(env, adapter, name, manifests, now);
+  // A retry of this delete answers 404, so if anything fails once the manifest may be gone,
+  // only a marker can still repair the derived state. The one written first covers an isolate
+  // that dies mid-request; the hourly repair may consume it while this request still runs, so
+  // a failure leaves a fresh marker as well (duplicates are harmless).
+  const indexKeys = indexKeysOf(adapter, name, manifest, publicUrl);
+  // No time in the marker: this one precedes the destructive step, and a delete that fails
+  // before removing anything changes nothing. Once objects are gone the rebuilt entry differs
+  // and `updated` moves anyway; the marker settlePackage writes carries the time.
+  const markerKey = await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now);
+  try {
+    await deleteVersionObjects(env, adapter.eco, name, version);
+  } catch (err) {
+    await markBestEffort(env, adapter.eco, name, publicUrl, indexKeys, now);
+    throw err;
+  }
+  await settlePackage(env, adapter, name, { publicUrl }, now, {
+    target: { version },
+    deps: "target",
+    touch: true,
+    indexKeys,
+    marker: "always",
+  });
+  await deleteMarkerBestEffort(env, markerKey);
   return { eco: adapter.eco, name, version, deleted: true };
 }
 
@@ -199,21 +262,41 @@ export async function deletePackage(
   eco: string,
   rawName: string,
   publicUrl: string,
+  now: Date,
 ): Promise<{ eco: Eco; name: string; deletedVersions: string[] }> {
   const adapter = requireAdapter(env, eco);
   const name = storedName(adapter, rawName);
-  const manifests = await listManifests(env, adapter.eco, name, adapter.compareVersions);
+  // Another package may share the keys (`@a/b__c`, `@a__b/c`): only this package's own
+  // manifests are deleted, and the other's versions and files stay. A pure alias owns none and
+  // has no meta entry, so it is not found.
+  const manifests = (await listManifests(env, adapter.eco, name, adapter.compareVersions)).filter(
+    (m) => ownsManifest(adapter, name, m),
+  );
   const listed = Object.hasOwn((await readPackagesMeta(env))[adapter.eco], name);
   if (manifests.length === 0 && !listed) throw notFound("Package not found.");
-  for (const m of manifests) await deleteVersionObjects(env, adapter.eco, name, m.version);
-  if (manifests.length > 0) {
-    await deleteIndexFiles(
-      env,
-      adapter.buildIndex(name, manifests, { publicUrl }).map((f) => f.key),
-    );
+  const indexKeys = manifests.flatMap((m) => indexKeysOf(adapter, name, m, publicUrl));
+  // As in deleteVersion: the marker precedes the destructive step (without a time), and a
+  // failure adds one.
+  const markerKey =
+    manifests.length > 0
+      ? await writeRepairMarker(env, adapter.eco, name, publicUrl, indexKeys, now)
+      : undefined;
+  try {
+    for (const m of manifests) await deleteVersionObjects(env, adapter.eco, name, m.version);
+  } catch (err) {
+    if (markerKey !== undefined) {
+      await markBestEffort(env, adapter.eco, name, publicUrl, indexKeys, now);
+    }
+    throw err;
   }
-  await removePackageFromMeta(env, adapter.eco, name);
-  await replacePackageDeps(env, adapter.eco, name, new Map());
+  // A version published meanwhile stays visible: the rebuild goes by what is left.
+  await settlePackage(env, adapter, name, { publicUrl }, now, {
+    deps: "all",
+    touch: true,
+    indexKeys,
+    ...(markerKey !== undefined ? { marker: "always" as const } : {}),
+  });
+  if (markerKey !== undefined) await deleteMarkerBestEffort(env, markerKey);
   return {
     eco: adapter.eco,
     name,
@@ -234,15 +317,15 @@ export async function reindex(
 ): Promise<{ eco: Eco; name: string; manifests: number }> {
   const adapter = requireAdapter(env, eco);
   const name = storedName(adapter, rawName);
-  const manifests = await rebuildIndex(env, adapter, name, { publicUrl });
+  // settlePackage leaves out the manifests of another package under the same keys. A name that
+  // owns none of them is not found, but the settle first hands the shared index files to the
+  // single other package under the keys (built from its own manifests, written with
+  // skipUnchanged), so the owner's data is correct and only then does this answer 404.
+  const { manifests } = await settlePackage(env, adapter, name, { publicUrl }, now, {
+    deps: "all",
+    touch: true,
+  });
   if (manifests.length === 0) throw notFound("Package not found.");
-  await replacePackageDeps(
-    env,
-    adapter.eco,
-    name,
-    new Map(manifests.map((m) => [m.version, adapter.dependencies(m)])),
-  );
-  await refreshMeta(env, adapter, name, manifests, now);
   return { eco: adapter.eco, name, manifests: manifests.length };
 }
 
@@ -525,10 +608,14 @@ function parseRoleGrants(
     yank: [...base.yank],
     delete: [...base.delete],
   };
-  const check = (value: unknown) => validateGrants(value, validateRange);
+  const check = (value: unknown, role?: GrantRole) => validateGrants(value, role);
   if (roles.length === 1 && roles[0] === "admin") {
-    for (const field of ["grants", ...GRANT_ROLES.map((role) => `${role}_grants`)]) {
-      if (body[field] !== undefined && check(body[field]).length > 0) {
+    const fields: [string, GrantRole | undefined][] = [
+      ["grants", undefined],
+      ...GRANT_ROLES.map((role): [string, GrantRole] => [`${role}_grants`, role]),
+    ];
+    for (const [field, role] of fields) {
+      if (body[field] !== undefined && check(body[field], role).length > 0) {
         invalid("Admin credentials have no grants.");
       }
     }
@@ -545,12 +632,12 @@ function parseRoleGrants(
           "`yank_grants` and `delete_grants`.",
       );
     }
-    next[only as GrantRole] = check(body.grants);
+    next[only as GrantRole] = check(body.grants, only as GrantRole);
   } else {
     for (const role of GRANT_ROLES) {
       const value = body[`${role}_grants`];
       if (value === undefined) continue;
-      const grants = check(value);
+      const grants = check(value, role);
       if (!roles.includes(role) && grants.length > 0) {
         invalid(`This credential has no ${role} role, so it takes no \`${role}_grants\`.`);
       }
@@ -596,14 +683,14 @@ function withIncludePublic(record: CredentialRecord, includePublic: boolean): Cr
   return next;
 }
 
-/** `GET /api/v1/credentials`: every KV credential, sorted by project. */
+/** `GET /api/v2/credentials`: every KV credential, sorted by project. */
 export async function listCredentialViews(
   env: CredentialAdminEnv,
 ): Promise<{ credentials: Credential[] }> {
   return { credentials: await Promise.all((await listCredentials(env)).map(toCredential)) };
 }
 
-/** `GET /api/v1/credentials/<project>`. */
+/** `GET /api/v2/credentials/<project>`. */
 export async function readCredentialView(
   env: CredentialAdminEnv,
   project: string,
@@ -625,12 +712,18 @@ async function storeNewCredential(
   // `null`: a credential without a secret yet; one is added later (6.17).
   if (secretSpec === null) {
     if (roles.includes("admin")) invalid("An admin credential needs a secret.");
-    const record = withIncludePublic({ project, roles, auth: [], grants }, includePublic);
+    const record = withIncludePublic(
+      { project, roles, auth: [], grants, migrationIssues: [] },
+      includePublic,
+    );
     await writeCredential(env, null, record);
     return { credential: await toCredential(record) };
   }
   const { entry, secret, login } = await newAuthEntry(env, project, secretSpec, roles, [], now);
-  const record = withIncludePublic({ project, roles, auth: [entry], grants }, includePublic);
+  const record = withIncludePublic(
+    { project, roles, auth: [entry], grants, migrationIssues: [] },
+    includePublic,
+  );
   await writeCredential(env, null, record);
   const credential = await toCredential(record);
   if (login !== undefined) return { credential, login };
@@ -640,7 +733,7 @@ async function storeNewCredential(
 }
 
 /**
- * `POST /api/v1/credentials`: a credential with its first secret (default `key`; `secret: null`
+ * `POST /api/v2/credentials`: a credential with its first secret (default `key`; `secret: null`
  * creates it without one).
  */
 export async function createCredential(
@@ -654,6 +747,8 @@ export async function createCredential(
   }
   const roles = parseRoles(body);
   const grants = parseRoleGrants(roles, body);
+  // A new credential has no issues: the ids are checked for their type and ignored.
+  parseResolveMigrationIssues(body);
   const includePublic = parseIncludePublic(roles, body);
   return storeNewCredential(
     env,
@@ -667,7 +762,7 @@ export async function createCredential(
 }
 
 /**
- * `PATCH /api/v1/credentials/<project>`: replaces the grants of the roles given and/or changes
+ * `PATCH /api/v2/credentials/<project>`: replaces the grants of the roles given and/or changes
  * the roles (`admin` too, except that the last admin credential keeps it). Existing secrets keep
  * exactly the roles they had: adding a role never widens them.
  */
@@ -686,12 +781,14 @@ export async function updateGrants(
     ...GRANT_ROLES.map((role) => `${role}_grants`),
     "roles",
     "include_public",
+    "resolveMigrationIssues",
   ];
   if (!fields.some((field) => field in body)) {
     invalid(
-      "`grants`, `read_grants`, `publish_grants`, `yank_grants`, `delete_grants`, `roles` or `include_public` is required.",
+      "`grants`, `read_grants`, `publish_grants`, `yank_grants`, `delete_grants`, `roles`, `include_public` or `resolveMigrationIssues` is required.",
     );
   }
+  const resolved = parseResolveMigrationIssues(body);
   // Before the checks that read other credentials: a malformed value is always `400`.
   checkIncludePublicType(body);
   let roles = record.roles;
@@ -722,12 +819,53 @@ export async function updateGrants(
     }
   }
   const includePublic = parseIncludePublic(roles, body, record.include_public === true);
-  const updated = withIncludePublic({ ...record, roles, grants, auth }, includePublic);
+  // A role the credential no longer holds lost its grants (`parseRoleGrants`), and its issues
+  // go with them; an admin-only credential holds none of the four.
+  const migrationIssues = reconcileMigrationIssues(
+    record.migrationIssues,
+    Object.fromEntries(
+      GRANT_ROLES.filter((role) => roles.includes(role)).map((role) => [
+        role,
+        grantsFor(roles, grants, role),
+      ]),
+    ),
+    resolved,
+  );
+  const updated = withIncludePublic(
+    { ...record, roles, grants, auth, migrationIssues },
+    includePublic,
+  );
   await writeCredential(env, record, updated);
   return toCredential(updated);
 }
 
-/** `DELETE /api/v1/credentials/<project>`; the last admin cannot be deleted (`403`). */
+/**
+ * The panel's actions on a migration issue of a credential (docs/api.md 5.4), applied as the
+ * `PATCH` the API accepts: "Replace with…" sends the role's active grants plus the corrected
+ * grant together with the issue id (validated like any list, one write, nothing written when it
+ * is invalid); "Mark as reviewed" and "Remove" send the id alone.
+ */
+export async function settleCredentialIssue(
+  env: CredentialAdminEnv,
+  project: string,
+  id: string,
+  action: IssueAction,
+  versions = "",
+  now: Date = new Date(),
+): Promise<Credential> {
+  const record = await requireCredential(env, project);
+  const { issue, replacement } = planIssueAction(record.migrationIssues, id, action, versions);
+  const body: Record<string, unknown> = { resolveMigrationIssues: [id] };
+  if (replacement !== null) {
+    body[`${issue.role}_grants`] = [
+      ...grantsFor(record.roles, record.grants, issue.role),
+      replacement,
+    ];
+  }
+  return updateGrants(env, project, body, now);
+}
+
+/** `DELETE /api/v2/credentials/<project>`; the last admin cannot be deleted (`403`). */
 export async function removeCredential(
   env: CredentialAdminEnv,
   project: string,

@@ -21,6 +21,14 @@ export function apiPath(...segments: string[]): string {
 }
 
 /**
+ * An `/api/v2` path with every segment percent-encoded: the operations that moved in Worker
+ * 0.6.0 (credentials, public access, public repositories; docs/api.md 1.1).
+ */
+export function apiPathV2(...segments: string[]): string {
+  return `/api/v2/${segments.map(encodeURIComponent).join("/")}`;
+}
+
+/**
  * The panel page of a credential. The project `new` would be taken for the create form
  * (`/admin/credentials/new`), so its first letter is percent-encoded: the router compares the
  * raw segment with literal ones and decodes parameters, so `%6Eew` reaches the credential.
@@ -178,7 +186,7 @@ export function adminPackagesPage(
   };
   const hint = organize
     ? "Check the packages to move, then choose where they go."
-    : "Open a package to yank or delete its versions.";
+    : "Open a package to yank, unyank or delete its versions.";
   const content =
     packages.length === 0
       ? markup`<div class="pkg-empty"><p>${NO_PACKAGES_PUBLISHED}</p></div>`
