@@ -10,6 +10,7 @@ import {
   combineAlternatives,
   equivalentAlternative,
   narrowedAlternative,
+  UNPARSABLE_REASON,
   unparsableTranslation,
   unsupportedAlternative,
   isUnsafeNumericId,
@@ -21,6 +22,7 @@ import {
   isNuGetPrerelease,
   isValidNuGetVersion,
   parseNuGetRange,
+  parseNuGetRange050,
   type NuGetRange,
   type NuGetVersion,
 } from "./version";
@@ -51,62 +53,27 @@ const HAZARD = "a bound has a numeric identifier above 2^53 - 1, which 0.5.0 com
  * Why 0.5.0 evaluated a stored NuGet constraint differently from the current code, or `null`.
  * 0.5.0 compared two numeric prerelease identifiers with `Number()`, which is not injective
  * above 2^53 - 1 (`9007199254740992` and `9007199254740993` compared equal); the comparator is
- * exact now, so a translation of a bound with such an identifier could widen or change the old
- * set. Decided on the bounds as written, so that it also covers an interval the current parser
- * rejects but 0.5.0 accepted (`[1.0.0-9007199254740993,1.0.0-9007199254740992]`: equal bounds
- * there). A plain version (a minimum) and the exact form `[x]` count as bounds; floating
- * ranges do not (they compare no identifiers).
+ * exact now. Decided on the parsed structure (build metadata is not part of it), in three
+ * outcomes:
+ *
+ * - 0.5.0 accepted the constraint and no bound has an unsafe numeric prerelease identifier:
+ *   `null` (translated normally);
+ * - 0.5.0 accepted it and a bound has one: the hazard reason (a translation could widen or
+ *   change the old set); this also covers an interval the current parser rejects but 0.5.0
+ *   accepted (`[1.0.0-9007199254740993,1.0.0-9007199254740992]`: equal bounds there);
+ * - 0.5.0 rejected it (it matched nothing) but the current parser accepts it
+ *   (`[1.0.0-9007199254740992,1.0.0-9007199254740993)`: equal bounds, not both inclusive): the
+ *   grant must stay inactive, so it is unsupported rather than an active translation.
+ *
+ * A constraint invalid in both is left to the translator ("did not parse"). A plain version (a
+ * minimum) and the exact form `[x]` count as bounds; floating ranges compare no identifiers.
  */
 export function nugetLegacyHazard(constraint: string): string | null {
-  const text = constraint.trim();
-  if (text === "" || (text.includes("*") && !/^[[(]/.test(text))) return null;
-  const bracket = /^[[(]/.test(text);
-  if (bracket && !/[\])]$/.test(text)) return null;
-  const pieces = (bracket ? text.slice(1, -1) : text).split(",");
-  const unsafe = pieces.some((p) => hasUnsafeNumericId(p.trim()));
-  if (!unsafe) return null;
-  // Only a constraint 0.5.0 accepted is a hazard (otherwise it "did not parse"). Its `Number`
-  // comparison is the exact one on the identifiers rounded to the doubles it compared.
-  const rounded = pieces.map((p) => roundUnsafeIds(p.trim()));
-  if (rounded.includes(null)) return HAZARD;
-  const rewritten = bracket
-    ? `${text[0]}${rounded.join(",")}${text.slice(-1)}`
-    : (rounded[0] ?? "");
-  return parseNuGetRange(rewritten) === null ? null : HAZARD;
-}
-
-/** The dot-separated identifiers of the prerelease of a written version (`[]` if none). */
-function prereleaseIds(version: string): string[] {
-  const dash = version.indexOf("-");
-  if (dash < 0) return [];
-  return (version.slice(dash + 1).split("+")[0] ?? "").split(".");
-}
-
-function hasUnsafeNumericId(version: string): boolean {
-  return prereleaseIds(version).some(isUnsafeNumericId);
-}
-
-/**
- * The version with every unsafe numeric identifier replaced by the double 0.5.0 compared it as
- * (written out in full); `null` when that double is not finite. An unsafe identifier with a
- * leading zero is left unchanged: 0.5.0 rejected it (a numeric prerelease identifier cannot have
- * one), so the rewritten constraint must fail to parse just as the original did.
- */
-function roundUnsafeIds(version: string): string | null {
-  const dash = version.indexOf("-");
-  if (dash < 0) return version;
-  const [pre = "", ...build] = version.slice(dash + 1).split("+");
-  const ids: string[] = [];
-  for (const id of pre.split(".")) {
-    if (!isUnsafeNumericId(id) || /^0\d/.test(id)) {
-      ids.push(id);
-      continue;
-    }
-    const n = Number(id);
-    if (!Number.isFinite(n)) return null;
-    ids.push(BigInt(n).toString());
-  }
-  return [`${version.slice(0, dash)}-${ids.join(".")}`, ...build].join("+");
+  const old = parseNuGetRange050(constraint);
+  if (old === null) return parseNuGetRange(constraint) === null ? null : UNPARSABLE_REASON;
+  if (old.kind !== "interval") return null;
+  const unsafe = [old.min, old.max].some((b) => b?.version.prerelease.some(isUnsafeNumericId));
+  return unsafe ? HAZARD : null;
 }
 
 const PRE_ONLY = "prereleases inside the range are no longer included";

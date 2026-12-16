@@ -105,9 +105,12 @@ export function combineAlternatives(
   };
 }
 
+/** Why a constraint that 0.5.0 rejected has no active translation. */
+export const UNPARSABLE_REASON = "it did not parse in 0.5.0 and matched no version";
+
 /** The translation of a constraint that does not parse in the old syntax. */
 export function unparsableTranslation(): LegacyVersionsTranslation {
-  return unsupportedTranslation("it did not parse in 0.5.0 and matched no version");
+  return unsupportedTranslation(UNPARSABLE_REASON);
 }
 
 /** `M.m.p` with a prerelease as written in a comparator (`1.2.3-rc.2`). */

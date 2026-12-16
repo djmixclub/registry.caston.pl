@@ -103,17 +103,32 @@ function compareDigits(a: string, b: string): number {
   return x === y ? 0 : x < y ? -1 : 1;
 }
 
-function compareIds(a: string, b: string): number {
-  const na = /^\d+$/.test(a);
-  const nb = /^\d+$/.test(b);
-  if (na && nb) return compareDigits(a, b);
-  if (na !== nb) return na ? -1 : 1;
-  const x = a.toLowerCase();
-  const y = b.toLowerCase();
-  return x === y ? 0 : x < y ? -1 : 1;
+/** Compares two prerelease identifiers: negative, `0` or positive (`NaN` is possible in 0.5.0). */
+type IdComparator = (a: string, b: string) => number;
+
+function compareIdsWith(numeric: IdComparator): IdComparator {
+  return (a, b) => {
+    const na = /^\d+$/.test(a);
+    const nb = /^\d+$/.test(b);
+    if (na && nb) return numeric(a, b);
+    if (na !== nb) return na ? -1 : 1;
+    const x = a.toLowerCase();
+    const y = b.toLowerCase();
+    return x === y ? 0 : x < y ? -1 : 1;
+  };
 }
 
-function compareParsed(a: NuGetVersion, b: NuGetVersion): number {
+/** The exact comparison (current behaviour). */
+const compareIds = compareIdsWith(compareDigits);
+
+/**
+ * An emulation of 0.5.0: two numeric identifiers compared with `Number()`, which is not
+ * injective above 2^53 - 1 (and gives `NaN` for two infinities). Used only to decide which
+ * stored constraints 0.5.0 accepted (see `nugetLegacyHazard`); never to compare versions.
+ */
+const compareIds050 = compareIdsWith((a, b) => Math.sign(Number(a) - Number(b)));
+
+function compareParsed(a: NuGetVersion, b: NuGetVersion, ids: IdComparator = compareIds): number {
   for (let i = 0; i < 4; i++) {
     const d = Math.sign((a.parts[i] ?? 0) - (b.parts[i] ?? 0));
     if (d !== 0) return d;
@@ -123,7 +138,7 @@ function compareParsed(a: NuGetVersion, b: NuGetVersion): number {
   }
   const n = Math.min(a.prerelease.length, b.prerelease.length);
   for (let i = 0; i < n; i++) {
-    const d = compareIds(a.prerelease[i] ?? "", b.prerelease[i] ?? "");
+    const d = ids(a.prerelease[i] ?? "", b.prerelease[i] ?? "");
     if (d !== 0) return d;
   }
   return Math.sign(a.prerelease.length - b.prerelease.length);
@@ -171,7 +186,7 @@ function parseBound(text: string, inclusive: boolean): Bound | null | undefined 
   return version === null ? undefined : { version, inclusive };
 }
 
-function parseInterval(range: string): NuGetRange | null {
+function parseInterval(range: string, ids: IdComparator): NuGetRange | null {
   const open = range[0];
   const close = range[range.length - 1];
   if ((close !== "]" && close !== ")") || range.length < 3) return null;
@@ -190,7 +205,7 @@ function parseInterval(range: string): NuGetRange | null {
   const max = parseBound(pieces[1] ?? "", maxInclusive);
   if (min === undefined || max === undefined || (min === null && max === null)) return null;
   if (min !== null && max !== null) {
-    const c = compareParsed(min.version, max.version);
+    const c = compareParsed(min.version, max.version, ids);
     if (c > 0 || (c === 0 && !(min.inclusive && max.inclusive))) return null;
   }
   return { kind: "interval", min, max };
@@ -216,16 +231,29 @@ function parseFloating(range: string): NuGetRange | null {
   return null;
 }
 
-/** Parses a NuGet version range; `null` when invalid. */
-export function parseNuGetRange(range: string): NuGetRange | null {
+function parseRange(range: string, ids: IdComparator): NuGetRange | null {
   const t = range.trim();
   if (t === "") return { kind: "all" };
-  if (t.startsWith("[") || t.startsWith("(")) return parseInterval(t);
+  if (t.startsWith("[") || t.startsWith("(")) return parseInterval(t, ids);
   if (t.includes("*")) return parseFloating(t);
   const version = parseNuGetVersion(t);
   return version === null
     ? null
     : { kind: "interval", min: { version, inclusive: true }, max: null };
+}
+
+/** Parses a NuGet version range; `null` when invalid. */
+export function parseNuGetRange(range: string): NuGetRange | null {
+  return parseRange(range, compareIds);
+}
+
+/**
+ * Parses a range the way 0.5.0 did, with its inexact `Number()` comparison of numeric
+ * prerelease identifiers (it rejected `[1.0.0-9007199254740992,1.0.0-9007199254740993)`: equal
+ * bounds, not both inclusive). Only for deciding which stored constraints 0.5.0 accepted.
+ */
+export function parseNuGetRange050(range: string): NuGetRange | null {
+  return parseRange(range, compareIds050);
 }
 
 /** Whether a range parses in NuGet's syntax. */
