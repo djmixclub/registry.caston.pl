@@ -21,7 +21,7 @@ import {
 /** The parts of an adapter the migration needs. */
 export type LegacyGrantAdapter = Pick<
   Adapter,
-  keyof GrantVersionScheme | "translateLegacyVersions"
+  keyof GrantVersionScheme | "translateLegacyVersions" | "legacyHazard"
 >;
 
 /** A 0.5.0 grant that was narrowed or could not be migrated (stored as `migrationIssues`). */
@@ -66,7 +66,9 @@ function unsupported(reason: string): GrantTranslation {
  * Translates one 0.5.0 grant. The literal `*` (or a blank value) always meant every version,
  * prereleases included, and stays `*`. Anything else is a native constraint: the adapter's
  * translation is checked by the new grammar (and replaced by its canonical form), so a text the
- * grammar rejects, or a native match-all that came out as `*`, makes the grant unsupported.
+ * grammar rejects, or a native match-all that came out as `*`, makes the grant unsupported, and
+ * so does a hazard the adapter names (a constraint 0.5.0 compared in a way the translation
+ * cannot reproduce).
  * Package, `transitive` and `dependency` are kept as they are.
  */
 export function translateLegacyGrant(grant: Grant, adapter: LegacyGrantAdapter): GrantTranslation {
@@ -74,6 +76,8 @@ export function translateLegacyGrant(grant: Grant, adapter: LegacyGrantAdapter):
   if (constraint === "" || constraint === "*") {
     return { status: "equivalent", grant: { ...grant, versions: "*" }, reason: null };
   }
+  const hazard = adapter.legacyHazard?.(constraint) ?? null;
+  if (hazard !== null) return unsupported(hazard);
   const translated = adapter.translateLegacyVersions(constraint);
   if (translated.status === "unsupported" || translated.versions === null) {
     return unsupported(translated.reason ?? "it cannot be expressed in the grant syntax");

@@ -80,9 +80,14 @@ out breaking changes and changes that require a data migration in their own sect
 
 ### Fixed
 
-- Legacy (0.5.0) NuGet constraints with a numeric prerelease identifier above 2^53 - 1 in a bound,
-  which 0.5.0 compared inexactly (`Number()`), are reported as `unsupported` instead of being
-  translated; the translation could widen access or be labelled `equivalent` wrongly.
+- Stored 0.5.0 grants that 0.5.0 evaluated in a way the translation cannot reproduce are
+  reported as `unsupported` with a truthful reason, instead of being translated (which could
+  widen access or be labelled `equivalent` wrongly) or reported as "did not parse in 0.5.0":
+  a NuGet bound with a numeric prerelease identifier above 2^53 - 1 (0.5.0 compared such
+  identifiers inexactly, with `Number()`; an interval that is reversed only after that
+  comparison included) and a Composer prerelease label followed by a number above 2^53 - 1
+  such as `beta9007199254740993` (0.5.0 compared it as text). The "Add to public" proposals
+  built from manifest constraints are not affected.
 - npm names with `_` can share R2 keys (`@a__b/c` and `@a/b__c` both encode to `@a__b__c`).
   `publish/init` now refuses such a name when the keys already hold another package's manifests
   (`400 invalid_request`, without naming the other package), and `publish/commit` checks again.
@@ -163,8 +168,9 @@ out breaking changes and changes that require a data migration in their own sect
 ### Requires migration
 
 - Data schema version 5: grants are in the shared syntax and records carry `"grantSyntax": 2`
-  once written by 0.6.0. There is no conversion run: versions 4 and 5 have no migration step, the first
-  request after the upgrade writes one key, `schema_version` 5, and no `503` window comes from
+  once written by 0.6.0. There is no conversion run: versions 4 and 5 have no migration step,
+  the first request after the upgrade writes one key, `schema_version` 5, and no `503` window
+  comes from
   them (a `503 migration_in_progress` only appears while migrations 1 to 3 run on an
   installation from before 0.5.0, or while another isolate holds the migration lock). Grants
   of 0.5.0 are translated every time they are read and never widen access: a converted grant

@@ -4,6 +4,7 @@
  * `packages.json`, filters metadata by grants and renders the client configuration snippets.
  */
 
+import { composerLegacyHazard } from "./legacy";
 import { translateSemverRange } from "../../core/legacyRanges";
 import { ValidationError } from "../../core/errors";
 import { isValidRange, satisfies } from "../../core/semver";
@@ -573,5 +574,6 @@ export const composerAdapter: Adapter = {
       eco: "composer",
       validateVersion: validateComposerVersion,
     }),
+  legacyHazard: composerLegacyHazard,
   dependencies,
 };

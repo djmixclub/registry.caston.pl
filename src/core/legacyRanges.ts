@@ -47,6 +47,23 @@ export function emptyAlternative(): LegacyAlternative {
   return equivalentAlternative();
 }
 
+/** `Number.MAX_SAFE_INTEGER` (2^53 - 1) as digits: the largest number 0.5.0 compared exactly. */
+const MAX_SAFE_DIGITS = "9007199254740991";
+
+/** Whether digits are a number above 2^53 - 1 (decided on the digits, never with `Number`). */
+export function isUnsafeNumber(digits: string): boolean {
+  const d = digits.replace(/^0+(?=\d)/, "");
+  return (
+    d.length > MAX_SAFE_DIGITS.length ||
+    (d.length === MAX_SAFE_DIGITS.length && d > MAX_SAFE_DIGITS)
+  );
+}
+
+/** Whether a prerelease identifier is a number above 2^53 - 1. */
+export function isUnsafeNumericId(id: string): boolean {
+  return /^\d+$/.test(id) && isUnsafeNumber(id);
+}
+
 /** A whole constraint with no safe translation. */
 export function unsupportedTranslation(reason: string): LegacyVersionsTranslation {
   return { status: "unsupported", versions: null, reason };

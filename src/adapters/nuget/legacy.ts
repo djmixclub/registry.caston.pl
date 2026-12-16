@@ -12,6 +12,7 @@ import {
   narrowedAlternative,
   unparsableTranslation,
   unsupportedAlternative,
+  isUnsafeNumericId,
   type LegacyAlternative,
 } from "../../core/legacyRanges";
 import type { LegacyVersionsTranslation } from "../types";
@@ -44,27 +45,66 @@ function writtenBounds(range: string): { min: string | null; max: string | null 
   return { min: min === "" ? null : min, max: max === "" ? null : max };
 }
 
-/** `Number.MAX_SAFE_INTEGER` (2^53 - 1) as digits: the largest id 0.5.0 compared exactly. */
-const MAX_SAFE_DIGITS = "9007199254740991";
+const HAZARD = "a bound has a numeric identifier above 2^53 - 1, which 0.5.0 compared inexactly";
 
-/** Whether a numeric identifier is above 2^53 - 1 (decided on the digits, never with `Number`). */
-function isUnsafeNumericId(id: string): boolean {
-  if (!/^\d+$/.test(id)) return false;
-  const digits = id.replace(/^0+(?=\d)/, "");
-  return digits.length > MAX_SAFE_DIGITS.length
-    ? true
-    : digits.length === MAX_SAFE_DIGITS.length && digits > MAX_SAFE_DIGITS;
+/**
+ * Why 0.5.0 evaluated a stored NuGet constraint differently from the current code, or `null`.
+ * 0.5.0 compared two numeric prerelease identifiers with `Number()`, which is not injective
+ * above 2^53 - 1 (`9007199254740992` and `9007199254740993` compared equal); the comparator is
+ * exact now, so a translation of a bound with such an identifier could widen or change the old
+ * set. Decided on the bounds as written, so that it also covers an interval the current parser
+ * rejects but 0.5.0 accepted (`[1.0.0-9007199254740993,1.0.0-9007199254740992]`: equal bounds
+ * there). A plain version (a minimum) and the exact form `[x]` count as bounds; floating
+ * ranges do not (they compare no identifiers).
+ */
+export function nugetLegacyHazard(constraint: string): string | null {
+  const text = constraint.trim();
+  if (text === "" || (text.includes("*") && !/^[[(]/.test(text))) return null;
+  const bracket = /^[[(]/.test(text);
+  if (bracket && !/[\])]$/.test(text)) return null;
+  const pieces = (bracket ? text.slice(1, -1) : text).split(",");
+  const unsafe = pieces.some((p) => hasUnsafeNumericId(p.trim()));
+  if (!unsafe) return null;
+  // Only a constraint 0.5.0 accepted is a hazard (otherwise it "did not parse"). Its `Number`
+  // comparison is the exact one on the identifiers rounded to the doubles it compared.
+  const rounded = pieces.map((p) => roundUnsafeIds(p.trim()));
+  if (rounded.includes(null)) return HAZARD;
+  const rewritten = bracket
+    ? `${text[0]}${rounded.join(",")}${text.slice(-1)}`
+    : (rounded[0] ?? "");
+  return parseNuGetRange(rewritten) === null ? null : HAZARD;
+}
+
+/** The dot-separated identifiers of the prerelease of a written version (`[]` if none). */
+function prereleaseIds(version: string): string[] {
+  const dash = version.indexOf("-");
+  if (dash < 0) return [];
+  return (version.slice(dash + 1).split("+")[0] ?? "").split(".");
+}
+
+function hasUnsafeNumericId(version: string): boolean {
+  return prereleaseIds(version).some(isUnsafeNumericId);
 }
 
 /**
- * 0.5.0 compared two numeric prerelease identifiers with `Number()`, which is not injective
- * above 2^53 - 1 (`9007199254740992` and `9007199254740993` compared equal). The comparator is
- * exact now, so a bound with such an identifier could widen or change the old set.
+ * The version with every unsafe numeric identifier replaced by the double 0.5.0 compared it as
+ * (written out in full); `null` when that double is not finite.
  */
-function hasInexactBound(range: Extract<NuGetRange, { kind: "interval" }>): boolean {
-  return [range.min, range.max].some(
-    (bound) => bound !== null && bound.version.prerelease.some(isUnsafeNumericId),
-  );
+function roundUnsafeIds(version: string): string | null {
+  const dash = version.indexOf("-");
+  if (dash < 0) return version;
+  const [pre = "", ...build] = version.slice(dash + 1).split("+");
+  const ids: string[] = [];
+  for (const id of pre.split(".")) {
+    if (!isUnsafeNumericId(id)) {
+      ids.push(id);
+      continue;
+    }
+    const n = Number(id);
+    if (!Number.isFinite(n)) return null;
+    ids.push(BigInt(n).toString());
+  }
+  return [`${version.slice(0, dash)}-${ids.join(".")}`, ...build].join("+");
 }
 
 const PRE_ONLY = "prereleases inside the range are no longer included";
@@ -75,11 +115,6 @@ function translateInterval(
   text: string,
 ): LegacyAlternative {
   const { min, max } = range;
-  if (hasInexactBound(range)) {
-    return unsupportedAlternative(
-      "a bound has a numeric identifier above 2^53 - 1, which 0.5.0 compared inexactly",
-    );
-  }
   const written = writtenBounds(text);
   if (
     min !== null &&

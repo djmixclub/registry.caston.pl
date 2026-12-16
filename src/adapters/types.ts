@@ -492,6 +492,13 @@ export interface Adapter {
    */
   translateLegacyVersions(constraint: string): LegacyVersionsTranslation;
   /**
+   * Optional: why 0.5.0 evaluated this stored grant constraint (native syntax, never `*` or
+   * blank) differently from the current code, so that translating it could widen or change
+   * the old set, or `null`. A reason makes the stored grant `unsupported`. It concerns 0.5.0
+   * grants only: a manifest constraint ("Add to public") has no 0.5.0 meaning. Pure; never throws.
+   */
+  legacyHazard?(constraint: string): string | null;
+  /**
    * The dependencies a version declares in its manifest (`native`), every kind (optional,
    * dev, peer) included, for transitive access (docs/api.md 5.3). The kernel keeps only the
    * names that exist in this registry; `[]` when the ecosystem has no dependencies.

@@ -11,6 +11,7 @@ import { ADAPTERS } from "../../src/adapters/index";
 import type { Eco } from "../../src/adapters/types";
 import { translateLegacyGrant } from "../../src/core/grantMigration";
 import { compileGrants } from "../../src/core/grants";
+import { dependencyProposals, translateConstraint } from "../../src/core/public";
 import { v050Allows, v050ValidRange } from "../fixtures/v050/oracle";
 
 const LOW = "1.0.0-9007199254740992";
@@ -151,5 +152,104 @@ describe("other ecosystems with numbers above 2^53 - 1 (the audit)", () => {
     ] as const) {
       expectFaithful("maven", versions, version);
     }
+  });
+});
+
+describe("the 0.5.0 hazards belong to stored grants only", () => {
+  const NUGET_REASON =
+    "a bound has a numeric identifier above 2^53 - 1, which 0.5.0 compared inexactly";
+  const COMPOSER_REASON =
+    "a prerelease label has a number above 2^53 - 1, which 0.5.0 compared as text";
+
+  it("nuget: a reversed interval of Number-equal bounds is the inexact bound, not unparsable", () => {
+    const versions = `[${HIGH},${LOW}]`;
+    expect(v050ValidRange("nuget", versions)).toBe(true);
+    expect(translate("nuget", versions)).toEqual({
+      status: "unsupported",
+      grant: null,
+      reason: NUGET_REASON,
+    });
+    // Truly reversed in 0.5.0 as well: it never parsed.
+    const reversed = "[1.0.0-9007199254740993,1.0.0-5]";
+    expect(v050ValidRange("nuget", reversed)).toBe(false);
+    expect(translate("nuget", reversed).reason).toContain("did not parse in 0.5.0");
+  });
+
+  it("nuget: a plain version, the exact form and each side of an interval are bounds", () => {
+    for (const versions of [HIGH, `[${HIGH}]`, `(${LOW},)`, `(,${HIGH}]`, `[1.0.0-1,${HIGH})`]) {
+      expect(translate("nuget", versions).reason, versions).toBe(NUGET_REASON);
+    }
+    for (const versions of [
+      "1.*",
+      "1.0.0-beta*",
+      "[1.0.0,2.0.0)",
+      "[1.0.0-beta9007199254740993]",
+    ]) {
+      expect(translate("nuget", versions).reason, versions).not.toBe(NUGET_REASON);
+    }
+  });
+
+  it("nuget: a manifest constraint with an unsafe bound is translated exactly (a proposal)", () => {
+    for (const constraint of [`(${LOW},)`, `[${HIGH}]`, `[1.0.0-1,${HIGH})`]) {
+      const translation = translateConstraint("nuget", constraint);
+      expect(translation, constraint).toHaveProperty("versions");
+      const plan = dependencyProposals(
+        {
+          eco: "nuget",
+          name: "sdk",
+          constraints: [constraint],
+          versions: [HIGH],
+          missing: [HIGH],
+          requiredBy: [],
+        },
+        [],
+      );
+      expect(plan.untranslatable, constraint).toEqual([]);
+      expect(plan.proposals, constraint).toHaveLength(1);
+    }
+  });
+
+  it("composer: a label with a number above 2^53 - 1 is unsupported with its own reason", () => {
+    for (const versions of [
+      "<1.0.0-beta9007199254740993",
+      ">=1.0.0-BETA9007199254740993",
+      "1.0.0-beta9007199254740993",
+      "<=1.0.0-rc.beta9007199254740992 || 2.0.0",
+      "^1.0.0-RC9007199254740993@beta",
+      ">=v1.0.0-beta9007199254740993, <2.0.0",
+      "1.0.0-alpha1 - 1.0.0-beta9007199254740993",
+      "1.0.0-beta9007199254740993+build",
+    ]) {
+      expect(v050ValidRange("composer", versions), versions).toBe(true);
+      expect(translate("composer", versions), versions).toEqual({
+        status: "unsupported",
+        grant: null,
+        reason: COMPOSER_REASON,
+      });
+    }
+    // 0.5.0 really admitted a version the label sorts above as text.
+    expect(v050Allows("composer", "1.0.0-beta1", "<1.0.0-beta9007199254740993")).toBe(true);
+  });
+
+  it('composer: what 0.5.0 did not parse keeps the "did not parse" reason', () => {
+    for (const versions of [
+      "<1.0.0-9007199254740993", // a purely numeric identifier
+      "<1.0.0-beta9007199254740993 <<2.0",
+      ">>1.0",
+    ]) {
+      const expected = v050ValidRange("composer", versions);
+      const converted = translate("composer", versions);
+      if (!expected) expect(converted.reason, versions).toContain("did not parse in 0.5.0");
+      else expect(converted.reason, versions).toBe(COMPOSER_REASON);
+    }
+    expect(v050ValidRange("composer", "<1.0.0-9007199254740993")).toBe(false);
+    expect(translate("composer", "<1.0.0-9007199254740993").reason).toContain("did not parse");
+    expect(translate("composer", "<1.0.0-beta9007199254740991").status).not.toBe("unsupported");
+  });
+
+  it("composer: a manifest constraint is not given the 0.5.0 reasons", () => {
+    const translation = translateConstraint("composer", "<1.0.0-beta9007199254740993");
+    expect(translation).toHaveProperty("reason");
+    expect(JSON.stringify(translation)).not.toContain("0.5.0");
   });
 });
