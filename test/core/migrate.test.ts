@@ -500,8 +500,8 @@ describe("migrations 4 and 5", () => {
     await env.AUTH.delete(SCHEMA_VERSION_KEY);
   });
 
-  it("has a one minute lock", () => {
-    expect(MIGRATE_LOCK_TTL).toBe(60);
+  it("has a five minute lock", () => {
+    expect(MIGRATE_LOCK_TTL).toBe(300);
   });
 
   it("advances the schema version to 5 and writes no credential or public key", async () => {

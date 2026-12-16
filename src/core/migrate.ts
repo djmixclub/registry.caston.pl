@@ -19,8 +19,12 @@ export type MigrateEnv = Pick<Env, "AUTH" | "R2_BUCKET">;
 export const SCHEMA_VERSION_KEY = "schema_version";
 /** KV key of the best-effort lock held while migrations run. */
 export const MIGRATE_LOCK_KEY = "migrate:lock";
-/** Lifetime of the lock in seconds, so a crashed run never blocks migrations for long. */
-export const MIGRATE_LOCK_TTL = 60;
+/**
+ * Lifetime of the lock in seconds. A run renews it before every step (at most once per
+ * {@link SCHEMA_STAMP_INTERVAL_MS}, the KV same-key write limit), so the TTL only has to cover
+ * one step, and a crashed run never blocks migrations for longer than this.
+ */
+export const MIGRATE_LOCK_TTL = 300;
 
 /**
  * What a migration's `run` reports besides finishing: `"incomplete"` means it did a bounded part
@@ -112,6 +116,8 @@ export interface RunMigrationsOptions {
  * {@link SCHEMA_VERSION}). A stored version above the target (an older Worker deployed over
  * newer data) is left alone. The version is read again once the lock is held: if another isolate
  * finished in between, nothing runs and the result is `current`.
+ * The lock is renewed before each later step ({@link MIGRATE_LOCK_TTL}); a run that finds the
+ * lock held by another run then stops with an error instead of continuing.
  *
  * `schema_version` is written sparingly because of the KV same-key limit
  * ({@link SCHEMA_STAMP_INTERVAL_MS}): an intermediate stamp (after a step that is not the last
@@ -145,6 +151,7 @@ export async function runMigrations(
   try {
     // Time of the run's last `schema_version` write, or of the start while it wrote none.
     let lastStamp = now();
+    let lockWritten = lastStamp;
     let wrote = false;
     let stamped = 0;
     from = await readSchemaVersion(env);
@@ -152,6 +159,14 @@ export async function runMigrations(
     if (from >= target) return { status: "current", from, to: from, ran: [] };
     const due = migrations.filter((m) => m.to > from && m.to <= target);
     for (const [i, migration] of due.entries()) {
+      if (i > 0 && now() - lockWritten >= SCHEMA_STAMP_INTERVAL_MS) {
+        // Renew the lock so a long run is not duplicated; never take it over from another run.
+        const holder = await env.AUTH.get(MIGRATE_LOCK_KEY);
+        if (holder !== null && holder !== token)
+          throw new Error("Migration lock lost to another run");
+        await env.AUTH.put(MIGRATE_LOCK_KEY, token, { expirationTtl: MIGRATE_LOCK_TTL });
+        lockWritten = now();
+      }
       if ((await migration.run(env)) === "incomplete") {
         incomplete = true;
         break;
