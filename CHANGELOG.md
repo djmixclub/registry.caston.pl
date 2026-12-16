@@ -170,24 +170,24 @@ out breaking changes and changes that require a data migration in their own sect
 - Data schema version 5: grants are in the shared syntax and records carry `"grantSyntax": 2`
   once written by 0.6.0. There is no conversion run: versions 4 and 5 have no migration step,
   the first request after the upgrade writes one key, `schema_version` 5, and no `503` window
-  comes from
-  them (a `503 migration_in_progress` only appears while migrations 1 to 3 run on an
-  installation from before 0.5.0, or while another isolate holds the migration lock). Grants
-  of 0.5.0 are translated every time they are read and never widen access: a converted grant
-  allows only versions the old one allowed, including future ones. This covers the `versions`
-  of stored grants: transitive access follows the dependency constraints in the manifests,
-  evaluated with the current native semantics, which differ from 0.5.0 only for prerelease
-  numbers above 2^53 - 1 (NuGet compares them exactly, so a dependency range can reach a
-  different version set; in Composer such a label no longer parses and reaches nothing); set
-  `transitive: false` or list the versions to keep the old set exactly. Grants that are narrowed
-  are active with a `migrationIssues` entry; grants without a safe equivalent are inactive and
-  listed for an admin. A record is stored in the new format by its next write (an edit, a
-  secret change, a recorded one-time-code step, the hourly cleanup) and stays byte-identical
-  until then. Nothing is rewritten in the background because KV has no transactions: a
-  background rewrite could put a stale copy over newer data, for example restore a grant an
-  admin had revoked. Restoring 0.5.0 records into 0.6 later is safe and needs no migration.
-  If a migration fails (for example the write quota is used up), the exempt routes are still
-  served and everything else answers `500 internal_error` until a later request succeeds.
+  comes from them (a `503 migration_in_progress` only appears while migrations 1 to 3 run on
+  an installation from before 0.5.0, or while another isolate holds the migration lock).
+  Grants of 0.5.0 are translated every time they are read and never widen access: a converted
+  grant allows only versions the old one allowed, including future ones. This covers the
+  `versions` of stored grants: transitive access follows the dependency constraints in the
+  manifests, evaluated with the current native semantics, which differ from 0.5.0 only for
+  prerelease numbers above 2^53 - 1 (NuGet compares them exactly, so a dependency range can
+  reach a different version set; in Composer such a label no longer parses and reaches
+  nothing); set `transitive: false` or list the versions to keep the old set exactly. Grants
+  that are narrowed are active with a `migrationIssues` entry; grants without a safe
+  equivalent are inactive and listed for an admin. A record is stored in the new format by its
+  next write (an edit, a secret change, a recorded one-time-code step, the hourly cleanup) and
+  stays byte-identical until then. Nothing is rewritten in the background because KV has no
+  transactions: a background rewrite could put a stale copy over newer data, for example
+  restore a grant an admin had revoked. Restoring 0.5.0 records into 0.6 later is safe and
+  needs no migration. If a migration fails (for example the write quota is used up), the
+  exempt routes are still served and everything else answers `500 internal_error` until a
+  later request succeeds.
 - **Back up the `cred:` keys, `public-access`, `public-repositories` and `schema_version`
   before upgrading, and do not serve traffic with 0.5 and 0.6 Workers at the same time.** An
   older Worker cannot read records written by 0.6: roll back only by restoring that backup,
