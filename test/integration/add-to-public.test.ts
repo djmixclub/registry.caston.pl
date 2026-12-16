@@ -69,6 +69,9 @@ beforeAll(async () => {
   for (const version of ["0.9.0", "1.0.0", "1.5.0", "2.0.0", "3.0.0"]) {
     await publish("zeta/core", version);
   }
+  await publish("zeta/needs-one", "1.0.0", { "zeta/lib": "^1.0" });
+  await publish("zeta/needs-two", "1.0.0", { "zeta/lib": "^2.0" });
+  for (const version of ["1.0.0", "2.0.0"]) await publish("zeta/lib", version);
   const made = await call("POST", "/api/v2/public-repositories", {
     token: await credential("zeta-api", "admin"),
     body: { id: "zeta-repo", name: "Zeta", hosts: ["zeta.example.com"], grants: [APP, OTHER] },
@@ -381,5 +384,49 @@ describe("Add to public: what anonymous clients can download afterwards", () => 
     await add("/admin/public/add", "zeta/core", ["1.*", ">=2.0.0"]);
     expect((await anonymous("public", "3.0.0")).status).toBe(302);
     expect((await anonymous("public", "0.9.0")).status).toBe(404);
+  });
+});
+
+describe("a proposal that covers none of the missing versions", () => {
+  const NEEDS_ONE = {
+    eco: "composer" as const,
+    package: "zeta/needs-one",
+    versions: "*",
+    transitive: false,
+  };
+  const NEEDS_TWO = {
+    eco: "composer" as const,
+    package: "zeta/needs-two",
+    versions: "*",
+    transitive: false,
+  };
+  const LIB_1_0_0 = {
+    eco: "composer" as const,
+    package: "zeta/lib",
+    versions: "=1.0.0",
+    transitive: false,
+    dependency: true,
+  };
+
+  // `^1.0` is proposed as `1.*`, which is not granted but covers nothing: 1.0.0 is public already.
+  async function arrange(): Promise<void> {
+    await writePublicGrants(env, [NEEDS_ONE, NEEDS_TWO, LIB_1_0_0]);
+  }
+
+  it("is text on the page, not a box, and the other proposal stays tickable", async () => {
+    await arrange();
+    const html = await page("/admin/public/default");
+    expect(html).not.toContain('name="versions" value="1.*"');
+    expect(html).toContain("covers none of the missing versions");
+    expect(html).toContain('name="versions" value="2.*"');
+  });
+
+  it("is refused by the server, which is why the page must not offer it", async () => {
+    await arrange();
+    const res = await add("/admin/public/add", "zeta/lib", ["1.*", "2.*"]);
+    expect(res.status).toBe(400);
+    expect(await readPublicGrants(env, { fresh: true })).toEqual([NEEDS_ONE, NEEDS_TWO, LIB_1_0_0]);
+    const ok = await add("/admin/public/add", "zeta/lib", ["2.*"]);
+    expect(ok.status).toBe(303);
   });
 });

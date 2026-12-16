@@ -14,7 +14,12 @@
 import { ECOS, type Eco } from "../adapters/types";
 import type { Grant } from "../core/grants";
 import type { MigrationIssue } from "../core/grantMigration";
-import type { DependencyProposals, PublicDependency, PublicRepository } from "../core/public";
+import {
+  isAddableProposal,
+  type DependencyProposals,
+  type PublicDependency,
+  type PublicRepository,
+} from "../core/public";
 import { dangerZone } from "./admin";
 import { ECO_NAMES, breadcrumbs, ecoBadge, packageHref, plural } from "./catalog";
 import { attr, errorMessage } from "./components";
@@ -302,7 +307,7 @@ function stillUnavailable(dep: PublicDependencyRow, selected: (versions: string)
  */
 function proposalsForm(dep: PublicDependencyRow, action: string): SafeHtml {
   const { plan } = dep;
-  const open = plan.proposals.filter((p) => !p.granted);
+  const open = plan.proposals.filter(isAddableProposal);
   const proposals = plan.proposals.map((p) => {
     const covers =
       p.covers.length === 0
@@ -314,8 +319,14 @@ function proposalsForm(dep: PublicDependencyRow, action: string): SafeHtml {
 <span class="badge">already granted</span> <code>${p.versions}</code> <span class="hint">${from}</span>
 </li>`;
     }
+    if (!isAddableProposal(p)) {
+      // The server refuses it (and the whole post with it), so it is no box.
+      return markup`<li class="dep-proposal" data-proposal>
+<code>${p.versions}</code> <span class="hint">${from}; ${covers}</span>
+</li>`;
+    }
     return markup`<li class="dep-proposal" data-proposal>
-<label class="inline"><input type="checkbox" name="versions" value="${p.versions}" data-covers="${p.covers.join(" ")}"${attr("checked", p.covers.length > 0)}> <code>${p.versions}</code></label>
+<label class="inline"><input type="checkbox" name="versions" value="${p.versions}" data-covers="${p.covers.join(" ")}" checked> <code>${p.versions}</code></label>
 <span class="hint">${from}; ${covers}</span>
 </li>`;
   });
@@ -326,7 +337,7 @@ function proposalsForm(dep: PublicDependencyRow, action: string): SafeHtml {
   );
   const all = stillUnavailable(dep, () => true);
   const selected = stillUnavailable(dep, (versions) =>
-    plan.proposals.some((p) => p.versions === versions && !p.granted && p.covers.length > 0),
+    plan.proposals.some((p) => p.versions === versions && isAddableProposal(p)),
   );
   const warning =
     all.length === 0

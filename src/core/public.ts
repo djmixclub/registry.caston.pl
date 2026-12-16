@@ -919,6 +919,11 @@ export function dependencyProposals(
   return { proposals, untranslatable, uncovered };
 }
 
+/** Whether the server accepts a proposal: not granted yet and covering a missing version. */
+export function isAddableProposal(p: Pick<DependencyProposal, "granted" | "covers">): boolean {
+  return !p.granted && p.covers.length > 0;
+}
+
 /**
  * The proposals the server accepts for a dependency right now: those not granted yet that cover
  * a version anonymous clients cannot reach.
@@ -927,9 +932,7 @@ export function addableProposals(
   dep: PublicDependency,
   grants: readonly Grant[],
 ): DependencyProposal[] {
-  return dependencyProposals(dep, grants).proposals.filter(
-    (p) => !p.granted && p.covers.length > 0,
-  );
+  return dependencyProposals(dep, grants).proposals.filter(isAddableProposal);
 }
 
 /**

@@ -180,9 +180,9 @@ describe("the page of one public registry", () => {
       '<input type="checkbox" name="versions" value="&gt;=1.1.0 &lt;2.0.0" data-covers="1.4.0 1.2.0 1.1.0" checked>',
     );
     expect(html).toContain("covers <code>1.4.0</code>, <code>1.2.0</code>, <code>1.1.0</code>");
-    expect(html).toContain(
-      '<input type="checkbox" name="versions" value="&gt;=0.5.0 &lt;0.6.0" data-covers="">',
-    );
+    // A proposal that covers nothing is text: the server would refuse it.
+    expect(html).not.toContain('value="&gt;=0.5.0 &lt;0.6.0"');
+    expect(html).toContain("<code>&gt;=0.5.0 &lt;0.6.0</code>");
     expect(html).toContain("covers none of the missing versions");
     // A grant that exists already has no box; an untranslatable constraint is not proposed.
     expect(html).toContain('<span class="badge">already granted</span> <code>=1.2.0</code>');
@@ -202,6 +202,25 @@ describe("the page of one public registry", () => {
     expect(html).toMatch(
       /<summary><span class="pkg-group-name">Already public<\/span> <span class="pkg-group-count">1<\/span>/,
     );
+  });
+
+  it("offers no form when every open proposal covers nothing", () => {
+    const html = registry({
+      dependencies: [
+        {
+          ...http,
+          plan: {
+            proposals: [{ versions: "1.*", constraints: ["^1"], covers: [], granted: false }],
+            untranslatable: [],
+            uncovered: http.missing,
+          },
+        },
+      ],
+    });
+    expect(html).not.toContain("data-add-proposals");
+    expect(html).not.toContain('type="checkbox" name="versions"');
+    expect(html).toContain("covers none of the missing versions");
+    expect(html).toContain("Nothing can be added automatically");
   });
 
   it("warns about the versions no proposal covers", () => {
