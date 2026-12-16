@@ -63,26 +63,13 @@ export const MIGRATIONS: readonly Migration[] = [
       }
     },
   },
-  {
-    // 4: credential records hold `roles` and `grants: { read, publish }` (docs/spec.md
-    // "Credentials"). A no-op: `toCredentialRecord` reads every stored shape (`kind` + a flat
-    // `grants` list, records without `scope`) in the current form, and the record is stored in
-    // that form by its next normal write. Nothing is rewritten here on purpose: KV has no atomic
-    // lock and no compare-and-swap, so a run that lost the lock could put a stale copy over
-    // newer data (a revoked grant, a one-time-code step).
-    to: 4,
-    run: () => Promise.resolve(),
-  },
-  {
-    // 5: grants hold `versions` in the shared syntax (docs/spec.md "Grants"). A no-op for the
-    // same reason as 4: records without the `grantSyntax` marker are translated on every read
-    // (`toCredentialRecord`, the `public-access` / `public-repositories` readers), including the
-    // reported `migrationIssues`, and the converted form is persisted by the next normal write
-    // of the record (an edit, a secret change, a recorded one-time-code step, the cleanup).
-    // The entry stays so that `schema_version` advances to 5 and the numbering is stable.
-    to: 5,
-    run: () => Promise.resolve(),
-  },
+  // Data versions 4 (credential roles, docs/spec.md "Credentials") and 5 (grants in the shared
+  // version syntax, docs/spec.md "Grants") have no step. Every stored shape is read in the current
+  // form (`toCredentialRecord`, the `public-access` / `public-repositories` readers, including
+  // the reported `migrationIssues`) and persisted by the record's next normal write. Nothing is
+  // rewritten in bulk: KV has no lock and no compare-and-swap, so a run that lost the lock could
+  // put a stale copy over newer data (a revoked grant, a one-time-code step). `runMigrations`
+  // stamps the target after the last step.
 ];
 
 /** The stored schema version; 0 when missing or not a non-negative integer. */
@@ -106,16 +93,41 @@ export interface MigrationResult {
 }
 
 /**
+ * Minimum time between two writes of `schema_version` within one run. Cloudflare KV allows one
+ * write per second to the same key; a faster write may fail with `429`.
+ */
+export const SCHEMA_STAMP_INTERVAL_MS = 1000;
+
+export interface RunMigrationsOptions {
+  migrations?: readonly Migration[];
+  target?: number;
+  /** The clock in milliseconds (default `Date.now`; tests inject one). */
+  now?: () => number;
+  /** Waits for the given milliseconds (default `setTimeout`; tests inject one). */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
  * Runs the migrations above the stored schema version up to `target` (default
- * {@link SCHEMA_VERSION}), storing the version after each step. A stored version above the
- * target (an older Worker deployed over newer data) is left alone. The version is read again
- * once the lock is held: if another isolate finished in between, nothing runs and the result is
- * `current`.
+ * {@link SCHEMA_VERSION}). A stored version above the target (an older Worker deployed over
+ * newer data) is left alone. The version is read again once the lock is held: if another isolate
+ * finished in between, nothing runs and the result is `current`.
+ *
+ * `schema_version` is written sparingly because of the KV same-key limit
+ * ({@link SCHEMA_STAMP_INTERVAL_MS}): an intermediate stamp (after a step that is not the last
+ * due one, so that a later failure resumes from there) only when the interval has passed since
+ * the run started or since the previous write, and the final stamp (the target, or the last
+ * completed step when a migration reports `incomplete`) once, after waiting out the remainder of
+ * the interval when this run wrote the key a moment earlier. A failed final write counts as
+ * success when the key already holds the value.
  */
 export async function runMigrations(
   env: MigrateEnv,
-  options: { migrations?: readonly Migration[]; target?: number } = {},
+  options: RunMigrationsOptions = {},
 ): Promise<MigrationResult> {
+  const now = options.now ?? Date.now;
+  const sleep =
+    options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const migrations = [...(options.migrations ?? MIGRATIONS)].sort((a, b) => a.to - b.to);
   const target = options.target ?? SCHEMA_VERSION;
   const first = await readSchemaVersion(env);
@@ -131,22 +143,44 @@ export async function runMigrations(
   let incomplete = false;
   let from: number;
   try {
+    // Time of the run's last `schema_version` write, or of the start while it wrote none.
+    let lastStamp = now();
+    let wrote = false;
+    let stamped = 0;
     from = await readSchemaVersion(env);
+    stamped = from;
     if (from >= target) return { status: "current", from, to: from, ran: [] };
-    for (const migration of migrations) {
-      if (migration.to <= from || migration.to > target) continue;
+    const due = migrations.filter((m) => m.to > from && m.to <= target);
+    for (const [i, migration] of due.entries()) {
       if ((await migration.run(env)) === "incomplete") {
         incomplete = true;
         break;
       }
-      await env.AUTH.put(SCHEMA_VERSION_KEY, String(migration.to));
       ran.push(migration.to);
+      if (i < due.length - 1 && now() - lastStamp >= SCHEMA_STAMP_INTERVAL_MS) {
+        await env.AUTH.put(SCHEMA_VERSION_KEY, String(migration.to));
+        stamped = migration.to;
+        wrote = true;
+        lastStamp = now();
+      }
     }
-    if (!incomplete && (ran.at(-1) ?? from) < target) {
-      await env.AUTH.put(SCHEMA_VERSION_KEY, String(target));
+    const finalVersion = incomplete ? (ran.at(-1) ?? from) : target;
+    if (finalVersion > stamped) {
+      const remaining = SCHEMA_STAMP_INTERVAL_MS - (now() - lastStamp);
+      if (wrote && remaining > 0) await sleep(remaining);
+      try {
+        await env.AUTH.put(SCHEMA_VERSION_KEY, String(finalVersion));
+      } catch (err) {
+        // The write may have gone through (or another isolate finished): trust the stored value.
+        if ((await readSchemaVersion(env)) < finalVersion) throw err;
+      }
     }
   } finally {
-    if ((await env.AUTH.get(MIGRATE_LOCK_KEY)) === token) await env.AUTH.delete(MIGRATE_LOCK_KEY);
+    try {
+      if ((await env.AUTH.get(MIGRATE_LOCK_KEY)) === token) await env.AUTH.delete(MIGRATE_LOCK_KEY);
+    } catch {
+      // Best effort: the lock expires by itself (TTL) and must not fail a finished migration.
+    }
   }
   if (incomplete) return { status: "incomplete", from, to: ran.at(-1) ?? from, ran };
   return { status: "migrated", from, to: target, ran };

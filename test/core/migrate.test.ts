@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   MIGRATE_LOCK_KEY,
   MIGRATIONS,
+  SCHEMA_STAMP_INTERVAL_MS,
   SCHEMA_VERSION_KEY,
   ensureMigrated,
   readSchemaVersion,
@@ -145,8 +146,15 @@ describe("runMigrations", () => {
   });
 
   it("keeps the progress of a failing run and releases the lock", async () => {
+    // A slow first step (the injected clock moves a second) is stamped before the next one fails.
+    const clock = { t: 0 };
     const migrations: Migration[] = [
-      { to: 1, run: async () => undefined },
+      {
+        to: 1,
+        run: async () => {
+          clock.t += SCHEMA_STAMP_INTERVAL_MS;
+        },
+      },
       {
         to: 2,
         run: async () => {
@@ -154,7 +162,9 @@ describe("runMigrations", () => {
         },
       },
     ];
-    await expect(runMigrations(env, { migrations, target: 2 })).rejects.toThrow("boom");
+    await expect(runMigrations(env, { migrations, target: 2, now: () => clock.t })).rejects.toThrow(
+      "boom",
+    );
     expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("1");
     expect(await env.AUTH.get(MIGRATE_LOCK_KEY)).toBeNull();
   });
@@ -231,7 +241,7 @@ describe("migration 2", () => {
 describe("migration 3", () => {
   it("is the current schema version", () => {
     expect(SCHEMA_VERSION).toBe(5);
-    expect(MIGRATIONS.map((m) => m.to)).toEqual([1, 2, 3, 4, 5]);
+    expect(MIGRATIONS.map((m) => m.to)).toEqual([1, 2, 3]);
   });
 
   it("builds the dependency graph of every ecosystem from the manifests", async () => {
@@ -497,12 +507,12 @@ describe("migrations 4 and 5", () => {
   it("advances the schema version to 5 and writes no credential or public key", async () => {
     await seedRaw(rawSeed());
     const before = await dump();
-    expect((await runMigrations(env)).ran).toEqual([5]);
+    expect((await runMigrations(env)).ran).toEqual([]);
     expect(await env.AUTH.get(SCHEMA_VERSION_KEY)).toBe("5");
     expect(await dump()).toEqual(before);
 
     await env.AUTH.put(SCHEMA_VERSION_KEY, "3");
-    expect((await runMigrations(env)).ran).toEqual([4, 5]);
+    expect((await runMigrations(env)).ran).toEqual([]);
     expect(await dump()).toEqual(before);
   });
 
@@ -510,7 +520,7 @@ describe("migrations 4 and 5", () => {
     await wipe();
     await env.AUTH.put(SCHEMA_VERSION_KEY, "4");
     const counted = countingEnv();
-    expect((await runMigrations(counted.env)).ran).toEqual([5]);
+    expect((await runMigrations(counted.env)).ran).toEqual([]);
     const keys = [...counted.puts.keys()].filter(
       (k) => k !== MIGRATE_LOCK_KEY && k !== SCHEMA_VERSION_KEY,
     );
