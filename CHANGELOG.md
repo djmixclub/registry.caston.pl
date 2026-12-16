@@ -174,7 +174,12 @@ out breaking changes and changes that require a data migration in their own sect
   them (a `503 migration_in_progress` only appears while migrations 1 to 3 run on an
   installation from before 0.5.0, or while another isolate holds the migration lock). Grants
   of 0.5.0 are translated every time they are read and never widen access: a converted grant
-  allows only versions the old one allowed, including future ones. Grants that are narrowed
+  allows only versions the old one allowed, including future ones. This covers the `versions`
+  of stored grants: transitive access follows the dependency constraints in the manifests,
+  evaluated with the current native semantics, which differ from 0.5.0 only for prerelease
+  numbers above 2^53 - 1 (NuGet compares them exactly, so a dependency range can reach a
+  different version set; in Composer such a label no longer parses and reaches nothing); set
+  `transitive: false` or list the versions to keep the old set exactly. Grants that are narrowed
   are active with a `migrationIssues` entry; grants without a safe equivalent are inactive and
   listed for an admin. A record is stored in the new format by its next write (an edit, a
   secret change, a recorded one-time-code step, the hourly cleanup) and stays byte-identical

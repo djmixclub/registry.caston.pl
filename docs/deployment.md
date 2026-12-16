@@ -613,6 +613,12 @@ stored grants when it reads them. Plan the upgrade rather than just merging it:
    translated to the new syntax every time they are read, for credentials, the default public
    registry and the public repositories alike. The
    translation never widens access: a converted grant allows only versions the old one allowed.
+   That covers the `versions` of the grants; transitive access follows the dependency
+   constraints in the manifests, evaluated with the current native semantics, which differ from
+   0.5.0 only for prerelease numbers above 2^53 - 1 (NuGet compares them exactly, so a
+   dependency range can reach a different version set; in Composer such a label no longer
+   parses and reaches nothing). Set `transitive: false` or list the versions if you need the old
+   set exactly.
    A grant it cannot convert safely is read as inactive and reported in `migrationIssues` for
    you to decide on (see below); a narrowed one stays active and is reported too. A record is
    stored in the new format (`"grantSyntax": 2`) the next time it is written (an edit in the
