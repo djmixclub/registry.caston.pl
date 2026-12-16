@@ -2,10 +2,15 @@
  * The never-widen guarantee of the 0.5.0 grant migration, checked by property tests: for every
  * ecosystem, several hundred legacy constraints generated from the native grammar (with a
  * seeded PRNG, so a failure reproduces) are translated, and the translation is compared with
- * the old evaluation (`adapter.satisfies`) over a large synthetic universe of versions that
+ * the old evaluation over a large synthetic universe of versions that
  * includes future versions and prereleases of every channel. A translation that is not
  * `unsupported` must admit no version the old constraint rejected, and an `equivalent` one must
  * admit exactly the same versions.
+ *
+ * The old evaluation is the real 0.5.0 code: a frozen copy of the tag's comparators lives in
+ * `test/fixtures/v050` (see its `oracle.ts`), so a change to the current comparators cannot
+ * change the reference. Only constraints that 0.5.0 accepted count. Extra cases use numeric
+ * identifiers and numbers around 2^53 (where 0.5.0 compared inexactly) in bounds and versions.
  */
 
 import { describe, expect, it } from "vitest";
@@ -13,6 +18,7 @@ import { ADAPTERS } from "../../src/adapters/index";
 import type { Eco } from "../../src/adapters/types";
 import { translateLegacyGrant } from "../../src/core/grantMigration";
 import { matchesGrantVersions, parseGrantVersions } from "../../src/core/grantVersions";
+import { v050Allows, v050ValidRange } from "../fixtures/v050/oracle";
 
 // ---------------------------------------------------------------------------------------------
 // Deterministic randomness
@@ -211,6 +217,114 @@ const mavenConstraint: Generator = (rng) => {
 };
 
 // ---------------------------------------------------------------------------------------------
+// Huge numbers: just below, at and above 2^53 (0.5.0 compared numbers above 2^53 - 1 inexactly)
+// ---------------------------------------------------------------------------------------------
+
+const HUGE_IDS = [
+  "9007199254740990",
+  "9007199254740991",
+  "9007199254740992",
+  "9007199254740993",
+  "9007199254740994",
+  "9007199254740995",
+  "09007199254740993",
+  "18446744073709551616",
+  "18446744073709551617",
+  "123456789012345678901234567890",
+  "1",
+  "2",
+];
+
+/** A prerelease (without the leading `-`) with one or two numeric ids, maybe a label after. */
+function hugePrerelease(rng: Rng): string {
+  const ids = repeat(rng, 1, 2, () => pick(rng, HUGE_IDS));
+  if (chance(rng, 0.3)) ids.push(pick(rng, ["rc", "beta", "a", "1"]));
+  return ids.join(".");
+}
+
+function hugeNuGetVersion(rng: Rng): string {
+  const base = pick(rng, ["1.0.0", "1", "1.0", "01.0.0", "1.0.0.0", "1.0.0.1", "2.0.0"]);
+  return `${base}-${hugePrerelease(rng)}`;
+}
+
+const nugetHugeConstraint: Generator = (rng) => {
+  const kind = between(rng, 0, 5);
+  const a = chance(rng, 0.15) ? nugetVersion(rng, 0.2) : hugeNuGetVersion(rng);
+  const b = hugeNuGetVersion(rng);
+  if (kind === 0) return a;
+  if (kind === 1) return `[${a}]`;
+  if (kind === 2) return `${pick(rng, ["(", "["])}${a},)`;
+  if (kind === 3) return `(,${b}${pick(rng, [")", "]"])}`;
+  return `${pick(rng, ["(", "["])}${a},${b}${pick(rng, [")", "]"])}`;
+};
+
+const semverHugeConstraint: Generator = (rng) => {
+  const version = () => {
+    const kind = between(rng, 0, 2);
+    if (kind === 0) return `1.0.0-${hugePrerelease(rng)}`;
+    if (kind === 1) return `${pick(rng, HUGE_IDS)}.0.0`;
+    return `1.${pick(rng, HUGE_IDS)}.0`;
+  };
+  return repeat(rng, 1, 2, () =>
+    repeat(rng, 1, 2, () => `${pick(rng, NPM_OPS)}${version()}`).join(" "),
+  ).join(" || ");
+};
+
+const composerHugeConstraint: Generator = (rng) =>
+  repeat(rng, 1, 2, () =>
+    repeat(rng, 1, 2, () => {
+      const pre = chance(rng, 0.7)
+        ? `-${pick(rng, ["beta", "rc", "RC", "alpha"])}${pick(rng, HUGE_IDS)}`
+        : "";
+      return `${pick(rng, COMPOSER_OPS)}1.0.0${pre}`;
+    }).join(" "),
+  ).join(" || ");
+
+const cargoHugeConstraint: Generator = (rng) =>
+  repeat(rng, 1, 2, () => `${pick(rng, CARGO_OPS)}1.0.0-${hugePrerelease(rng)}`).join(", ");
+
+const mavenHugeConstraint: Generator = (rng) => {
+  const bound = () =>
+    `${pick(rng, ["1.", "", "2."])}${pick(rng, HUGE_IDS)}${pick(rng, ["", ".0", "-rc1", "-1"])}`;
+  const kind = between(rng, 0, 3);
+  if (kind === 0) return bound();
+  if (kind === 1) return `[${bound()}]`;
+  return `${pick(rng, ["[", "("])}${chance(rng, 0.2) ? "" : bound()},${chance(rng, 0.2) ? "" : bound()}${pick(rng, ["]", ")"])}`;
+};
+
+function hugeSemverUniverse(): string[] {
+  return HUGE_IDS.flatMap((id) => [
+    `1.0.0-${id}`,
+    `1.0.0-${id}.rc`,
+    `1.0.0-${id}.1`,
+    `1.0.0-${id}.9007199254740993`,
+    `1.0.0-rc.${id}`,
+    `1.0.0-beta${id}`,
+    `${id}.0.0`,
+    `1.${id}.0`,
+  ]).concat(["1.0.0", "1.0.0-1", "1.0.0-rc", "0.9.0", "2.0.0"]);
+}
+
+const NUGET_HUGE_UNIVERSE = HUGE_IDS.flatMap((id) =>
+  ["1.0.0", "1", "1.0", "01.0.0", "1.0.0.0", "1.0.0.1", "2.0.0"].flatMap((base) => [
+    `${base}-${id}`,
+    `${base}-${id}.rc`,
+    `${base}-${id}.11`,
+    `${base}-${id}.9007199254740993`,
+    `${base}-${id}.18446744073709551617.1`,
+  ]),
+).concat(["1.0.0", "1.0.0-rc", "1.0.0-1", "0.9.0"]);
+
+const MAVEN_HUGE_UNIVERSE = HUGE_IDS.flatMap((id) => [
+  id,
+  `1.${id}`,
+  `2.${id}`,
+  `1.${id}.0`,
+  `1.${id}-rc1`,
+  `${id}-1`,
+]).concat(["1", "1.0", "2", "0.9"]);
+
+// ---------------------------------------------------------------------------------------------
 // Synthetic version universes
 // ---------------------------------------------------------------------------------------------
 
@@ -380,6 +494,8 @@ interface Case {
   /** Hand-written constraints that must be part of the run (edge cases of the grammar). */
   fixed: readonly string[];
   seed: number;
+  /** A run with numbers around 2^53 (many constraints are `unsupported`, the universe is partly invalid). */
+  huge?: boolean;
 }
 
 interface Tally {
@@ -387,6 +503,8 @@ interface Tally {
   narrowed: number;
   unsupported: number;
   checked: number;
+  /** Constraints that 0.5.0 accepted. */
+  valid: number;
 }
 
 function check(c: Case): Tally {
@@ -394,12 +512,18 @@ function check(c: Case): Tally {
   const rng = mulberry32(c.seed);
   const constraints = [...c.fixed, ...Array.from({ length: c.count }, () => c.generate(rng))];
   const universe = c.universe.filter((v) => adapter.validateVersion(v));
-  expect(universe.length, "universe is valid for the ecosystem").toBe(c.universe.length);
-  const tally: Tally = { equivalent: 0, narrowed: 0, unsupported: 0, checked: 0 };
+  // A huge universe holds versions some ecosystems reject; the others must be all valid.
+  if (!c.huge)
+    expect(universe.length, "universe is valid for the ecosystem").toBe(c.universe.length);
+  expect(universe.length).toBeGreaterThan(0);
+  const tally: Tally = { equivalent: 0, narrowed: 0, unsupported: 0, checked: 0, valid: 0 };
   const failures: string[] = [];
   for (const constraint of constraints) {
     const trimmed = constraint.trim();
     if (trimmed === "" || trimmed === "*") continue;
+    // Only constraints that 0.5.0 accepted were ever stored.
+    if (!v050ValidRange(c.eco, constraint)) continue;
+    tally.valid++;
     const result = translateLegacyGrant(
       { eco: c.eco, package: "p", versions: constraint },
       adapter,
@@ -412,7 +536,7 @@ function check(c: Case): Tally {
       continue;
     }
     for (const version of universe) {
-      const before = adapter.satisfies(version, constraint);
+      const before = v050Allows(c.eco, version, constraint);
       const after = matchesGrantVersions(parsed.value, version, adapter);
       tally.checked++;
       if (after && !before) {
@@ -538,15 +662,101 @@ const CASES: Case[] = [
       "latest",
     ],
   },
+  {
+    eco: "nuget",
+    generate: nugetHugeConstraint,
+    universe: NUGET_HUGE_UNIVERSE,
+    count: 1500,
+    seed: 0x6e7568,
+    huge: true,
+    fixed: [
+      "(1.0.0-9007199254740992,)",
+      "(,1.0.0-9007199254740993)",
+      "[1.0.0-9007199254740992]",
+      "[1.0.0-9007199254740991,1.0.0-9007199254740992)",
+      "(1.0.0-9007199254740990,1.0.0-9007199254740991]",
+    ],
+  },
+  {
+    eco: "npm",
+    generate: semverHugeConstraint,
+    universe: hugeSemverUniverse(),
+    count: 400,
+    seed: 0x6e7068,
+    huge: true,
+    fixed: [">1.0.0-9007199254740991", "<=1.0.0-9007199254740992"],
+  },
+  {
+    eco: "generic",
+    generate: semverHugeConstraint,
+    universe: hugeSemverUniverse(),
+    count: 200,
+    seed: 0x676568,
+    huge: true,
+    fixed: [],
+  },
+  {
+    eco: "swift",
+    generate: semverHugeConstraint,
+    universe: hugeSemverUniverse(),
+    count: 200,
+    seed: 0x737768,
+    huge: true,
+    fixed: [],
+  },
+  {
+    eco: "cargo",
+    generate: cargoHugeConstraint,
+    universe: hugeSemverUniverse(),
+    count: 300,
+    seed: 0x636168,
+    huge: true,
+    fixed: [">=1.0.0-9007199254740991"],
+  },
+  {
+    eco: "composer",
+    generate: composerHugeConstraint,
+    universe: hugeSemverUniverse().concat(
+      HUGE_IDS.flatMap((id) => [`1.0.0-beta${id}`, `1.0.0-rc${id}`]),
+    ),
+    count: 400,
+    seed: 0x636f68,
+    huge: true,
+    fixed: [
+      "<1.0.0-beta9007199254740993",
+      ">=1.0.0-beta9007199254740993",
+      "1.0.0-beta9007199254740993",
+    ],
+  },
+  {
+    eco: "maven",
+    generate: mavenHugeConstraint,
+    universe: MAVEN_HUGE_UNIVERSE,
+    count: 400,
+    seed: 0x6d6168,
+    huge: true,
+    fixed: ["[9007199254740993]", "(,9007199254740992)", "[1.9007199254740992,1.9007199254740993)"],
+  },
 ];
 
 describe("migration never widens access (property tests)", () => {
   for (const c of CASES) {
-    it(`${c.eco}: translations admit no version the 0.5.0 constraint rejected`, () => {
+    const label = c.huge === true ? "huge numbers: " : "";
+    it(`${label}${c.eco}: translations admit no version the 0.5.0 constraint rejected`, () => {
       const tally = check(c);
       // The run is not vacuous: plenty of translations were actually compared.
-      expect(tally.checked).toBeGreaterThan(50_000);
-      expect(tally.equivalent + tally.narrowed).toBeGreaterThan(c.count / 4);
+      if (c.huge === true) {
+        expect(tally.valid).toBeGreaterThan(5);
+        expect(tally.checked).toBeGreaterThan(100);
+      } else {
+        expect(tally.checked).toBeGreaterThan(50_000);
+        expect(tally.equivalent + tally.narrowed).toBeGreaterThan(c.count / 4);
+      }
+      if (c.eco === "nuget" && c.huge === true) {
+        // Bounds beyond 2^53 - 1 are refused, the others still translate.
+        expect(tally.unsupported).toBeGreaterThan(100);
+        expect(tally.equivalent + tally.narrowed).toBeGreaterThan(100);
+      }
     }, 60_000);
   }
 
