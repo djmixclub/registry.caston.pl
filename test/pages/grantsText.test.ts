@@ -514,6 +514,8 @@ describe("the script's wiring", () => {
     const [saved, edited] = list.list.rows as [FakeRow, FakeRow];
     saved.note = { id: "saved" };
     saved.field('[data-field="versions"]').defaultValue = "1.*";
+    saved.field('[data-field="package"]').defaultValue = "@acme/a";
+    saved.field('[data-field="eco"]').defaultValue = "npm";
     edited.note = { id: "edited" };
     edited.field('[data-field="versions"]').defaultValue = "3.*";
     page.click(list); // to text
@@ -523,6 +525,31 @@ describe("the script's wiring", () => {
     expect(first.field('[data-field="versions"]').defaultValue).toBe("1.*");
     // The note of the edited row described other versions.
     expect(second.note).toBeNull();
+    // The kept row is still "as saved": a second round trip keeps its note too.
+    page.click(list);
+    page.click(list);
+    expect((list.list.rows[0] as FakeRow).note).toEqual({ id: "saved" });
+  });
+
+  it("drops the note of a grant whose package or ecosystem was edited", async () => {
+    const page = await wire();
+    const form = new FakeForm();
+    const list = new FakeFieldset("read", form, false, "");
+    form.fieldsets = [list];
+    list.setValues([grant("npm", "@acme/b", "1.*"), grant("cargo", "a", "1.*")]);
+    const [renamed, moved] = list.list.rows as [FakeRow, FakeRow];
+    for (const [row, pkg, eco] of [
+      [renamed, "@acme/a", "npm"],
+      [moved, "a", "npm"],
+    ] as const) {
+      row.note = { id: pkg + eco };
+      row.field('[data-field="versions"]').defaultValue = "1.*";
+      row.field('[data-field="package"]').defaultValue = pkg;
+      row.field('[data-field="eco"]').defaultValue = eco;
+    }
+    page.click(list);
+    page.click(list);
+    expect(list.list.rows.map((r) => (r as FakeRow).note)).toEqual([null, null]);
   });
 
   it("replaces the summary by a note to save while the versions differ from the saved ones", async () => {

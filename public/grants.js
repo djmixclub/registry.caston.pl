@@ -139,6 +139,16 @@ if (typeof document !== "undefined") {
       return eco + "\n" + String(name).trim() + "\n" + String(versions).trim();
     }
 
+    // The ecosystem a row was rendered with (a select has no `defaultValue`).
+    function savedEco(select) {
+      const options = select.options;
+      if (!options) return String(select.defaultValue || "");
+      for (const option of options) {
+        if (option.defaultSelected) return option.value;
+      }
+      return options.length > 0 ? options[0].value : "";
+    }
+
     // Replaces the rows with one per grant, built from the page's row template.
     function setRows(fieldset, grants) {
       const template = document.getElementById("grant-row");
@@ -151,8 +161,13 @@ if (typeof document !== "undefined") {
       Array.prototype.forEach.call(fieldset.querySelectorAll("[data-grant-row]"), function (old) {
         const note = old.querySelector("[data-grant-note]");
         const input = old.querySelector('[data-field="versions"]');
+        const eco = old.querySelector('[data-field="eco"]');
+        const pkg = old.querySelector('[data-field="package"]');
         if (!note || input.value.trim() !== String(input.defaultValue || "").trim()) return;
-        const key = noteKey(old.querySelector('[data-field="eco"]').value, old, input.value);
+        // A renamed package or another ecosystem is another grant: the note is not its own.
+        if (pkg.value.trim() !== String(pkg.defaultValue || "").trim()) return;
+        if (eco.value !== savedEco(eco)) return;
+        const key = noteKey(eco.value, old, input.value);
         (notes[key] = notes[key] || []).push(note);
       });
       rows.textContent = "";
@@ -183,6 +198,11 @@ if (typeof document !== "undefined") {
         if (kept && kept.length > 0) {
           // As saved: the edit check compares with this.
           versions.defaultValue = grant.versions;
+          row.querySelector('[data-field="package"]').defaultValue = grant.package;
+          const eco = row.querySelector('[data-field="eco"]');
+          eco.defaultValue = grant.eco;
+          if (eco.options && eco.selectedIndex >= 0)
+            eco.options[eco.selectedIndex].defaultSelected = true;
           row.querySelector("[data-grant-row]").appendChild(kept.shift());
         }
         rows.appendChild(row);
