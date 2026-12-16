@@ -13,7 +13,7 @@ import { INSTALLATION_MARKER_KEY } from "../../src/core/storage";
 import { SCHEMA_VERSION } from "../../src/version";
 import worker from "../../src/index";
 import type { Env } from "../../src/env";
-import { call, credential, ORIGIN, type ErrorBody } from "./helpers";
+import { call, credential, expectHeadParity, ORIGIN, type ErrorBody } from "./helpers";
 
 const KEY_ENTRY = {
   type: "key",
@@ -96,6 +96,7 @@ describe("while another isolate holds the migration lock", () => {
   });
 
   it("answers native, API and panel requests with 503 and Retry-After", async () => {
+    await expectHeadParity("/composer/packages.json");
     const native = await send("GET", "/composer/packages.json");
     expect(native.status).toBe(503);
     expect(native.headers.get("retry-after")).toBe("5");
@@ -144,6 +145,7 @@ describe("while another isolate holds the migration lock", () => {
   });
 
   it("still answers the version endpoint and static files", async () => {
+    expect((await call("HEAD", "/api/v1/version")).status).toBe(404);
     const version = await call("GET", "/api/v1/version");
     expect(version.status).toBe(200);
     expect(((await version.json()) as { schemaVersion: number }).schemaVersion).toBe(

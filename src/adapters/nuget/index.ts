@@ -16,6 +16,7 @@ import { fileKey, indexKey } from "../../core/storage";
 import {
   RawIndexBody,
   archiveFileOf,
+  isReadMethod,
   PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
@@ -510,7 +511,7 @@ const FLAT_FILE_RE = /^\/nuget\/flat\/([^/]+)\/([^/]+)\/([^/]+)$/;
 const REGISTRATION_RE = /^\/nuget\/registration\/([^/]+)\/index\.json$/;
 
 function route(req: Request, url: URL): NativeRoute | null {
-  if (req.method !== "GET") return null;
+  if (!isReadMethod(req.method)) return null;
   const path = url.pathname;
   if (path === "/nuget/index.json") return { kind: "listing", listing: "service" };
   if (path === "/nuget/search") {

@@ -22,6 +22,7 @@ import { translateMavenLegacy } from "./legacy";
 import { ValidationError } from "../../core/errors";
 import { fileKey, indexKey } from "../../core/storage";
 import {
+  isReadMethod,
   PUBLIC_PREFIX,
   RawIndexBody,
   type Adapter,
@@ -491,7 +492,7 @@ function coordinatesOf(group: readonly string[], artifactId: string | undefined)
  * artifact that does not exist and answers `404`.
  */
 function route(req: Request, url: URL): NativeRoute | null {
-  if (req.method !== "GET" || !url.pathname.startsWith(PREFIX)) return null;
+  if (!isReadMethod(req.method) || !url.pathname.startsWith(PREFIX)) return null;
   const segments = url.pathname.slice(PREFIX.length).split("/").map(decodeSegment);
   if (segments.length < 3 || segments.some((s) => s === null)) return null;
   const parts = segments as string[];

@@ -12,7 +12,7 @@
  */
 
 import { getAdapter } from "./adapters/index";
-import { ECOS } from "./adapters/types";
+import { ECOS, isReadMethod } from "./adapters/types";
 import {
   addSecret,
   updateSecret,
@@ -642,7 +642,8 @@ async function downloadResponse(
   identity: AccessIdentity,
 ): Promise<Response | null> {
   const { eco = "", name = "", version = "", file = "" } = r.params;
-  const url = await downloadUrl(r.env, identity, eco, name, version, file, r.now);
+  if (!isReadMethod(r.request.method)) return null;
+  const url = await downloadUrl(r.env, identity, eco, name, version, file, r.now, r.request.method);
   if (url === null) return null;
   return new Response(null, {
     status: 302,

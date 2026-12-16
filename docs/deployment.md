@@ -1035,6 +1035,27 @@ not add repository signatures.
 Start with the Worker's logs: **Workers & Pages** → `serverless-registry` → **Logs**, or
 `npx wrangler tail` while you reproduce the problem. Messages never contain secrets.
 
+### Gradle reports a missing artifact that downloads with GET
+
+Gradle may check a cached POM or archive with `HEAD` before reusing it. Before rolling out
+a Worker update, check an existing public artifact on a test installation backed by R2.
+Set `URL` to the registry URL of the artifact, without any credentials or signed query.
+The following commands print only the final status, redirect count and downloaded size.
+
+```sh
+curl -qfsIL -o /dev/null -w 'HEAD %{http_code} redirects=%{num_redirects} bytes=%{size_download}\n' "$URL"
+curl -qfsL -o /dev/null -w 'GET %{http_code} redirects=%{num_redirects} bytes=%{size_download}\n' "$URL"
+```
+
+Both methods should follow one redirect to `200`, with zero bytes downloaded for `HEAD`.
+A Maven checksum or `maven-metadata.xml` should answer directly. A first-hop `404` on
+`HEAD` alone suggests outdated routing. A `403` from R2 after the redirect can indicate a
+method mismatch in the signature. Always start each request at the registry and keep the
+method across the redirect. Do not log `Location` or forward credentials to R2.
+
+Repeat dependency resolution with an empty Gradle cache, then with the same artifacts cached
+from another repository. Use `--refresh-dependencies` to recheck previously cached misses.
+
 ### `500` "Presigning is not configured: set … in the Worker settings."
 
 Publishing (`init`) and every download need `S3_ENDPOINT`, `S3_ACCESS_KEY_ID` and

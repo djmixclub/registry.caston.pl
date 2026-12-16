@@ -18,6 +18,7 @@ import {
 import { fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
+  isReadMethod,
   PUBLIC_PREFIX,
   type Adapter,
   type Dependency,
@@ -313,7 +314,7 @@ const INDEX_PREFIX = "/cargo/index/";
  * `/cargo/api/v1/crates/<name>`.
  */
 function route(req: Request, url: URL): NativeRoute | null {
-  if (req.method !== "GET" && req.method !== "HEAD") return null;
+  if (!isReadMethod(req.method)) return null;
   const path = url.pathname;
   if (path === `${INDEX_PREFIX}config.json`) return { kind: "config" };
   if (path.startsWith(INDEX_PREFIX)) {
