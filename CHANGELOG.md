@@ -178,14 +178,15 @@ out breaking changes and changes that require a data migration in their own sect
   manifests, evaluated with the current native semantics, which differ from 0.5.0 only for
   prerelease numbers above 2^53 - 1 (NuGet compares them exactly, so a dependency range can
   reach a different version set; in Composer such a label no longer parses and reaches
-  nothing); set `transitive: false` or list the versions to keep the old set exactly. Grants
-  that are narrowed are active with a `migrationIssues` entry; grants without a safe
-  equivalent are inactive and listed for an admin. A record is stored in the new format by its
-  next write (an edit, a secret change, a recorded one-time-code step, the hourly cleanup) and
-  stays byte-identical until then. Nothing is rewritten in the background because KV has no
-  transactions: a background rewrite could put a stale copy over newer data, for example
-  restore a grant an admin had revoked. Restoring 0.5.0 records into 0.6 later is safe and
-  needs no migration. If a migration fails (for example the write quota is used up), the
+  nothing); to keep the old set exactly, set `transitive: false` on the affected grants and
+  also grant the dependency versions that should remain accessible (either step alone is not
+  enough). Grants that are narrowed are active with a `migrationIssues` entry; grants without
+  a safe equivalent are inactive and listed for an admin. A record is stored in the new format
+  by its next write (an edit, a secret change, a recorded one-time-code step, the hourly
+  cleanup) and stays byte-identical until then. Nothing is rewritten in the background because
+  KV has no transactions: a background rewrite could put a stale copy over newer data, for
+  example restore a grant an admin had revoked. Restoring 0.5.0 records into 0.6 later is safe
+  and needs no migration. If a migration fails (for example the write quota is used up), the
   exempt routes are still served and everything else answers `500 internal_error` until a
   later request succeeds.
 - **Back up the `cred:` keys, `public-access`, `public-repositories` and `schema_version`
