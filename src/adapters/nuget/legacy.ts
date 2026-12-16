@@ -88,7 +88,9 @@ function hasUnsafeNumericId(version: string): boolean {
 
 /**
  * The version with every unsafe numeric identifier replaced by the double 0.5.0 compared it as
- * (written out in full); `null` when that double is not finite.
+ * (written out in full); `null` when that double is not finite. An unsafe identifier with a
+ * leading zero is left unchanged: 0.5.0 rejected it (a numeric prerelease identifier cannot have
+ * one), so the rewritten constraint must fail to parse just as the original did.
  */
 function roundUnsafeIds(version: string): string | null {
   const dash = version.indexOf("-");
@@ -96,7 +98,7 @@ function roundUnsafeIds(version: string): string | null {
   const [pre = "", ...build] = version.slice(dash + 1).split("+");
   const ids: string[] = [];
   for (const id of pre.split(".")) {
-    if (!isUnsafeNumericId(id)) {
+    if (!isUnsafeNumericId(id) || /^0\d/.test(id)) {
       ids.push(id);
       continue;
     }

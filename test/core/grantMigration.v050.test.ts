@@ -116,6 +116,21 @@ describe("legacy NuGet bounds that 0.5.0 compared inexactly", () => {
     expectFaithful("nuget", "[1.0.0,2.0.0)", "1.5.0-9007199254740993");
     expectFaithful("nuget", "(1.0.0-1,)", "1.0.0-9007199254740993");
   });
+
+  it('leaves a leading-zero unsafe id to the "did not parse" reason', () => {
+    for (const versions of [
+      "[1.0.0-0009007199254740992,)",
+      "(,1-0009007199254740993]",
+      "[,1.0-beta.0009007199254740993]",
+    ]) {
+      expect(v050ValidRange("nuget", versions), versions).toBe(false);
+      const converted = translate("nuget", versions);
+      expect(converted.status, versions).toBe("unsupported");
+      expect(converted.reason, versions).toContain(
+        "it did not parse in 0.5.0 and matched no version",
+      );
+    }
+  });
 });
 
 describe("other ecosystems with numbers above 2^53 - 1 (the audit)", () => {
