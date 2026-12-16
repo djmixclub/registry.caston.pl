@@ -145,6 +145,9 @@ out breaking changes and changes that require a data migration in their own sect
 - The documented `whoami` response of a yank, unyank or delete login token now distinguishes an
   admin approval (`roles` `["admin"]`, `kind` `admin`) from a yank or delete role approval
   (that role, its current grants and `access` with that one key).
+- Data migrations write `schema_version` at most once per second and normally once per run, so an
+  upgrade from schema 3 or 4 to 5 stays within the KV limit of one write per second to the same
+  key instead of risking a `429` and an HTTP 500. Releasing the migration lock is best effort.
 
 ### Removed
 
@@ -157,8 +160,8 @@ out breaking changes and changes that require a data migration in their own sect
 ### Requires migration
 
 - Data schema version 5: grants are in the shared syntax and records carry `"grantSyntax": 2`
-  once written by 0.6.0. There is no conversion run: migrations 4 and 5 write nothing, the first
-  request after the upgrade stamps `schema_version` 5 at once, and no `503` window comes from
+  once written by 0.6.0. There is no conversion run: versions 4 and 5 have no migration step, the first
+  request after the upgrade writes one key, `schema_version` 5, and no `503` window comes from
   them (a `503 migration_in_progress` only appears while migrations 1 to 3 run on an
   installation from before 0.5.0, or while another isolate holds the migration lock). Grants
   of 0.5.0 are translated every time they are read and never widen access: a converted grant

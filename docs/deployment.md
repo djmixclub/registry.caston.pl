@@ -557,7 +557,7 @@ as such on GitHub, are meant for testing and are not reported by the update chec
   the first request after the deploy, the Worker compares `schema_version` in KV with the
   version it expects and runs the missing migrations in order (they are idempotent). Most are
   small, and while they run the Worker answers `503 migration_in_progress`. The data schema
-  of 0.6.0 (migration 5) needs no run at all: see [Upgrading to 0.6.0](#upgrading-to-060). If a
+  of 0.6.0 (version 5) has no migration step and writes only `schema_version`: see [Upgrading to 0.6.0](#upgrading-to-060). If a
   release changes an index format, it says so and asks for a reindex of the packages, which
   rebuilds them from the manifests.
 - Take a backup of KV before an update that requires a migration ([Backups](#9-backups)).
@@ -608,8 +608,8 @@ stored grants when it reads them. Plan the upgrade rather than just merging it:
 
 1. **Back up first.** Export the `cred:` keys, `public-access`, `public-repositories` and
    `schema_version` ([Backups](#9-backups)). This backup is also your only way back.
-2. **Deploy 0.6.0.** The first request stamps `schema_version` 5 at once: migrations 4 and 5
-   write nothing. Grants stored by 0.5.0 are translated to the new syntax every time they are
+2. **Deploy 0.6.0.** The first request writes one KV key, `schema_version` = 5: data versions 4
+   and 5 have no migration step and nothing else is written. Grants stored by 0.5.0 are translated to the new syntax every time they are
    read, for credentials, the default public registry and the public repositories alike. The
    translation never widens access: a converted grant allows only versions the old one allowed.
    A grant it cannot convert safely is read as inactive and reported in `migrationIssues` for
@@ -620,7 +620,8 @@ stored grants when it reads them. Plan the upgrade rather than just merging it:
    Nothing is rewritten in the background on purpose: KV has no transactions or
    compare-and-swap, so a background rewrite could put a stale copy over newer data (for
    example restore a grant an admin had revoked in the meantime). The upgrade therefore costs
-   no KV writes or list calls and causes no `503 migration_in_progress` window. (An
+   one KV write (`schema_version`, plus the short-lived migration lock) and no list calls, and
+   causes no `503 migration_in_progress` window. (An
    installation upgraded from before 0.5.0 still runs migrations 1 to 3 first, with the `503`
    described under [Troubleshooting](#troubleshooting).)
 3. **Do not run 0.5 and 0.6 side by side.** A record written by 0.6 cannot be read by 0.5, and
@@ -884,7 +885,7 @@ Practical advice:
   you do not control how often they happen. Protect `/public/*` with a rate-limiting rule and
   consider Workers Paid if they are popular.
 - KV writes come only from credential and public grant changes, the hourly cleanup of
-  expired secrets and data migrations (the upgrade to 0.6.0 writes nothing, see
+  expired secrets and data migrations (the upgrade to 0.6.0 writes only `schema_version`, see
   [Upgrading to 0.6.0](#upgrading-to-060)). The update check and the 60-second cache of the transitive dependencies of
   `read` credentials use the Cache API, and the dependency graph behind that cache is stored in
   R2, so installing and publishing write nothing to KV.
