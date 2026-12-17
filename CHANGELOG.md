@@ -8,6 +8,16 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+### Added
+
+- Maven grants can cover every artifact in descendant groups with `com.acme.*:*`.
+  Use `com.acme:*` for the exact group.
+
+### Fixed
+
+- Switching between rows and text preserves Maven wildcard packages and their versions.
+  For example, `maven:*:*` keeps `*` in each field.
+
 ## [0.6.1] - 2026-12-16
 
 ### Fixed

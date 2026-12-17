@@ -45,8 +45,15 @@ async function publish(
   token: string,
   artifactId: string,
   version: string,
-  options: { files?: string[]; deps?: PomDependency[]; pom?: string; packaging?: string } = {},
+  options: {
+    groupId?: string;
+    files?: string[];
+    deps?: PomDependency[];
+    pom?: string;
+    packaging?: string;
+  } = {},
 ): Promise<Response> {
+  const groupId = options.groupId ?? "com.acme";
   const names = options.files ?? [`${artifactId}-${version}.pom`, `${artifactId}-${version}.jar`];
   const declared = await Promise.all(
     names.map(async (name) => {
@@ -58,15 +65,15 @@ async function publish(
     token,
     body: {
       eco: "maven",
-      name: `com.acme:${artifactId}`,
+      name: `${groupId}:${artifactId}`,
       version,
       files: declared.map((f) => ({ name: f.name, size: f.bytes.length, sha256: f.sha256 })),
       manifest: {
-        groupId: "com.acme",
+        groupId,
         artifactId,
         version,
         packaging: options.packaging ?? "jar",
-        pom: options.pom ?? pomFor("com.acme", artifactId, version, options.packaging),
+        pom: options.pom ?? pomFor(groupId, artifactId, version, options.packaging),
         dependencies: options.deps ?? [],
       },
     },
@@ -121,6 +128,62 @@ beforeAll(async () => {
   for (const [artifactId, version, options] of published) {
     expect((await publish(ci, artifactId, version, options)).status).toBe(201);
   }
+});
+
+describe("Maven subgroup grants", () => {
+  it("preserves the pattern across roles and limits private and public access to matching versions", async () => {
+    const subgroup = { eco: "maven", package: "com.acme.*:*", versions: "1.*" };
+    const roles = ["read", "publish", "yank", "delete"];
+    const lists = {
+      read_grants: [
+        subgroup,
+        { eco: "npm", package: "@acme/*" },
+        { eco: "composer", package: "acme/*" },
+      ],
+      publish_grants: [subgroup],
+      yank_grants: [subgroup],
+      delete_grants: [subgroup],
+    };
+    const created = await call("POST", "/api/v2/credentials", {
+      token: admin,
+      body: { project: "maven-subgroups", roles, ...lists, secret: { type: "key", scope: roles } },
+    });
+    expect(created.status).toBe(201);
+    const { token } = await created.json<{ token: string }>();
+    const saved = await call("GET", "/api/v2/credentials/maven-subgroups", { token: admin });
+    expect(await saved.json()).toMatchObject(lists);
+
+    const groupId = "com.acme.mobile.tools";
+    expect((await publish(token, "widget", "1.0.0", { groupId })).status).toBe(201);
+    expect((await publish(token, "widget", "2.0.0", { groupId })).status).toBe(403);
+    for (const other of ["com.acme", "com.acmex.mobile"]) {
+      expect((await publish(token, "widget", "1.0.0", { groupId: other })).status).toBe(403);
+    }
+    const all = await credential("maven-all", "publish", [
+      { eco: "maven", package: "*", versions: "*" },
+    ]);
+    expect((await publish(all, "widget", "2.0.0", { groupId })).status).toBe(201);
+
+    const path = "/maven/com/acme/mobile/tools/widget/maven-metadata.xml";
+    const base = "/maven/com/acme/http/maven-metadata.xml";
+    expect(await versions(path, token)).toEqual(["1.0.0"]);
+    expect(await versions(base, token)).toBe(404);
+    const opened = await call("PUT", "/api/v2/public-access", {
+      token: admin,
+      body: { grants: [subgroup] },
+    });
+    expect(await opened.json()).toMatchObject({ grants: [{ ...subgroup, transitive: false }] });
+    const xml = await (await call("GET", `/public${path}`)).text();
+    expect(xml).toContain("<version>1.0.0</version>");
+    expect(xml).not.toContain("<version>2.0.0</version>");
+    expect((await call("GET", `/public${base}`)).status).toBe(404);
+
+    const url = "/api/v1/packages/maven/com.acme.mobile.tools%3Awidget";
+    expect((await call("POST", `${url}/2.0.0/yank`, { token })).status).toBe(403);
+    expect((await call("POST", `${url}/1.0.0/yank`, { token })).status).toBe(200);
+    expect((await call("DELETE", url, { token })).status).toBe(403);
+    expect((await call("DELETE", `${url}/1.0.0`, { token })).status).toBe(200);
+  });
 });
 
 describe("maven publishing", () => {

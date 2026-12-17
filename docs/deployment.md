@@ -345,7 +345,7 @@ A bare `1.2` or `1.2.3`, `x` wildcards, `^`, `~`, commas and `[1.0,2.0)` are not
 panel and the API reject them and say which part is wrong and how to write it. Write the
 operator next to the version (`>=1.2.0`), and separate alternatives with `||`. Deleting a whole
 package needs a `delete` grant that is exactly `*`. The panel has a collapsible cheat sheet under every
-grants editor (the table above, five examples of the text form and a note on the default of
+grants editor (the table above, examples of the text form and a note on the default of
 `transitive`) and describes each stored grant in a sentence per clause; the exact rules and the small
 differences between ecosystems (Maven `2.3.1` and `2.3.1.Final`, Composer `rc2` and `rc.2`,
 NuGet's fourth version part) are in the [API contract](api.md#51-grants). In the text form,
@@ -353,6 +353,11 @@ a grant is one line, `eco:package:versions`, for example
 `npm:@acme/sdk:1.* || 2.0.0-beta.*:false` (the last `:false` turns `transitive` off),
 `composer:acme/sdk:1.2.* || 1.5.* @pre`, `maven:com.acme:sdk:>=2.0.0-rc.2 <3.0.0`,
 `nuget:Acme.SDK:1.2.0-* || =1.2.0` and `cargo:acme-core:1.*:false:dependency`.
+
+For Maven, enter `*` in both **Package** and **Versions** to grant all packages and versions
+(`maven:*:*` in text). To limit this to one group, use `com.acme:*` as the package. To grant
+only its subgroups, including nested ones, use `com.acme.*:*`. In text, always include the
+version for that pattern, for example `maven:com.acme.*:*:1.*` for stable 1.x releases.
 
 ### A publish credential for GitHub Actions (OIDC, no secret)
 

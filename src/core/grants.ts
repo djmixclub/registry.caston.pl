@@ -16,7 +16,7 @@ import {
 /** What a credential may install (`read`) or release (`publish`); docs/api.md 5.1. */
 export interface Grant {
   eco: Eco;
-  /** Exact package name, or a pattern whose only `*` is its last character. */
+  /** Exact package name, a trailing wildcard or an adapter-specific pattern. */
   package: string;
   /**
    * Version expression in the shared grant syntax (docs/api.md 5.1), stored in its canonical
@@ -58,24 +58,36 @@ export function foldCase(eco: Eco | undefined, value: string): string {
     : value;
 }
 
-/**
- * Whether a grant pattern matches a package name. `*` alone matches every package; otherwise
- * a trailing `*` matches any sequence of characters without `/`. Every other character,
- * `.` and `:` included (Swift `scope.name`, Maven `group:artifact`), is literal. Pass `eco` to
- * compare npm, Composer and Swift names and NuGet ids case-insensitively.
- */
-export function matchesPackage(pattern: string, name: string, eco?: Eco): boolean {
-  if (pattern === "*") return true;
+/** Shared by validation and matching so that a malformed pattern always grants nothing. */
+function packageMatcher(pattern: string, eco?: Eco): ((name: string) => boolean) | null {
+  if (pattern === "" || pattern.length > 214 || /\s/.test(pattern)) return null;
+  if (pattern === "*") return () => true;
   const p = foldCase(eco, pattern);
-  const n = foldCase(eco, name);
-  if (!p.endsWith("*")) return p === n;
+  const star = p.indexOf("*");
+  if (star === -1) return (name) => p === foldCase(eco, name);
+  if (star !== p.length - 1) {
+    return eco === undefined ? null : (ADAPTERS[eco].compileGrantPattern?.(pattern) ?? null);
+  }
   const prefix = p.slice(0, -1);
-  return n.startsWith(prefix) && !n.slice(prefix.length).includes("/");
+  return (name) => {
+    const n = foldCase(eco, name);
+    return n.startsWith(prefix) && !n.slice(prefix.length).includes("/");
+  };
 }
 
-/** A grant whose `versions` parsed, ready to be matched against many versions. */
+/**
+ * Whether a grant pattern matches a package name. `*` alone matches every package; otherwise
+ * a trailing `*` matches any sequence of characters without `/`. Pass `eco` to use the
+ * ecosystem's case folding and additional patterns (Maven subgroups).
+ */
+export function matchesPackage(pattern: string, name: string, eco?: Eco): boolean {
+  return packageMatcher(pattern, eco)?.(name) ?? false;
+}
+
+/** A grant ready to be matched against many packages and versions. */
 interface CompiledGrant {
   grant: Grant;
+  matches: (name: string) => boolean;
   versions: GrantVersions;
 }
 
@@ -111,14 +123,16 @@ export function compileGrants(
   const compiled: CompiledGrant[] = [];
   for (const grant of grants) {
     if (grant.eco !== eco) continue;
+    const matches = packageMatcher(grant.package, eco);
+    if (matches === null) continue;
     const versions = compileGrantVersions(grant.versions, scheme);
-    if (versions !== null) compiled.push({ grant, versions });
+    if (versions !== null) compiled.push({ grant, matches, versions });
   }
   const byName = new Map<string, CompiledGrant[]>();
   const forPackage = (name: string): CompiledGrant[] => {
     let hit = byName.get(name);
     if (hit === undefined) {
-      hit = compiled.filter((c) => matchesPackage(c.grant.package, name, eco));
+      hit = compiled.filter((c) => c.matches(name));
       byName.set(name, hit);
     }
     return hit;
@@ -175,11 +189,9 @@ export function allowedPackages(grants: readonly Grant[], eco: Eco): string[] {
   return [...new Set(grants.filter((g) => g.eco === eco).map((g) => g.package))];
 }
 
-/** Whether a package pattern is well formed: no whitespace, `*` only as the last character. */
-export function isValidPackagePattern(pattern: string): boolean {
-  if (pattern === "" || pattern.length > 214 || /\s/.test(pattern)) return false;
-  const star = pattern.indexOf("*");
-  return star === -1 || star === pattern.length - 1;
+/** Without an ecosystem, only the original 0.5.0 pattern grammar applies. */
+export function isValidPackagePattern(pattern: string, eco?: Eco): boolean {
+  return packageMatcher(pattern, eco) !== null;
 }
 
 /**
@@ -205,10 +217,10 @@ export function validateGrant(value: unknown): Grant {
       "Grant `eco` must be composer, npm, cargo, generic, nuget, swift or maven.",
     );
   }
-  if (typeof pkg !== "string" || !isValidPackagePattern(pkg)) {
+  if (typeof pkg !== "string" || !isValidPackagePattern(pkg, eco)) {
     throw new ValidationError(
       "invalid_request",
-      "Grant `package` must be a package name or a pattern with `*` as its last character.",
+      "Grant `package` must be a package name or a valid wildcard pattern for the ecosystem.",
     );
   }
   if (typeof versions !== "string") {
@@ -279,11 +291,9 @@ export function validateGrants(value: unknown, role?: GrantRole): Grant[] {
 }
 
 /**
- * Parses the CLI shorthand `eco:package[:versions[:transitive]][:dependency]`, split at the first two `:`
- * (for maven, whose names are `group:artifact`, at the first three; `versions` defaults to
- * `*`). When the rest after the second `:` ends with `:true` or
- * `:false`, that suffix is `transitive` (default `true`), so expressions, which never contain
- * `:`, stay intact. Throws `400 invalid_request` when invalid.
+ * Parses the CLI shorthand `eco:package[:versions[:transitive]][:dependency]`. The adapter
+ * locates the end of a package that can itself contain a colon. Throws `400 invalid_request`
+ * when invalid.
  */
 export function parseGrantShorthand(shorthand: string): Grant {
   const first = shorthand.indexOf(":");
@@ -293,13 +303,12 @@ export function parseGrantShorthand(shorthand: string): Grant {
       "A grant must look like eco:package[:versions[:transitive]].",
     );
   }
-  // Maven package names contain one `:` themselves (`com.acme:sdk`).
-  const nameColon =
-    shorthand.slice(0, first) === "maven" ? shorthand.indexOf(":", first + 1) : first;
-  const second = nameColon === -1 ? -1 : shorthand.indexOf(":", nameColon + 1);
   const eco = shorthand.slice(0, first);
-  const pkg = second === -1 ? shorthand.slice(first + 1) : shorthand.slice(first + 1, second);
-  let versions = second === -1 ? "*" : shorthand.slice(second + 1);
+  const rest = shorthand.slice(first + 1);
+  const packageEnd = isEco(eco) ? ADAPTERS[eco].grantPackageEnd : undefined;
+  const end = packageEnd?.(rest) ?? rest.indexOf(":");
+  const pkg = end === -1 ? rest : rest.slice(0, end);
+  let versions = end === -1 ? "*" : rest.slice(end + 1);
   let transitive = true;
   let dependency = false;
   const marker = /(?:^|:)dependency$/.exec(versions);
