@@ -13,11 +13,25 @@
 // The pure part: lines <-> grants. `GrantText` is a global of the classic script, which the
 // tests read the same way.
 const GrantText = (function () {
-  // The first two `:` split `eco:package:versions` (for maven, whose names are
-  // `group:artifact`, the first three); a rest that ends in `:dependency` and/or `:true` or
-  // `:false` carries the flags, so the versions in front of them stay intact (an expression has
-  // no `:` of its own). Mirrors `parseGrantShorthand` in src/core/grants.ts and
-  // `Grant::parse_shorthand` of the CLI.
+  // Mirrors `parseGrantShorthand` in src/core/grants.ts and `Grant::parse_shorthand` of the CLI.
+  // Maven coordinates contain a colon, but `*` and legacy prefixes are complete packages.
+  // In `maven:com.acme.*:*:false` the second star is the version. The subgroup pattern
+  // `com.acme.*:*` needs its own explicit version, as in `maven:com.acme.*:*:1.*`.
+  function packageEnd(line, eco, first) {
+    const colon = line.indexOf(":", first + 1);
+    if (eco !== "maven" || colon === -1) return colon;
+    const group = line.slice(first + 1, colon).trim();
+    if (!group.endsWith("*")) return line.indexOf(":", colon + 1);
+    if (group.endsWith(".*") && line.startsWith(":*:", colon)) {
+      const version = line
+        .slice(colon + 3)
+        .split(":", 1)[0]
+        .trim();
+      if (version && !["true", "false", "dependency"].includes(version)) return colon + 2;
+    }
+    return colon;
+  }
+
   // `opens` is the `transitive` of a line without the suffix: `true` for credential grants,
   // `false` for the public grants, which open no dependencies unless told to.
   function parseLine(line, ecosystems, opens) {
@@ -29,8 +43,7 @@ const GrantText = (function () {
     if (ecosystems.indexOf(eco) === -1) {
       throw new Error("unknown ecosystem " + eco + " (use " + ecosystems.join(", ") + ")");
     }
-    const nameColon = eco === "maven" ? line.indexOf(":", first + 1) : first;
-    const second = nameColon === -1 ? -1 : line.indexOf(":", nameColon + 1);
+    const second = packageEnd(line, eco, first);
     const pkg = (second === -1 ? line.slice(first + 1) : line.slice(first + 1, second)).trim();
     if (pkg === "") throw new Error("missing package");
     let versions = second === -1 ? "*" : line.slice(second + 1);
@@ -77,7 +90,7 @@ const GrantText = (function () {
   function format(grants, withTransitive, opens) {
     const byDefault = opens !== false;
     return grants
-      .map(function (g) {
+      .map(function (g, index) {
         const line = g.eco + ":" + g.package + ":" + (g.versions || "*");
         const flags =
           withTransitive && (g.transitive !== false) !== byDefault
@@ -85,7 +98,20 @@ const GrantText = (function () {
               ? ":false"
               : ":true"
             : "";
-        return line + flags + (withTransitive && g.dependency === true ? ":dependency" : "");
+        const text = line + flags + (withTransitive && g.dependency === true ? ":dependency" : "");
+        // An unfinished Maven row can look like a different grant in shorthand. For example,
+        // "false" in Versions after group.*:* would become a flag on an all-versions grant.
+        if (g.eco === "maven") {
+          const parsed = parseLine(text, [g.eco], byDefault);
+          if (parsed.package !== g.package || parsed.versions !== (g.versions || "*")) {
+            throw new Error(
+              "Maven grant " +
+                (index + 1) +
+                " cannot be shown as text. Check Package and Versions.",
+            );
+          }
+        }
+        return text;
       })
       .join("\n");
   }
@@ -259,11 +285,16 @@ if (typeof document !== "undefined") {
       const toggle = fieldset.querySelector("[data-grants-toggle]");
       if (mode === "text") {
         const read = fieldset.getAttribute("data-grant-kind") === "read";
-        fieldset.querySelector("[data-grants-text]").value = GrantText.format(
-          rowsOf(fieldset),
-          read,
-          opensByDefault(fieldset),
-        );
+        try {
+          fieldset.querySelector("[data-grants-text]").value = GrantText.format(
+            rowsOf(fieldset),
+            read,
+            opensByDefault(fieldset),
+          );
+        } catch (err) {
+          showError(fieldset, err.message);
+          return;
+        }
         showError(fieldset, "");
       } else if (!applyText(fieldset)) {
         return;

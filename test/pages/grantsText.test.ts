@@ -91,6 +91,28 @@ describe("grants as text", async () => {
     ]);
   });
 
+  it("separates Maven wildcard packages from versions and flags", () => {
+    expect(parse("maven:*")).toEqual([grant("maven", "*")]);
+    expect(parse("maven:*:1.*")).toEqual([grant("maven", "*", "1.*")]);
+    expect(parse("maven:com.acme*:1.*")).toEqual([grant("maven", "com.acme*", "1.*")]);
+    expect(parse("maven:com.acme.*:*")).toEqual([grant("maven", "com.acme.*")]);
+    expect(parse("maven:com.acme.*:*:false")).toEqual([grant("maven", "com.acme.*", "*", false)]);
+    expect(parse("maven:com.acme.*:*:dependency")).toEqual([
+      { ...grant("maven", "com.acme.*"), dependency: true },
+    ]);
+    expect(parse("maven:com.acme.*:*:1.* || 2.* @pre:false:dependency")).toEqual([
+      { ...grant("maven", "com.acme.*:*", "1.* || 2.* @pre", false), dependency: true },
+    ]);
+    const publicGrants = [
+      grant("maven", "*", "*", false),
+      { ...grant("maven", "com.acme.*"), dependency: true },
+      grant("maven", "com.acme.*:*"),
+    ];
+    const lines = "maven:*:*\nmaven:com.acme.*:*:true:dependency\nmaven:com.acme.*:*:*:true";
+    expect(text.format(publicGrants, true, false)).toBe(lines);
+    expect(text.parse(lines, ECOSYSTEMS, false)).toEqual(publicGrants);
+  });
+
   it("skips empty lines and comments, and accepts CRLF and indentation", () => {
     const input = "# release keys\r\n\r\n  npm:a:1.*  \r\n  # off\r\ncargo:b\n";
     expect(parse(input)).toEqual([grant("npm", "a", "1.*"), grant("cargo", "b")]);
@@ -470,6 +492,62 @@ describe("the script's wiring", () => {
   it("leaves a form without grants lists alone", async () => {
     const page = await wire();
     expect(page.submit(new FakeForm())).toBe(false);
+  });
+
+  it("keeps ambiguous Maven rows editable instead of granting every version", async () => {
+    const page = await wire();
+    const list = new FakeFieldset("read", new FakeForm(), false, "");
+    for (const version of ["false", "true", "dependency"]) {
+      list.setValues([grant("maven", "com.acme.*:*", version)]);
+      page.click(list);
+      expect(list.rowsPane.hidden).toBe(false);
+      expect(list.error.hidden).toBe(false);
+      expect(list.error.textContent).toContain("Maven grant 1");
+      expect(list.row().field("versions").value).toBe(version);
+    }
+    list.row().field("versions").value = "1.*";
+    page.click(list);
+    expect(list.error.hidden).toBe(true);
+    expect(list.text.value).toBe("maven:com.acme.*:*:1.*");
+  });
+
+  it("preserves Maven wildcard rows and their notes through toggles and text submission", async () => {
+    const page = await wire();
+    const form = new FakeForm();
+    const list = new FakeFieldset("read", form, false, "");
+    form.fieldsets = [list];
+    list.setValues([
+      grant("maven", "*"),
+      grant("maven", "com.acme:*"),
+      { ...grant("maven", "com.acme.*", "*", false), dependency: true },
+      grant("maven", "com.acme.*:*"),
+      grant("npm", "@acme/*"),
+    ]);
+    const saved = list.rowValues();
+    const note = new FakeNote("saved");
+    list.row(2).note = note;
+    const lines = [
+      "maven:*:*",
+      "maven:com.acme:*:*",
+      "maven:com.acme.*:*:false:dependency",
+      "maven:com.acme.*:*:*",
+      "npm:@acme/*:*",
+    ].join("\n");
+    for (let i = 0; i < 2; i++) {
+      page.click(list);
+      expect(list.text.value).toBe(lines);
+      page.click(list);
+      expect(list.rowValues()).toEqual(saved);
+      expect(list.row(2).note).toBe(note);
+    }
+    page.click(list);
+    list.text.value += "\nmaven:com.acme.*:*:1.*:false:dependency";
+    expect(page.submit(form)).toBe(false);
+    expect(list.rowValues()).toEqual([
+      ...saved,
+      { ...grant("maven", "com.acme.*:*", "1.*", false), dependency: true },
+    ]);
+    expect(list.row(2).note).toBe(note);
   });
 
   it("keeps full expressions through rows -> text -> rows -> text", async () => {

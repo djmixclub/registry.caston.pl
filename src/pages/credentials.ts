@@ -254,12 +254,12 @@ export function grantsFieldset(
   return markup`<fieldset class="plain" data-grants data-grant-kind="${role}" data-grant-role="${role}"${opens ? "" : markup` data-transitive-default="false"`} aria-labelledby="${headingId}"${attr("hidden", hidden)}>
 ${grantsHint(opens)}
 <div class="grants-tools"><button type="button" class="secondary small" data-grants-toggle hidden>Edit as text</button></div>
+<p class="error" role="alert" data-grants-text-error hidden></p>
 <div data-grants-rows-pane>
 <div data-grant-rows>${rows}</div>
 <button type="button" class="secondary small" data-add-grant>Add grant</button>
 </div>
 <div data-grants-text-pane hidden>
-<p class="error" role="alert" data-grants-text-error hidden></p>
 <p class="hint grants-text-note" data-grants-text-note${attr("hidden", !hasNotes)}>Switch back to rows to see the summaries and migration notes.</p>
 <textarea class="grants-text" data-grants-text rows="8" aria-label="Grants as text" spellcheck="false" placeholder="${TEXT_PLACEHOLDER}"></textarea>
 ${textHint(opens)}

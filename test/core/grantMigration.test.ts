@@ -252,6 +252,17 @@ describe("migrateLegacyGrants", () => {
     expect(migrateLegacyGrants(lists)).toEqual(migrateLegacyGrants(lists));
   });
 
+  it("leaves invalid legacy Maven subgroup patterns inactive and keeps issue indexes", () => {
+    const { grants, issues } = migrateLegacyGrants({
+      read: [
+        grant("maven", "*", { package: "com.acme.*:*" }),
+        grant("maven", "[1.0,2.0)", { package: "com.acme:*" }),
+      ],
+    });
+    expect(grants.read).toEqual([grant("maven", ">=1.0 <2.0", { package: "com.acme:*" })]);
+    expect(issues.map((issue) => issue.id)).toEqual(["read-1"]);
+  });
+
   it("does not modify its input", () => {
     const copy = structuredClone(lists);
     migrateLegacyGrants(lists);

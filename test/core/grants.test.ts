@@ -123,6 +123,10 @@ describe("matchesPackage", () => {
     ["Acme-core", "acme-core", "cargo", false],
     ["acme-*", "acme-Core", "cargo", true],
     ["com.acme:*", "com.acme:sdk", "maven", true],
+    ["com.acme:*", "com.acme.tools:sdk", "maven", false],
+    ["com.acme.*:*", "com.acme.tools:sdk", "maven", true],
+    ["com.acme.*:*", "com.acme:sdk", "maven", false],
+    ["com.acme.*:*", "com.acme.tools:sdk", "generic", false],
     ["com.acme:*", "com.acmex:sdk", "maven", false],
     ["com.acme:sdk", "comxacme:sdk", "maven", false],
     ["com.acme:Sdk", "com.acme:sdk", "maven", false],
@@ -255,6 +259,21 @@ describe("compileGrants", () => {
     expect(npm.coversAll("@acme/sdk")).toBe(false);
     expect(compileGrants(grants, ADAPTERS.cargo).coversAll("acme-core")).toBe(true);
   });
+
+  it("applies version limits separately to a Maven group and its subgroups", () => {
+    const maven = compileGrants(
+      [
+        validateGrant({ eco: "maven", package: "com.acme:*" }),
+        validateGrant({ eco: "maven", package: "com.acme.*:*", versions: "1.*" }),
+      ],
+      ADAPTERS.maven,
+    );
+    expect(maven.coversAll("com.acme:sdk")).toBe(true);
+    expect(maven.coversAll("com.acme.mobile:sdk")).toBe(false);
+    expect(maven.allows("com.acme.mobile:sdk", "1.2.3")).toBe(true);
+    expect(maven.allows("com.acme.mobile:sdk", "2.0.0")).toBe(false);
+    expect(maven.packageGranted("com.acmex.mobile:sdk")).toBe(false);
+  });
 });
 
 describe("coversAllVersions", () => {
@@ -309,6 +328,16 @@ describe("isPackageAllowed / allowedPackages", () => {
 });
 
 describe("isValidPackagePattern", () => {
+  it("only allows a subgroup wildcard in Maven grants, within the shared length limit", () => {
+    const pattern = "com.acme.*:*";
+    expect(isValidPackagePattern(pattern)).toBe(false);
+    for (const eco of Object.keys(ADAPTERS) as Eco[]) {
+      expect(isValidPackagePattern(pattern, eco), eco).toBe(eco === "maven");
+    }
+    expect(isValidPackagePattern("a".repeat(210) + ".*:*", "maven")).toBe(true);
+    expect(isValidPackagePattern("a".repeat(211) + ".*:*", "maven")).toBe(false);
+  });
+
   it.each(["*", "acme/*", "@acme/*", "acme-*", "acme/sdk", "acme-core"])("accepts %j", (p) => {
     expect(isValidPackagePattern(p)).toBe(true);
   });
@@ -322,6 +351,29 @@ describe("isValidPackagePattern", () => {
 });
 
 describe("parseGrantShorthand", () => {
+  it.each([
+    ["*", "*", "*", true, false],
+    ["*:*", "*", "*", true, false],
+    ["*:1.*", "*", "1.*", true, false],
+    ["com.acme*:1.*:false", "com.acme*", "1.*", false, false],
+    ["com.acme:*", "com.acme:*", "*", true, false],
+    ["com.acme:sdk*:1.*", "com.acme:sdk*", "1.*", true, false],
+    ["com.acme.*:*", "com.acme.*", "*", true, false],
+    ["com.acme.*:*:false", "com.acme.*", "*", false, false],
+    ["com.acme.*:*:dependency", "com.acme.*", "*", true, true],
+    ["com.acme.*:*:false:dependency", "com.acme.*", "*", false, true],
+    ["com.acme.*:*:*", "com.acme.*:*", "*", true, false],
+    ["com.acme.*:*:1.*:false:dependency", "com.acme.*:*", "1.*", false, true],
+  ])("keeps the Maven package and flags in %s", (text, pkg, versions, transitive, dependency) => {
+    expect(parseGrantShorthand("maven:" + text)).toEqual({
+      eco: "maven",
+      package: pkg,
+      versions,
+      transitive,
+      ...(dependency ? { dependency: true } : {}),
+    });
+  });
+
   it.each([
     ["composer:acme/*:*", { eco: "composer", package: "acme/*", versions: "*", transitive: true }],
     ["composer:acme/*", { eco: "composer", package: "acme/*", versions: "*", transitive: true }],
@@ -392,6 +444,11 @@ describe("parseGrantShorthand", () => {
     "composer:acme/sdk:dev-main",
     "composer:acme/sdk:false",
     "composer:acme/sdk:1.*:maybe",
+    "maven:com.acme.*:sdk",
+    "maven:com.acme.*:*::false",
+    "maven:com.acme.*:*:1.*:extra",
+    "maven:com.acme.*:*:false:true",
+    "maven:com.acme.*:*:*:*",
   ])("rejects %j", (input) => {
     expect(failure(() => parseGrantShorthand(input)).code).toBe("invalid_request");
   });

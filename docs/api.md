@@ -739,7 +739,12 @@ the generic feed (section 8) are derived from it. Clients must treat an absent `
   (`acme/*`, `@acme/*`, `acme-*`), without whitespace and at most 214 characters. `*` matches
   any sequence of characters that does not contain `/`. The pattern `*` alone matches every
   package of the ecosystem. For npm, composer, nuget and swift, package names and patterns are
-  compared case-insensitively; for maven, `*` may also follow the `:` (`com.acme:*`).
+  compared case-insensitively.
+- Maven coordinates are case-sensitive. `com.acme:*` covers every artifact in exactly
+  `com.acme`. Maven also accepts one two-wildcard pattern, `<groupId>.*:*`, with a literal
+  group ID (6.4). It covers all artifacts in descendant groups at any depth. For example,
+  `com.acme.*:*` matches `com.acme.tools:sdk` and `com.acme.tools.dev:lib` but excludes
+  `com.acme:sdk` and `com.acmex.tools:sdk`. The same length and whitespace limits apply.
 - `versions`: a version expression in the **shared grant syntax** (5.1.1), identical in all
   seven ecosystems: `*` for every version, or one or more clauses separated by `||`, for
   example `1.*`, `1.2.* || 1.5.* @pre`, `>=2.0.0-rc.2 <3.0.0` or `=1.2.3`. The Worker parses it
@@ -1056,8 +1061,22 @@ Cases worth knowing:
 
 #### 5.1.6 Shorthand
 
-Shorthand: `eco:package[:versions[:transitive]][:dependency]`, split at the first two `:` (for
-maven, whose package names contain one `:`, at the first three); `versions` defaults to `*`.
+Use `eco:package[:versions[:transitive]][:dependency]`. The first `:` separates the ecosystem
+from the package. The next separates the package from the optional versions (default `*`).
+For Maven, keep the `:` inside `group:artifact`, including `group:*`. A standalone `*` or
+a prefix ending in `*` can also be the entire Maven package pattern.
+
+Always include the version field for `group.*:*` in text. This keeps the two spellings
+distinct even when the grant has flags.
+
+| Text                     | Package        | Versions |
+| ------------------------ | -------------- | -------- |
+| `maven:*:*`              | `*`            | `*`      |
+| `maven:com.acme:*:*`     | `com.acme:*`   | `*`      |
+| `maven:com.acme.*:*`     | `com.acme.*`   | `*`      |
+| `maven:com.acme.*:*:*`   | `com.acme.*:*` | `*`      |
+| `maven:com.acme.*:*:1.*` | `com.acme.*:*` | `1.*`    |
+
 A rest ending with `:dependency` is a dependency grant (that suffix is removed first). When the
 rest then ends with `:true` or `:false`, that suffix is `transitive`, otherwise `transitive`
 defaults to `true`. Version expressions contain spaces, `||` and `*` but never `:`, so they

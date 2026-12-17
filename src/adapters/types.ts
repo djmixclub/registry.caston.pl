@@ -369,6 +369,13 @@ export interface Adapter {
    * case, because their names are matched case-insensitively). The name as given when absent.
    */
   storedName?(name: string): string;
+  /** A matcher for a grant pattern beyond the shared trailing wildcard, or `null` if invalid. */
+  compileGrantPattern?(pattern: string): ((name: string) => boolean) | null;
+  /**
+   * Index of the colon after the package in `package[:versions[:transitive]][:dependency]`,
+   * or -1 when there is none. Defaults to the first colon.
+   */
+  grantPackageEnd?(text: string): number;
   /**
    * The stored form of a valid version taken from an `/api/v1` path (NuGet: normalised). The
    * version as given when absent.
