@@ -103,9 +103,18 @@ const repository = (migrationIssues: MigrationIssue[] = []) => ({
 });
 
 describe("the cheat sheet", () => {
-  it("says that a Maven package is group:artifact in the text hint", () => {
-    const html = newCredentialPage(ctx, { ecosystems: ["maven"] });
-    expect(html).toContain("<code>maven:group:artifact:versions</code>");
+  it("distinguishes Maven groups and subgroups and shows their version fields", () => {
+    for (const html of [
+      newCredentialPage(ctx, { ecosystems: ["maven"] }),
+      registry({ ecosystems: ["maven"] }),
+    ]) {
+      expect(html).toContain("<code>com.acme:*</code> covers only that group");
+      expect(html).toContain("<code>com.acme.*:*</code> covers only its subgroups at any depth");
+      expect(html).toContain("<code>maven:group:artifact:versions</code>");
+      expect(html).toContain("<code>maven:*:*</code>");
+      expect(html).toContain("<code>maven:com.acme.*:*:*</code>");
+      expect(html).toContain("<code>maven:com.acme.*:*:1.*</code>");
+    }
   });
 
   const pages: [string, string][] = [

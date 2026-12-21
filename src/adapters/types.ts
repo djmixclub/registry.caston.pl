@@ -207,8 +207,9 @@ export class RawIndexBody {
 }
 
 /**
- * A download of a file of a version, answered with a redirect to a presigned `GET`. The kernel
- * reads the version's manifest to find the file and asks {@link Adapter.fileKey} for its key.
+ * A file of a version. The kernel reads the version's manifest to find the file and asks
+ * {@link Adapter.fileKey} for its key. Unless the file is inline, the kernel redirects to
+ * a URL signed for the request's method (`GET` or `HEAD`).
  */
 export interface ArchiveRoute {
   kind: "archive";
@@ -221,9 +222,9 @@ export interface ArchiveRoute {
    */
   file: string | null;
   /**
-   * Serve the file's content in the response (with {@link ArchiveRoute.contentType}) instead
-   * of redirecting to a presigned `GET`, for small text files that clients read inline (Swift
-   * `Package.swift`).
+   * Serve small text files directly so the final response carries adapter headers
+   * (SwiftPM discovers other `Package.swift` variants via `Link`). Stream on `GET` and
+   * read only object metadata on `HEAD`, using {@link ArchiveRoute.contentType} for both.
    */
   inline?: true;
   /** Content type of an {@link ArchiveRoute.inline} response. */
@@ -289,6 +290,11 @@ export interface WhoamiRoute {
  */
 export interface ConfigRoute {
   kind: "config";
+}
+
+/** Every native read route accepts both methods and selects the same resource for each. */
+export function isReadMethod(method: string): method is "GET" | "HEAD" {
+  return method === "GET" || method === "HEAD";
 }
 
 /** Any route of a native read protocol. */
@@ -363,6 +369,13 @@ export interface Adapter {
    * case, because their names are matched case-insensitively). The name as given when absent.
    */
   storedName?(name: string): string;
+  /** A matcher for a grant pattern beyond the shared trailing wildcard, or `null` if invalid. */
+  compileGrantPattern?(pattern: string): ((name: string) => boolean) | null;
+  /**
+   * Index of the colon after the package in `package[:versions[:transitive]][:dependency]`,
+   * or -1 when there is none. Defaults to the first colon.
+   */
+  grantPackageEnd?(text: string): number;
   /**
    * The stored form of a valid version taken from an `/api/v1` path (NuGet: normalised). The
    * version as given when absent.

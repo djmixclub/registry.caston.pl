@@ -31,7 +31,7 @@ import type {
   PublishInit,
   Snippet,
 } from "../types";
-import { PUBLIC_PREFIX, rebaseFields } from "../types";
+import { isReadMethod, PUBLIC_PREFIX, rebaseFields } from "../types";
 
 type Json = Record<string, unknown>;
 
@@ -425,7 +425,7 @@ function downloadRoute(url: URL, name: string, version: string): ArchiveRoute | 
 }
 
 function route(req: Request, url: URL): NativeRoute | null {
-  if (req.method !== "GET") return null;
+  if (!isReadMethod(req.method)) return null;
   const path = url.pathname;
   if (path === "/generic" || path === PREFIX) return { kind: "listing" };
   if (!path.startsWith(PREFIX)) return null;

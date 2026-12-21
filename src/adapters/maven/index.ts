@@ -22,6 +22,7 @@ import { translateMavenLegacy } from "./legacy";
 import { ValidationError } from "../../core/errors";
 import { fileKey, indexKey } from "../../core/storage";
 import {
+  isReadMethod,
   PUBLIC_PREFIX,
   RawIndexBody,
   type Adapter,
@@ -105,6 +106,35 @@ export function splitCoordinates(name: string): { groupId: string; artifactId: s
   return MAVEN_GROUP_RE.test(groupId) && MAVEN_ARTIFACT_RE.test(artifactId)
     ? { groupId, artifactId }
     : null;
+}
+
+/** `com.acme.*:*` covers every artifact in a strict subgroup, at any depth. */
+function compileGrantPattern(pattern: string): ((name: string) => boolean) | null {
+  if (!pattern.endsWith(".*:*")) return null;
+  const group = pattern.slice(0, -4);
+  if (!MAVEN_GROUP_RE.test(group)) return null;
+  const prefix = group + ".";
+  return (name) => name.startsWith(prefix) && splitCoordinates(name) !== null;
+}
+
+/**
+ * A coordinate has its own colon. A wildcard like `*` or `com.acme.*` is already a complete
+ * package, so `com.acme.*:*` still means that prefix and all versions. Only an explicit
+ * version after `com.acme.*:*` selects the subgroup pattern. See also public/grants.js.
+ */
+function grantPackageEnd(text: string): number {
+  const colon = text.indexOf(":");
+  if (colon === -1) return -1;
+  const group = text.slice(0, colon);
+  if (!group.endsWith("*")) return text.indexOf(":", colon + 1);
+  if (group.endsWith(".*") && text.startsWith(":*:", colon)) {
+    const version = text
+      .slice(colon + 3)
+      .split(":", 1)[0]
+      ?.trim();
+    if (version && !["true", "false", "dependency"].includes(version)) return colon + 2;
+  }
+  return colon;
 }
 
 /** `maven/index/<groupId>/<artifactId>/index.json`. */
@@ -491,7 +521,7 @@ function coordinatesOf(group: readonly string[], artifactId: string | undefined)
  * artifact that does not exist and answers `404`.
  */
 function route(req: Request, url: URL): NativeRoute | null {
-  if (req.method !== "GET" || !url.pathname.startsWith(PREFIX)) return null;
+  if (!isReadMethod(req.method) || !url.pathname.startsWith(PREFIX)) return null;
   const segments = url.pathname.slice(PREFIX.length).split("/").map(decodeSegment);
   if (segments.length < 3 || segments.some((s) => s === null)) return null;
   const parts = segments as string[];
@@ -750,6 +780,8 @@ function versionSnippets(_baseUrl: string, name: string, version: string): Snipp
 /** The Maven adapter. */
 export const mavenAdapter: Adapter = {
   eco: "maven",
+  compileGrantPattern,
+  grantPackageEnd,
   parseManifest,
   fileKey: (m, file) => fileKey("maven", m.name, m.version, file.name),
   digests: ["sha1", "md5", "sha512"],

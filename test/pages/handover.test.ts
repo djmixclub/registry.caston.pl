@@ -87,6 +87,24 @@ describe("the message for a key secret", () => {
     expect(message).not.toContain("REGISTRY_TOKEN");
   });
 
+  it("distinguishes an exact Maven group from its subgroups", () => {
+    const message = text({
+      grants: {
+        read: [
+          { eco: "maven", package: "com.acme:*", versions: "*" },
+          { eco: "maven", package: "com.acme.*:*", versions: "1.*" },
+        ],
+        publish: [],
+        yank: [],
+        delete: [],
+      },
+    });
+    expect(message).toContain("Maven: all artifacts in the group com.acme (all versions)");
+    expect(message).toContain(
+      "Maven: all artifacts in subgroups of com.acme at any depth (versions 1.*)",
+    );
+  });
+
   it("reads a full expression clause by clause", () => {
     const message = text({
       grants: {

@@ -345,7 +345,7 @@ A bare `1.2` or `1.2.3`, `x` wildcards, `^`, `~`, commas and `[1.0,2.0)` are not
 panel and the API reject them and say which part is wrong and how to write it. Write the
 operator next to the version (`>=1.2.0`), and separate alternatives with `||`. Deleting a whole
 package needs a `delete` grant that is exactly `*`. The panel has a collapsible cheat sheet under every
-grants editor (the table above, five examples of the text form and a note on the default of
+grants editor (the table above, examples of the text form and a note on the default of
 `transitive`) and describes each stored grant in a sentence per clause; the exact rules and the small
 differences between ecosystems (Maven `2.3.1` and `2.3.1.Final`, Composer `rc2` and `rc.2`,
 NuGet's fourth version part) are in the [API contract](api.md#51-grants). In the text form,
@@ -353,6 +353,11 @@ a grant is one line, `eco:package:versions`, for example
 `npm:@acme/sdk:1.* || 2.0.0-beta.*:false` (the last `:false` turns `transitive` off),
 `composer:acme/sdk:1.2.* || 1.5.* @pre`, `maven:com.acme:sdk:>=2.0.0-rc.2 <3.0.0`,
 `nuget:Acme.SDK:1.2.0-* || =1.2.0` and `cargo:acme-core:1.*:false:dependency`.
+
+For Maven, enter `*` in both **Package** and **Versions** to grant all packages and versions
+(`maven:*:*` in text). To limit this to one group, use `com.acme:*` as the package. To grant
+only its subgroups, including nested ones, use `com.acme.*:*`. In text, always include the
+version for that pattern, for example `maven:com.acme.*:*:1.*` for stable 1.x releases.
 
 ### A publish credential for GitHub Actions (OIDC, no secret)
 
@@ -1034,6 +1039,27 @@ not add repository signatures.
 
 Start with the Worker's logs: **Workers & Pages** → `serverless-registry` → **Logs**, or
 `npx wrangler tail` while you reproduce the problem. Messages never contain secrets.
+
+### Gradle reports a missing artifact that downloads with GET
+
+Gradle may check a cached POM or archive with `HEAD` before reusing it. Before rolling out
+a Worker update, check an existing public artifact on a test installation backed by R2.
+Set `URL` to the registry URL of the artifact, without any credentials or signed query.
+The following commands print only the final status, redirect count and downloaded size.
+
+```sh
+curl -qfsIL -o /dev/null -w 'HEAD %{http_code} redirects=%{num_redirects} bytes=%{size_download}\n' "$URL"
+curl -qfsL -o /dev/null -w 'GET %{http_code} redirects=%{num_redirects} bytes=%{size_download}\n' "$URL"
+```
+
+Both methods should follow one redirect to `200`, with zero bytes downloaded for `HEAD`.
+A Maven checksum or `maven-metadata.xml` should answer directly. A first-hop `404` on
+`HEAD` alone suggests outdated routing. A `403` from R2 after the redirect can indicate a
+method mismatch in the signature. Always start each request at the registry and keep the
+method across the redirect. Do not log `Location` or forward credentials to R2.
+
+Repeat dependency resolution with an empty Gradle cache, then with the same artifacts cached
+from another repository. Use `--refresh-dependencies` to recheck previously cached misses.
 
 ### `500` "Presigning is not configured: set … in the Worker settings."
 

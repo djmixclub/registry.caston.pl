@@ -8,7 +8,14 @@ import { ensureMigrated, isSchemaCurrent, readSchemaVersion } from "./core/migra
 import type { Env } from "./env";
 import { publicUrl } from "./core/config";
 import { readPublicRepositories, repositoryForHost, type PublicRepository } from "./core/public";
-import { handleNative, handlePublic, handlePublicSite, isPublicPath, publicEcoOf } from "./native";
+import {
+  nativeError,
+  handleNative,
+  handlePublic,
+  handlePublicSite,
+  isPublicPath,
+  publicEcoOf,
+} from "./native";
 import { handlePanel, handlePublicSitePanel } from "./panel";
 import { SCHEMA_VERSION } from "./version";
 
@@ -132,30 +139,41 @@ export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     const site = await publicSiteFor(env, request, url);
+    // Errors before routing still need the native cache policy and HEAD handling.
+    function fail(error: ValidationError, extra: Record<string, string> = {}) {
+      const adapter = getAdapter(
+        env,
+        publicEcoOf(url.pathname) ?? url.pathname.split("/")[1] ?? "",
+      );
+      if (adapter !== null || isPublicPath(url.pathname)) {
+        return nativeError(request, adapter, error, extra);
+      }
+      const headers = isApiPath(url.pathname) && site === null ? API_HEADERS : {};
+      return errorResponse(error, { ...headers, ...extra });
+    }
     if (site === undefined) {
-      return errorResponse(
+      return fail(
         new ValidationError(
           "provider_unavailable",
           "The registry cannot tell what this host serves right now; try again later.",
         ),
       );
     }
-    const headers = isApiPath(url.pathname) && site === null ? API_HEADERS : {};
     // First, so that migrations never run in a bucket that is not the installation's own.
     let problem;
     try {
       problem = await bucketProblem(env);
     } catch {
-      return errorResponse(new ValidationError("internal_error"), headers);
+      return fail(new ValidationError("internal_error"));
     }
     let migrated: boolean;
     if (problem !== null) {
-      if (usesBucket(env, url, site)) return errorResponse(bucketMismatchError(problem), headers);
+      if (usesBucket(env, url, site)) return fail(bucketMismatchError(problem));
       // No migration runs in a bucket that is not the installation's own.
       try {
         migrated = await isSchemaCurrent(env);
       } catch {
-        return errorResponse(new ValidationError("internal_error"), headers);
+        return fail(new ValidationError("internal_error"));
       }
     } else {
       try {
@@ -168,17 +186,15 @@ export default {
         );
         // A failed migration is an unfinished one for the routes served meanwhile.
         if (!servedWhileMigrating(request, url, site, false)) {
-          return errorResponse(
+          return fail(
             new ValidationError("internal_error", "Data migration failed; try again later."),
-            headers,
           );
         }
         migrated = false;
       }
     }
     if (!migrated && !servedWhileMigrating(request, url, site, problem !== null)) {
-      return errorResponse(new ValidationError("migration_in_progress"), {
-        ...headers,
+      return fail(new ValidationError("migration_in_progress"), {
         "retry-after": MIGRATION_RETRY_AFTER,
       });
     }

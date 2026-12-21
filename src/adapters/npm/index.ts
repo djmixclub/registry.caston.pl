@@ -18,6 +18,7 @@ import {
 import { encodePackageName, fileKey, indexKey } from "../../core/storage";
 import {
   archiveFileOf,
+  isReadMethod,
   PUBLIC_PREFIX,
   rebaseFields,
   type Adapter,
@@ -324,7 +325,7 @@ function tarballVersion(name: string, file: string): string | null {
  * (one version, or the version a dist-tag points at) and `/npm/<name>/-/<file>.tgz`.
  */
 function route(req: Request, url: URL): NativeRoute | null {
-  if (req.method !== "GET" && req.method !== "HEAD") return null;
+  if (!isReadMethod(req.method)) return null;
   if (!url.pathname.startsWith("/npm/")) return null;
   const segments: string[] = [];
   for (const raw of url.pathname.slice("/npm/".length).split("/")) {

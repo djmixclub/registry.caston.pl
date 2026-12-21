@@ -9,7 +9,7 @@
 import { ADAPTERS } from "../adapters/index";
 import { isEco, type Adapter } from "../adapters/types";
 import type { GrantRole } from "./auth";
-import type { Grant } from "./grants";
+import { isValidPackagePattern, type Grant } from "./grants";
 import {
   describeGrantVersionsError,
   formatGrantVersions,
@@ -117,7 +117,13 @@ export interface MigratedGrants {
 function isGrantShaped(value: unknown): value is Grant {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const { eco, package: pkg, versions } = value as Record<string, unknown>;
-  return isEco(eco) && typeof pkg === "string" && typeof versions === "string";
+  // Keep the original grammar here: a pattern introduced later must not open a legacy grant.
+  return (
+    isEco(eco) &&
+    typeof pkg === "string" &&
+    isValidPackagePattern(pkg) &&
+    typeof versions === "string"
+  );
 }
 
 const ROLES: readonly GrantRole[] = ["read", "publish", "yank", "delete"];

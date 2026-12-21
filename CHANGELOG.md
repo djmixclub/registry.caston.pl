@@ -8,6 +8,28 @@ out breaking changes and changes that require a data migration in their own sect
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-17
+
+### Added
+
+- Maven grants can cover every artifact in descendant groups with `com.acme.*:*`.
+  Use `com.acme:*` for the exact group.
+
+### Fixed
+
+- Switching between rows and text preserves Maven wildcard packages and their versions.
+  For example, `maven:*:*` keeps `*` in each field.
+
+## [0.6.1] - 2026-12-16
+
+### Fixed
+
+- Gradle can verify cached Maven artifacts and metadata with `HEAD`, including when
+  another repository populated the cache. All seven native feeds now apply the same
+  access checks to `HEAD` and `GET`. Archive and panel downloads redirect to R2 with
+  a signature for the requested method. SwiftPM manifest checks preserve variant
+  links and read only object metadata.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added
@@ -934,7 +956,9 @@ out breaking changes and changes that require a data migration in their own sect
   centred pages hang their card from a fixed distance below the top, and on phones the
   segments of the switch keep their text off the edge.
 
-[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kduma-OSS/serverless-registry-worker/compare/v0.3.6...v0.4.0

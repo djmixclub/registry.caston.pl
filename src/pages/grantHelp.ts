@@ -65,7 +65,7 @@ export const SHORTHAND_EXAMPLES: readonly string[] = [
  * default of `transitive` of the list.
  */
 export function grantsHint(opens: boolean): SafeHtml {
-  return markup`<p class="hint">Package: an exact name or a pattern ending in <code>*</code>. Versions: <code>*</code> for every version, or clauses such as <code>1.*</code>, <code>1.2.* || 1.5.* @pre</code>, <code>&gt;=2.0.0-rc.2 &lt;3.0.0</code> or <code>=1.2.3</code> (see the cheat sheet).<span data-transitive> Transitive: also open the package's dependencies in this registry${opens ? "" : " (off by default)"}. Dependency: the package is granted for the packages that need it, so the lists leave it out and show it under their dependencies.</span></p>`;
+  return markup`<p class="hint">Package: an exact name or a pattern ending in <code>*</code>. For Maven, <code>com.acme:*</code> covers only that group and <code>com.acme.*:*</code> covers only its subgroups at any depth. Versions: <code>*</code> for every version, or clauses such as <code>1.*</code>, <code>1.2.* || 1.5.* @pre</code>, <code>&gt;=2.0.0-rc.2 &lt;3.0.0</code> or <code>=1.2.3</code> (see the cheat sheet).<span data-transitive> Transitive: also open the package's dependencies in this registry${opens ? "" : " (off by default)"}. Dependency: the package is granted for the packages that need it, so the lists leave it out and show it under their dependencies.</span></p>`;
 }
 
 /**
@@ -77,7 +77,8 @@ export function textHint(opens: boolean): SafeHtml {
   const flag = opens
     ? markup`<span data-transitive> Add <code>:false</code> to leave the dependencies closed.</span>`
     : markup`<span data-transitive> Add <code>:true</code> to open the dependencies too.</span>`;
-  return markup`<p class="hint">One grant per line: <code>eco:package[:versions][:true|:false][:dependency]</code>, as in <code>sreg</code>. Versions default to <code>*</code> and may contain spaces, <code>||</code> and <code>@pre</code>. For Maven the package is <code>group:artifact</code>, so a line reads <code>maven:group:artifact:versions</code>.${flag} Empty lines and lines starting with <code>#</code> are ignored.</p>`;
+  return markup`<p class="hint">One grant per line: <code>eco:package[:versions][:true|:false][:dependency]</code>, as in <code>sreg</code>. Versions default to <code>*</code> and may contain spaces, <code>||</code> and <code>@pre</code>.${flag} Empty lines and lines starting with <code>#</code> are ignored.</p>
+<p class="hint">Use <code>maven:group:artifact:versions</code> for a Maven package or <code>maven:*:*</code> for all packages and versions. Always include the version field for subgroups, as in <code>maven:com.acme.*:*:*</code> or <code>maven:com.acme.*:*:1.*</code>.</p>`;
 }
 
 /**
